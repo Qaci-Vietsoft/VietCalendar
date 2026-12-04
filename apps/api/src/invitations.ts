@@ -17,7 +17,7 @@ export async function invitation(
     )
   ).rows[0];
   if (!guest) error(404, 'Invitation unavailable');
-  if (path.endsWith('/rsvp')) {
+  if (path.endsWith('/rsvp') && input) {
     const { answer, note } = input as S['Response'];
     await db.query(
       'UPDATE attendee SET answer=$3,note=$4 WHERE event_id=$1 AND email=$2',

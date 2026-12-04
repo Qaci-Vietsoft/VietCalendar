@@ -5,6 +5,8 @@ import { beforeAll, afterAll, test, expect } from 'vitest';
 import EmbeddedPostgres from 'embedded-postgres';
 import type { HTTPMethods } from 'fastify';
 import { buildApp } from '../src/app.js';
+import { runAlarms } from '../src/alarms.js';
+import pg_ from 'pg';
 let pg: EmbeddedPostgres, app: ReturnType<typeof buildApp>, cookie: string;
 beforeAll(async () => {
   const databaseDir = await mkdtemp(join(tmpdir(), 'vc-test-'));
@@ -27,6 +29,7 @@ beforeAll(async () => {
       'migrations/003_group_name.sql',
       'migrations/004_invitations.sql',
       'migrations/005_resources_schedules.sql',
+      'migrations/006_tasks_alarms_import.sql',
       'seed.sql',
       'seed.sql',
     ])
@@ -668,4 +671,401 @@ test('personal contacts stay private and group guests collapse duplicates', asyn
     'minh@vietcalendar.local',
   ]);
   expect((await request('DELETE', path)).statusCode).toBe(204);
+});
+
+test('new accounts share busy time and invitees read back their own response', async () => {
+  const member = await request('POST', '/auth/register', {
+    name: 'Hoa',
+    email: 'hoa@example.test',
+    password: 'local-demo',
+  });
+  const account = 'vc_session=' + member.cookies[0].value;
+  const own = (await request('GET', '/calendars', undefined, account))
+    .json()
+    .find((c: { ownerId: string }) => c.ownerId === member.json().id);
+  expect(own.orgDefault).toBe('busy');
+  const created = await request('POST', '/events', {
+    ...meeting(
+      'admin-personal',
+      '2026-09-01T01:00:00Z',
+      '2026-09-01T02:00:00Z',
+    ),
+    resourceIds: [],
+    location: 'Tầng 3',
+    guests: [{ email: 'hoa@example.test' }],
+  });
+  const path = '/events/' + created.json().id + '/rsvp';
+  expect(
+    (await request('PUT', path, { answer: 'maybe', note: 'Đến muộn' }, account))
+      .statusCode,
+  ).toBe(204);
+  expect((await request('GET', path, undefined, account)).json()).toMatchObject(
+    {
+      answer: 'maybe',
+      note: 'Đến muộn',
+      location: 'Tầng 3',
+      organizer: 'admin@vietcalendar.local',
+    },
+  );
+  expect(
+    (await request('GET', path, undefined, await session('minh'))).statusCode,
+  ).toBe(404);
+});
+
+test('tasks, notifications and alarms fire once per channel and follow event changes', async () => {
+  const linh = await session('linh'),
+    minh = await session('minh');
+  const task = await request(
+    'POST',
+    '/tasks',
+    {
+      title: 'Mua hoa',
+      done: false,
+      reminder: new Date(Date.now() - 60000).toISOString(),
+    },
+    linh,
+  );
+  expect(task.statusCode, task.body).toBe(200);
+  const done = {
+    title: 'Mua hoa',
+    done: true,
+    due: '2026-12-31T00:00:00.000Z',
+  };
+  const path = '/tasks/' + task.json().id;
+  expect((await request('PUT', path, done, minh)).statusCode).toBe(404);
+  expect((await request('GET', '/tasks', undefined, linh)).json()).toEqual([
+    {
+      id: task.json().id,
+      title: 'Mua hoa',
+      done: false,
+      reminder: task.json().reminder,
+    },
+  ]);
+  const db = new pg_.Pool({ connectionString: process.env.DATABASE_URL });
+  const client = await db.connect();
+  const notices = async () =>
+    (await request('GET', '/notifications', undefined, linh)).json() as {
+      id: string;
+      message: string;
+      read: boolean;
+      eventId?: string;
+    }[];
+  const emails = async (id: string) =>
+    (
+      await client.query(
+        "SELECT payload->'reminder'->>'startAt' AS start FROM invitation_outbox WHERE payload->'reminder'->>'eventId'=$1",
+        [id],
+      )
+    ).rows.map((r) => r.start);
+  try {
+    const now = Date.now();
+    await runAlarms(client, now);
+    await runAlarms(client, now);
+    expect((await notices()).map((n) => n.message)).toEqual([
+      'Nhắc việc: Mua hoa',
+    ]);
+    const minute = 60000,
+      iso = (t: number) => new Date(t).toISOString();
+    const body = (offset: number) => ({
+      ...meeting(
+        'linh-personal',
+        iso(now + offset * minute),
+        iso(now + (offset + 30) * minute),
+      ),
+      title: 'Gọi khách',
+      resourceIds: [],
+      reminders: [
+        { channel: 'inApp', minutesBefore: 15 },
+        { channel: 'email', minutesBefore: 15 },
+        { channel: 'inApp', minutesBefore: 5 },
+      ],
+    });
+    const event = await request('POST', '/events', body(10), linh);
+    expect(event.statusCode, event.body).toBe(200);
+    const id = event.json().id;
+    await runAlarms(client, now);
+    await runAlarms(client, now);
+    const alarmNotices = async () =>
+      (await notices()).filter((n) => n.eventId === id);
+    expect(await alarmNotices()).toHaveLength(1);
+    expect(await emails(id)).toEqual([iso(now + 10 * minute)]);
+    // Moving the meeting withdraws the queued reminder of the old time.
+    await request('PUT', '/events/' + id + '?scope=all', body(180), linh);
+    expect(await emails(id)).toEqual([]);
+    await runAlarms(client, now);
+    expect(await alarmNotices()).toHaveLength(1);
+    await request('PUT', '/events/' + id + '?scope=all', body(12), linh);
+    await runAlarms(client, now);
+    expect(await alarmNotices()).toHaveLength(2);
+    expect(await emails(id)).toEqual([iso(now + 12 * minute)]);
+    await runAlarms(client, now + 8 * minute);
+    await runAlarms(client, now + 9 * minute);
+    expect(await alarmNotices()).toHaveLength(3);
+    await request('DELETE', '/events/' + id + '?scope=all', undefined, linh);
+    expect(await emails(id)).toEqual([]);
+    const [latest] = await notices();
+    expect(latest.message).toMatch(/^Nhắc lịch: Gọi khách/);
+    expect(
+      (
+        await request(
+          'PUT',
+          `/notifications/${latest.id}/read`,
+          undefined,
+          minh,
+        )
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await request(
+          'PUT',
+          `/notifications/${latest.id}/read`,
+          undefined,
+          linh,
+        )
+      ).statusCode,
+    ).toBe(204);
+    expect((await notices())[0].read).toBe(true);
+    expect((await request('PUT', path, done, linh)).json()).toEqual({
+      id: task.json().id,
+      ...done,
+    });
+    expect(
+      (await request('GET', '/tasks', undefined, linh)).json()[0].done,
+    ).toBe(true);
+    expect((await request('DELETE', path, undefined, linh)).statusCode).toBe(
+      204,
+    );
+  } finally {
+    client.release();
+    await db.end();
+  }
+});
+
+test('ICS export and import round-trip zones, exceptions and lunar series and skip known UIDs', async () => {
+  const calendar = async (name: string) =>
+    (
+      await request('POST', '/calendars', {
+        name,
+        color: '#123456',
+        orgDefault: 'none',
+      })
+    ).json().id as string;
+  const source = await calendar('ICS nguồn'),
+    target = await calendar('ICS đích');
+  const base = {
+    calendarId: source,
+    kind: 'event',
+    busy: true,
+    guests: [],
+    resourceIds: [],
+    reminders: [],
+  };
+  const weekly = {
+    ...base,
+    title: 'Họp New York',
+    location: 'Phòng Sen; tầng 3',
+    description: 'Dòng 1\nDòng 2, có dấu phẩy',
+    when: {
+      start: '2026-03-02T09:00:00-05:00',
+      end: '2026-03-02T10:00:00-05:00',
+      timezone: 'America/New_York',
+    },
+    repeat: { rrule: 'FREQ=WEEKLY;COUNT=4' },
+    reminders: [{ channel: 'email', minutesBefore: 30 }],
+  };
+  const series = (await request('POST', '/events', weekly)).json().id;
+  const moved = await request(
+    'PUT',
+    `/events/${series}?scope=this&instanceKey=2026-03-09T13:00:00.000Z`,
+    {
+      ...weekly,
+      title: 'Họp dời',
+      when: {
+        ...weekly.when,
+        start: '2026-03-09T11:00:00-04:00',
+        end: '2026-03-09T12:00:00-04:00',
+      },
+    },
+  );
+  expect(moved.statusCode, moved.body).toBe(200);
+  await request(
+    'DELETE',
+    `/events/${series}?scope=this&instanceKey=2026-03-16T13:00:00.000Z`,
+  );
+  const lunar = await request('POST', '/events', {
+    ...base,
+    title: 'Giỗ bà',
+    busy: false,
+    when: {
+      startDate: '2026-04-26',
+      endDate: '2026-04-27',
+      timezone: 'Asia/Ho_Chi_Minh',
+    },
+    repeat: { frequency: 'yearly', month: 3, day: 10, leapMonth: 'regular' },
+    reminders: [{ channel: 'inApp', minutesBefore: 1440 }],
+  });
+  expect(lunar.statusCode, lunar.body).toBe(200);
+  await request('POST', '/events', {
+    ...base,
+    title: 'Tập trung',
+    kind: 'focus',
+    when: {
+      start: '2026-05-04T02:00:00Z',
+      end: '2026-05-04T04:00:00Z',
+      timezone: 'UTC',
+    },
+  });
+  const daily = {
+    ...base,
+    title: 'Trực',
+    when: {
+      startDate: '2026-05-01',
+      endDate: '2026-05-02',
+      timezone: 'Asia/Ho_Chi_Minh',
+    },
+    repeat: { rrule: 'FREQ=DAILY;COUNT=5' },
+  };
+  const split = (await request('POST', '/events', daily)).json().id;
+  expect(
+    (
+      await request(
+        'PUT',
+        `/events/${split}?scope=following&instanceKey=2026-05-03`,
+        {
+          ...daily,
+          title: 'Trực mới',
+          when: {
+            ...daily.when,
+            startDate: '2026-05-03',
+            endDate: '2026-05-04',
+          },
+        },
+      )
+    ).statusCode,
+  ).toBe(200);
+  const exported = await request('GET', `/calendars/${source}/export`);
+  expect(exported.headers['content-type']).toMatch(/^text\/calendar/);
+  const ics = exported.body;
+  for (const line of [
+    'DTSTART;TZID=America/New_York:20260302T090000',
+    'RECURRENCE-ID;TZID=America/New_York:20260309T090000',
+    'EXDATE;TZID=America/New_York:20260316T090000',
+    'RRULE:FREQ=DAILY;COUNT=2',
+    'X-VIETCALENDAR-KIND:focus',
+    'TRIGGER:-PT1440M',
+  ])
+    expect(ics.split('\r\n')).toContain(line);
+  const lunarLine = ics
+    .replace(/\r\n /g, '')
+    .split('\r\n')
+    .find((l) => l.startsWith('X-VIETCALENDAR-LUNAR;X-VERSION=1:'))!;
+  expect(
+    JSON.parse(lunarLine.split(':').slice(1).join(':').replace(/\\,/g, ',')),
+  ).toEqual({
+    frequency: 'yearly',
+    month: 3,
+    day: 10,
+    leapMonth: 'regular',
+  });
+  const importIcs = (text: string, id = target) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/calendars/${id}/import`,
+      payload: text,
+      headers: { cookie, 'content-type': 'text/calendar' },
+    });
+  const first = await importIcs(ics);
+  expect(first.statusCode, first.body).toBe(200);
+  expect(first.json()).toEqual({ created: 5, skipped: 0 });
+  expect((await importIcs(ics)).json()).toEqual({ created: 0, skipped: 5 });
+  const occurrences = async (id: string, extra = '') =>
+    (
+      await request(
+        'GET',
+        `/occurrences?calendarIds=${id}&start=2026-01-01T00:00:00Z&end=2026-12-31T00:00:00Z${extra}`,
+      )
+    )
+      .json()
+      .map(
+        (o: {
+          title: string;
+          when: Record<string, string>;
+          kind: string;
+          busy: boolean;
+        }) => [
+          o.title,
+          o.when.start
+            ? {
+                ...o.when,
+                start: new Date(o.when.start).toISOString(),
+                end: new Date(o.when.end).toISOString(),
+              }
+            : o.when,
+          o.kind,
+          o.busy,
+        ],
+      );
+  const expected = await occurrences(source);
+  expect(expected).toHaveLength(3 + 1 + 1 + 2 + 3);
+  expect(await occurrences(target)).toEqual(expected);
+  expect(
+    (await occurrences(target, '&search=sen')).map((o: unknown[]) => o[0]),
+  ).toEqual(['Họp New York', 'Họp dời', 'Họp New York']);
+  const [copy] = (
+    await request(
+      'GET',
+      `/occurrences?calendarIds=${target}&start=2026-04-25T00:00:00Z&end=2026-04-28T00:00:00Z`,
+    )
+  ).json();
+  expect(
+    (await request('GET', '/events/' + copy.eventId)).json(),
+  ).toMatchObject({
+    title: 'Giỗ bà',
+    busy: false,
+    repeat: { frequency: 'yearly', month: 3, day: 10, leapMonth: 'regular' },
+    reminders: [{ channel: 'inApp', minutesBefore: 1440 }],
+  });
+  const fresh = await calendar('ICS lỗi');
+  const event = (uid: string, extra: string) =>
+    `BEGIN:VEVENT\r\nUID:${uid}\r\nDTSTART:20260101T010000Z\r\nDTEND:20260101T020000Z\r\nSUMMARY:${uid}\r\n${extra}END:VEVENT\r\n`;
+  const file = (...events: string[]) =>
+    'BEGIN:VCALENDAR\r\nVERSION:2.0\r\n' +
+    events.join('') +
+    'END:VCALENDAR\r\n';
+  for (const [text, reason] of [
+    [
+      file(event('ok', ''), event('rdate', 'RDATE:20260105T010000Z\r\n')),
+      'RDATE',
+    ],
+    [
+      file(
+        event('ok', ''),
+        'BEGIN:VEVENT\r\nUID:zone\r\nDTSTART;TZID=SE Asia Standard Time:20260101T080000\r\nSUMMARY:zone\r\nEND:VEVENT\r\n',
+      ),
+      'Unsupported time zone',
+    ],
+    [file(event('ok', ''), event('rule', 'RRULE:FREQ=SECONDLY\r\n')), 'rule'],
+    ['not a calendar', 'iCalendar'],
+  ]) {
+    const r = await importIcs(text, fresh);
+    expect(r.statusCode, r.body).toBe(422);
+    expect(r.json().message).toContain(reason);
+  }
+  expect(await occurrences(fresh)).toEqual([]);
+  const outlook = file(
+    event(
+      'outlook',
+      'RRULE:FREQ=WEEKLY;UNTIL=20260115T010000Z\r\nEXDATE:20260108T010000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n',
+    ),
+  );
+  expect((await importIcs(outlook, fresh)).json()).toEqual({
+    created: 1,
+    skipped: 0,
+  });
+  expect(
+    (await occurrences(fresh)).map(
+      (o: unknown[]) => (o[1] as { start: string }).start,
+    ),
+  ).toEqual(['2026-01-01T01:00:00.000Z', '2026-01-15T01:00:00.000Z']);
 });

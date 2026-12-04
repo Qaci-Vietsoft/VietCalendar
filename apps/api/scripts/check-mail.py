@@ -63,3 +63,21 @@ assert booking["manageUrl"] in text
 request("DELETE", manage)
 assert capture("Tư vấn 30 phút", 1, "CANCEL")[0] == uid
 assert request("GET", manage)["status"] == "cancelled"
+
+# An email reminder becomes due within the alarm loop's 15-second tick and reaches Mailpit once.
+title = f"Compose reminder {time.time_ns()}"
+start = time.time() + 300
+reminder = {"calendarId": "admin-personal", "title": title, "kind": "event", "busy": True, "guests": [], "resourceIds": [],
+            "reminders": [{"channel": "email", "minutesBefore": 10}, {"channel": "inApp", "minutesBefore": 10}],
+            "when": {"start": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start)),
+                     "end": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + 1800)), "timezone": "Asia/Ho_Chi_Minh"}}
+request("POST", "/events", reminder)
+for _ in range(300):
+    found = [m for m in json.load(urlopen(mail + "/messages"))["messages"] if title in m["Subject"]]
+    if found:
+        break
+    time.sleep(0.2)
+assert found and found[0]["Subject"].startswith("Nhắc lịch:"), "Missing reminder mail"
+assert any(title in n["message"] for n in request("GET", "/notifications"))
+time.sleep(16)
+assert len([m for m in json.load(urlopen(mail + "/messages"))["messages"] if title in m["Subject"]]) == 1

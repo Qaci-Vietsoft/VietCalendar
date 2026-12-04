@@ -8,6 +8,7 @@ import {
 import { access, calendars, error, type DB, type S } from './store.js';
 import { notifyGuests } from './invitations.js';
 import { checkResources, reserve } from './resources.js';
+import { invalidateAlarms } from './alarms.js';
 type Event = S['EventInput'];
 type When = S['When'];
 interface Row {
@@ -54,7 +55,10 @@ export async function eventRoute(
   const result = await writeEvent(db, user, method, id, body, scope, key);
   if (method !== 'GET')
     for (const touched of new Set([id, result?.id]))
-      if (touched) await reserve(db, touched);
+      if (touched) {
+        await reserve(db, touched);
+        await invalidateAlarms(db, touched);
+      }
   return result;
 }
 async function writeEvent(

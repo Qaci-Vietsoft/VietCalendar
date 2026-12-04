@@ -46,3 +46,23 @@ BEGIN
  INSERT INTO attendee(event_id,email) SELECT 'room-review',email FROM app_user WHERE id IN ('minh','linh') AND EXISTS(SELECT FROM event WHERE id='room-review');
  INSERT INTO reservation SELECT r,'room-review',tstzrange((body->'when'->>'start')::timestamptz,(body->'when'->>'end')::timestamptz) FROM event CROSS JOIN unnest(ARRAY['room-sen','projector']) r WHERE id='room-review';
 END $$;
+DO $$
+BEGIN
+ INSERT INTO demo_seed VALUES(4) ON CONFLICT DO NOTHING;
+ IF NOT FOUND OR NOT EXISTS(SELECT FROM calendar WHERE id='admin-personal') THEN RETURN; END IF;
+ INSERT INTO task(owner_id,title,done,due,reminder) VALUES
+  ('admin','Chuẩn bị mâm cỗ giỗ ông',false,now()+interval '3 days',now()+interval '2 days'),
+  ('admin','Gửi báo cáo tuần',false,now()+interval '1 day',NULL),
+  ('admin','Đặt phòng họp quý',true,NULL,NULL);
+ INSERT INTO event(id,calendar_id,organizer_id,body)
+ SELECT 'standup','admin-personal','admin',jsonb_build_object('calendarId','admin-personal','title','Họp giao ban','kind','event','busy',true,
+  'guests','[]'::jsonb,'resourceIds','[]'::jsonb,'location','Phòng Sen','reminders','[{"channel":"inApp","minutesBefore":10},{"channel":"email","minutesBefore":10}]'::jsonb,
+  'when',jsonb_build_object('start',to_char((d+1+time '08:30') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'end',to_char((d+1+time '08:45') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'timezone','Asia/Ho_Chi_Minh'))
+ FROM (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d) anchor;
+ INSERT INTO event(id,calendar_id,organizer_id,body)
+ SELECT 'gio-ong','admin-personal','admin',jsonb_build_object('calendarId','admin-personal','title','Giỗ ông nội','kind','event','busy',false,
+  'guests','[]'::jsonb,'resourceIds','[]'::jsonb,'reminders','[{"channel":"inApp","minutesBefore":1440}]'::jsonb,
+  'repeat','{"frequency":"yearly","month":3,"day":10,"leapMonth":"regular"}'::jsonb,
+  'when',jsonb_build_object('startDate','2026-04-26','endDate','2026-04-27','timezone','Asia/Ho_Chi_Minh'));
+ INSERT INTO notification(user_id,message) VALUES('admin','Chào mừng đến VietCalendar: thử nhập/xuất ICS và nhắc việc.');
+END $$;

@@ -208,3 +208,28 @@ export function workingWindows(
   }
   return windows;
 }
+/** Wall-clock iCalendar stamp (YYYYMMDDTHHmmss) of an instant in a zone. */
+export function localStamp(ms: number, zone: string) {
+  return Temporal.Instant.fromEpochMilliseconds(ms)
+    .toZonedDateTimeISO(zone)
+    .toPlainDateTime()
+    .toString({ smallestUnit: 'second' })
+    .replace(/[-:]/g, '');
+}
+/** Instant of a wall-clock iCalendar stamp in a zone (earlier time on gaps/folds). */
+export function fromLocalStamp(stamp: string, zone: string) {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/.exec(stamp);
+  if (!m) fail('Invalid date-time ' + stamp);
+  const [year, month, day, hour, minute, second] = m!.slice(1).map(Number);
+  return Temporal.PlainDateTime.from(
+    { year, month, day, hour, minute, second },
+    { overflow: 'reject' },
+  ).toZonedDateTime(zone).epochMilliseconds;
+}
+/** ISO civil date of an instant in a zone. */
+export function localDate(ms: number, zone: string) {
+  return Temporal.Instant.fromEpochMilliseconds(ms)
+    .toZonedDateTimeISO(zone)
+    .toPlainDate()
+    .toString();
+}

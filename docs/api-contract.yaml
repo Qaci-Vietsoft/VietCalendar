@@ -804,6 +804,34 @@ paths:
         schema:
           type: string
   /events/{id}/rsvp:
+    get:
+      operationId: getEventsIdRsvp
+      tags:
+      - events
+      summary: Read current invitee response
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
     put:
       operationId: putEventsIdRsvp
       tags:

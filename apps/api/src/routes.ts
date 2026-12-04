@@ -9,6 +9,9 @@ import { eventRoute, occurrences } from './events.js';
 import { invitation, attendees } from './invitations.js';
 import { availability } from './availability.js';
 import { startMailer } from './mail.js';
+import { startAlarms } from './alarms.js';
+import { notifications, tasks } from './tasks.js';
+import { exportCalendar, importCalendar } from './ics.js';
 import { contacts } from './contacts.js';
 import { listResources } from './resources.js';
 import { book, manageBooking, publicSchedule, schedules } from './schedules.js';
@@ -77,7 +80,7 @@ async function dispatch(
         [...args, name],
       );
       await db.query(
-        "INSERT INTO calendar(owner_id,name,color,org_default,is_primary) VALUES($1,'Lịch cá nhân','#226844','none',true)",
+        "INSERT INTO calendar(owner_id,name,color,org_default,is_primary) VALUES($1,'Lịch cá nhân','#226844','busy',true)",
         [rows[0].id],
       );
       return login(db, reply, rows[0]);
@@ -160,6 +163,27 @@ async function dispatch(
     await db.query('UPDATE app_user SET settings=$2 WHERE id=$1', [user.id, s]);
     return s;
   }
+  if (path === '/calendars/{id}/export') {
+    await access(db, user.id, id, 'details');
+    reply
+      .type('text/calendar; charset=utf-8')
+      .header('content-disposition', `attachment; filename="${id}.ics"`);
+    return exportCalendar(db, id);
+  }
+  if (path === '/calendars/{id}/import') {
+    await access(db, user.id, id, 'edit');
+    return importCalendar(
+      db,
+      user.id,
+      id,
+      input as string,
+      user.settings.timezone,
+    );
+  }
+  if (path.startsWith('/tasks'))
+    return tasks(db, user.id, m, id, input as S['TaskInput']);
+  if (path.startsWith('/notifications'))
+    return notifications(db, user.id, m, id);
   if (path.startsWith('/calendars')) {
     if (!id && m === 'GET')
       return (await calendars(db, user.id)).filter(
@@ -312,7 +336,14 @@ export function registerApi(app: FastifyInstance) {
       'postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar',
   });
   const stopMailer = startMailer(pool);
+  const stopAlarms = startAlarms(pool);
+  app.addContentTypeParser(
+    'text/calendar',
+    { parseAs: 'string', bodyLimit: 5 * 1024 * 1024 },
+    (_req, body, done) => done(null, body),
+  );
   app.addHook('onClose', async () => {
+    await stopAlarms();
     await stopMailer();
     await pool.end();
   });
@@ -353,7 +384,7 @@ export function registerApi(app: FastifyInstance) {
     spec.paths as Record<string, Record<string, Operation>>,
   )) {
     if (
-      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\}(\/(attendees|rsvp|proposal))?)?|availability|suggestions|invites\/\{token\}(\/(proposal|rsvp))?|occurrences|almanac|directory\/(people|groups|departments)|adjustments(\/\{id\})?|contacts(\/\{id\})?|resources|schedules(\/\{id\})?|public\/\{slug\}(\/(slots|bookings))?|bookings\/\{token\})$/.test(
+      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/(acl|import|export))?)?|events(\/\{id\}(\/(attendees|rsvp|proposal))?)?|availability|suggestions|invites\/\{token\}(\/(proposal|rsvp))?|occurrences|almanac|directory\/(people|groups|departments)|adjustments(\/\{id\})?|contacts(\/\{id\})?|resources|schedules(\/\{id\})?|public\/\{slug\}(\/(slots|bookings))?|bookings\/\{token\}|tasks(\/\{id\})?|notifications(\/\{id\}\/read)?)$/.test(
         path,
       )
     )
@@ -368,9 +399,9 @@ export function registerApi(app: FastifyInstance) {
           properties: Object.fromEntries(params.map((p) => [p.name, p.schema])),
           required: params.filter((p) => p.required).map((p) => p.name),
         },
-        body: op.requestBody?.content['application/json'].schema,
-        response: op.responses['200']
-          ? { 200: op.responses['200'].content!['application/json'].schema }
+        body: op.requestBody?.content['application/json']?.schema,
+        response: op.responses['200']?.content?.['application/json']
+          ? { 200: op.responses['200'].content['application/json'].schema }
           : undefined,
       };
       app.route({

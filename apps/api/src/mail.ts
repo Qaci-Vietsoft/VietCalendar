@@ -12,12 +12,26 @@ type Message = {
   token?: string;
   manage?: string;
 };
-const stamp = (s: string) =>
+export const escapeText = (value: string) =>
+  value
+    .replaceAll('\\', '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/[,;]/g, '\\$&');
+export type Reminder = {
+  subject: string;
+  text: string;
+  eventId: string;
+  instanceKey: string;
+  startAt: string;
+  minutes: number;
+  userId: string;
+};
+export const stamp = (s: string) =>
   new Date(s)
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}/, '');
-function folded(line: string) {
+export function folded(line: string) {
   const parts = [''];
   for (const ch of line) {
     if (Buffer.byteLength(parts.at(-1)! + ch) > 75) parts.push(' ');
@@ -60,15 +74,7 @@ function calendar(m: Message, email: string) {
     ['LOCATION', m.body.location],
     ['DESCRIPTION', m.body.description],
   ]) {
-    if (value)
-      lines.push(
-        field +
-          ':' +
-          value
-            .replaceAll('\\', '\\\\')
-            .replace(/\r\n|\r|\n/g, '\\n')
-            .replace(/[,;]/g, '\\$&'),
-      );
+    if (value) lines.push(field + ':' + escapeText(value));
   }
   lines.push('END:VEVENT', 'END:VCALENDAR', '');
   return lines.map(folded).join('\r\n');
@@ -95,23 +101,33 @@ export function startMailer(pool: Pool) {
       ).rows[0];
       if (row) {
         const m: Message = row.payload;
+        const reminder: Reminder | undefined = row.payload.reminder;
         try {
-          const url = m.token
-            ? publicUrl('/invites/' + m.token)
-            : m.manage
-              ? publicUrl('/bookings/' + m.manage)
-              : '';
-          await smtp.sendMail({
-            from: m.organizer,
-            to: row.recipient,
-            subject: m.body.title,
-            text: [m.method, m.body.title, url].filter(Boolean).join('\n'),
-            icalEvent: {
-              method: m.method,
-              content: calendar(m, row.recipient),
-              filename: 'event.ics',
-            },
-          });
+          if (reminder)
+            await smtp.sendMail({
+              from: 'VietCalendar <no-reply@vietcalendar.local>',
+              to: row.recipient,
+              subject: reminder.subject,
+              text: reminder.text,
+            });
+          else {
+            const url = m.token
+              ? publicUrl('/invites/' + m.token)
+              : m.manage
+                ? publicUrl('/bookings/' + m.manage)
+                : '';
+            await smtp.sendMail({
+              from: m.organizer,
+              to: row.recipient,
+              subject: m.body.title,
+              text: [m.method, m.body.title, url].filter(Boolean).join('\n'),
+              icalEvent: {
+                method: m.method,
+                content: calendar(m, row.recipient),
+                filename: 'event.ics',
+              },
+            });
+          }
         } catch {
           await db.query(
             "UPDATE invitation_outbox SET attempts=attempts+1,next_attempt=now()+interval '5 seconds'*least(attempts+1,60) WHERE id=$1",
