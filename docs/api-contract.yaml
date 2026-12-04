@@ -1,0 +1,2783 @@
+openapi: 3.1.0
+info:
+  title: VietCalendar local API
+  version: 1.0.0
+  description: Same-origin JSON API. Ranges use inclusive starts and exclusive ends.
+    IDs and instance keys are opaque strings. See architecture.md for recurrence and
+    access semantics.
+servers:
+- url: /api/v1
+tags:
+- name: auth
+  description: Operations for auth
+- name: me
+  description: Operations for me
+- name: calendars
+  description: Operations for calendars
+- name: events
+  description: Operations for events
+- name: occurrences
+  description: Operations for occurrences
+- name: almanac
+  description: Operations for almanac
+- name: adjustments
+  description: Operations for adjustments
+- name: availability
+  description: Operations for availability
+- name: suggestions
+  description: Operations for suggestions
+- name: directory
+  description: Operations for directory
+- name: contacts
+  description: Operations for contacts
+- name: resources
+  description: Operations for resources
+- name: schedules
+  description: Operations for schedules
+- name: public
+  description: Operations for public
+- name: bookings
+  description: Operations for bookings
+- name: tasks
+  description: Operations for tasks
+- name: notifications
+  description: Operations for notifications
+- name: invites
+  description: Operations for invites
+security:
+- session: []
+paths:
+  /auth/register:
+    post:
+      operationId: postAuthRegister
+      tags:
+      - auth
+      summary: Register a local account with a personal calendar
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Register'
+  /auth/login:
+    post:
+      operationId: postAuthLogin
+      tags:
+      - auth
+      summary: Start cookie session
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /auth/logout:
+    post:
+      operationId: postAuthLogout
+      tags:
+      - auth
+      summary: End cookie session
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+  /me:
+    get:
+      operationId: getMe
+      tags:
+      - me
+      summary: Read current user
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /me/settings:
+    get:
+      operationId: getMeSettings
+      tags:
+      - me
+      summary: Read display and availability preferences
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+    put:
+      operationId: putMeSettings
+      tags:
+      - me
+      summary: Replace preferences
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Settings'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Settings'
+  /calendars:
+    get:
+      operationId: getCalendars
+      tags:
+      - calendars
+      summary: List calendars
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Calendar'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+    post:
+      operationId: postCalendars
+      tags:
+      - calendars
+      summary: Create Calendar
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Calendar'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalendarInput'
+  /calendars/{id}:
+    put:
+      operationId: putCalendarsId
+      tags:
+      - calendars
+      summary: Replace Calendar
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Calendar'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalendarInput'
+    delete:
+      operationId: deleteCalendarsId
+      tags:
+      - calendars
+      summary: Delete Calendar
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /calendars/{id}/acl:
+    get:
+      operationId: getCalendarsIdAcl
+      tags:
+      - calendars
+      summary: List calendar grants
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Grant'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      operationId: putCalendarsIdAcl
+      tags:
+      - calendars
+      summary: Replace calendar grants
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/Grant'
+  /events:
+    post:
+      operationId: postEvents
+      tags:
+      - events
+      summary: Create event or series
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventInput'
+  /events/{id}:
+    get:
+      operationId: getEventsId
+      tags:
+      - events
+      summary: Read editable definition or effective instance
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: instanceKey
+        in: query
+        required: false
+        schema:
+          type: string
+    put:
+      operationId: putEventsId
+      tags:
+      - events
+      summary: Replace event within scope
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: scope
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - this
+          - following
+          - all
+      - name: instanceKey
+        in: query
+        required: false
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventInput'
+    delete:
+      operationId: deleteEventsId
+      tags:
+      - events
+      summary: Delete event within scope
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: scope
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - this
+          - following
+          - all
+      - name: instanceKey
+        in: query
+        required: false
+        schema:
+          type: string
+  /occurrences:
+    get:
+      operationId: getOccurrences
+      tags:
+      - occurrences
+      summary: List overlapping occurrences and search visible details
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Occurrence'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: start
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: end
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: calendarIds
+        in: query
+        required: true
+        schema:
+          type: array
+          items:
+            type: string
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+  /almanac:
+    get:
+      operationId: getAlmanac
+      tags:
+      - almanac
+      summary: Read Vietnamese day annotations, end exclusive
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Day'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: start
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      - name: end
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+  /adjustments:
+    get:
+      operationId: getAdjustments
+      tags:
+      - adjustments
+      summary: List adjustments
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Adjustment'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+    post:
+      operationId: postAdjustments
+      tags:
+      - adjustments
+      summary: Create Adjustment
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Adjustment'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustmentInput'
+  /adjustments/{id}:
+    put:
+      operationId: putAdjustmentsId
+      tags:
+      - adjustments
+      summary: Replace Adjustment
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Adjustment'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdjustmentInput'
+    delete:
+      operationId: deleteAdjustmentsId
+      tags:
+      - adjustments
+      summary: Delete Adjustment
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /events/{id}/attendees:
+    get:
+      operationId: getEventsIdAttendees
+      tags:
+      - events
+      summary: Read guest responses and proposals
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Attendee'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /events/{id}/rsvp:
+    put:
+      operationId: putEventsIdRsvp
+      tags:
+      - events
+      summary: Record current invitee response
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Response'
+  /events/{id}/proposal:
+    put:
+      operationId: putEventsIdProposal
+      tags:
+      - events
+      summary: Propose a replacement time
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Timed'
+  /availability:
+    post:
+      operationId: postAvailability
+      tags:
+      - availability
+      summary: Read authorized busy intervals
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Busy'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityInput'
+  /suggestions:
+    post:
+      operationId: postSuggestions
+      tags:
+      - suggestions
+      summary: Find common slots within working hours
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Range'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityInput'
+  /directory/people:
+    get:
+      operationId: getDirectoryPeople
+      tags:
+      - directory
+      summary: Browse organization people
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+  /directory/groups:
+    get:
+      operationId: getDirectoryGroups
+      tags:
+      - directory
+      summary: Browse organization groups
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Group'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+  /directory/departments:
+    get:
+      operationId: getDirectoryDepartments
+      tags:
+      - directory
+      summary: Browse organization departments
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Department'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+  /contacts:
+    get:
+      operationId: getContacts
+      tags:
+      - contacts
+      summary: List contacts
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Contact'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: search
+        in: query
+        required: false
+        schema:
+          type: string
+    post:
+      operationId: postContacts
+      tags:
+      - contacts
+      summary: Create Contact
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactInput'
+  /contacts/{id}:
+    put:
+      operationId: putContactsId
+      tags:
+      - contacts
+      summary: Replace Contact
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Contact'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContactInput'
+    delete:
+      operationId: deleteContactsId
+      tags:
+      - contacts
+      summary: Delete Contact
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /resources:
+    get:
+      operationId: getResources
+      tags:
+      - resources
+      summary: List organization equipment and rooms
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Resource'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /schedules:
+    get:
+      operationId: getSchedules
+      tags:
+      - schedules
+      summary: List schedules
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+    post:
+      operationId: postSchedules
+      tags:
+      - schedules
+      summary: Create Schedule
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInput'
+  /schedules/{id}:
+    put:
+      operationId: putSchedulesId
+      tags:
+      - schedules
+      summary: Replace Schedule
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Schedule'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScheduleInput'
+    delete:
+      operationId: deleteSchedulesId
+      tags:
+      - schedules
+      summary: Delete Schedule
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /public/{slug}:
+    get:
+      operationId: getPublicSlug
+      tags:
+      - public
+      summary: Read appointment page
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicSchedule'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+  /public/{slug}/slots:
+    get:
+      operationId: getPublicSlugSlots
+      tags:
+      - public
+      summary: List bookable slots
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Range'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: start
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: end
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+  /public/{slug}/bookings:
+    post:
+      operationId: postPublicSlugBookings
+      tags:
+      - public
+      summary: Reserve a slot and send confirmation
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingInput'
+  /bookings/{token}:
+    get:
+      operationId: getBookingsToken
+      tags:
+      - bookings
+      summary: Read booking via private management token
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      operationId: putBookingsToken
+      tags:
+      - bookings
+      summary: Reschedule booking atomically
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                start:
+                  type: string
+                  format: date-time
+              additionalProperties: false
+              required:
+              - start
+    delete:
+      operationId: deleteBookingsToken
+      tags:
+      - bookings
+      summary: Cancel booking and release slot
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+  /tasks:
+    get:
+      operationId: getTasks
+      tags:
+      - tasks
+      summary: List tasks
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+    post:
+      operationId: postTasks
+      tags:
+      - tasks
+      summary: Create Task
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskInput'
+  /tasks/{id}:
+    put:
+      operationId: putTasksId
+      tags:
+      - tasks
+      summary: Replace Task
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskInput'
+    delete:
+      operationId: deleteTasksId
+      tags:
+      - tasks
+      summary: Delete Task
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /notifications:
+    get:
+      operationId: getNotifications
+      tags:
+      - notifications
+      summary: List current user notifications newest first
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notice'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+  /notifications/{id}/read:
+    put:
+      operationId: putNotificationsIdRead
+      tags:
+      - notifications
+      summary: Mark notification read
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /calendars/{id}/import:
+    post:
+      operationId: postCalendarsIdImport
+      tags:
+      - calendars
+      summary: Import iCalendar text atomically
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          text/calendar:
+            schema:
+              type: string
+  /calendars/{id}/export:
+    get:
+      operationId: getCalendarsIdExport
+      tags:
+      - calendars
+      summary: Export iCalendar definitions
+      responses:
+        '200':
+          description: Success
+          content:
+            text/calendar:
+              schema:
+                type: string
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /invites/{token}:
+    get:
+      operationId: getInvitesToken
+      tags:
+      - invites
+      summary: Read email invitation
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+  /invites/{token}/rsvp:
+    put:
+      operationId: putInvitesTokenRsvp
+      tags:
+      - invites
+      summary: Respond using invitation link
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Response'
+  /invites/{token}/proposal:
+    put:
+      operationId: putInvitesTokenProposal
+      tags:
+      - invites
+      summary: Propose time using invitation link
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+      security: []
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Timed'
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: vc_session
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        field:
+          type: string
+      additionalProperties: false
+      required:
+      - code
+      - message
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        orgRole:
+          type: string
+          enum:
+          - admin
+          - member
+        departmentId:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - email
+      - orgRole
+    Credentials:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      additionalProperties: false
+      required:
+      - email
+      - password
+    Window:
+      type: object
+      properties:
+        weekday:
+          type: integer
+          minimum: 1
+          maximum: 7
+        start:
+          type: string
+        end:
+          type: string
+      additionalProperties: false
+      required:
+      - weekday
+      - start
+      - end
+    Settings:
+      type: object
+      properties:
+        timezone:
+          type: string
+        locale:
+          type: string
+        theme:
+          type: string
+          enum:
+          - light
+          - dark
+          - system
+        showSolarTerms:
+          type: boolean
+        showAuspicious:
+          type: boolean
+        workingHours:
+          type: array
+          items:
+            $ref: '#/components/schemas/Window'
+        hiddenCalendarIds:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - timezone
+      - locale
+      - theme
+      - showSolarTerms
+      - showAuspicious
+      - workingHours
+      - hiddenCalendarIds
+    CalendarInput:
+      type: object
+      properties:
+        name:
+          type: string
+        color:
+          type: string
+        orgDefault:
+          type: string
+          enum:
+          - none
+          - busy
+          - details
+          - edit
+          - manage
+      additionalProperties: false
+      required:
+      - name
+      - color
+      - orgDefault
+    Calendar:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        orgDefault:
+          type: string
+          enum:
+          - none
+          - busy
+          - details
+          - edit
+          - manage
+        effectiveRole:
+          type: string
+          enum:
+          - none
+          - busy
+          - details
+          - edit
+          - manage
+        ownerId:
+          type: string
+        resourceId:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - color
+      - orgDefault
+      - effectiveRole
+      - ownerId
+    Grant:
+      type: object
+      properties:
+        principalType:
+          type: string
+          enum:
+          - user
+          - group
+        principalId:
+          type: string
+        role:
+          type: string
+          enum:
+          - busy
+          - details
+          - edit
+          - manage
+      additionalProperties: false
+      required:
+      - principalType
+      - principalId
+      - role
+    Range:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - start
+      - end
+    Timed:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        timezone:
+          type: string
+      additionalProperties: false
+      required:
+      - start
+      - end
+      - timezone
+    AllDay:
+      type: object
+      properties:
+        startDate:
+          type: string
+          format: date
+        endDate:
+          type: string
+          format: date
+        timezone:
+          type: string
+      additionalProperties: false
+      required:
+      - startDate
+      - endDate
+      - timezone
+    When:
+      oneOf:
+      - $ref: '#/components/schemas/Timed'
+      - $ref: '#/components/schemas/AllDay'
+    SolarRule:
+      type: object
+      properties:
+        rrule:
+          type: string
+      additionalProperties: false
+      required:
+      - rrule
+    LunarRule:
+      type: object
+      properties:
+        frequency:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        day:
+          type: integer
+          minimum: 1
+          maximum: 30
+        month:
+          type: integer
+          minimum: 1
+          maximum: 12
+        until:
+          type: string
+          format: date
+        leapMonth:
+          type: string
+          enum:
+          - regular
+          - leap
+          - both
+      additionalProperties: false
+      required:
+      - frequency
+      - day
+      - leapMonth
+    Repeat:
+      oneOf:
+      - $ref: '#/components/schemas/SolarRule'
+      - $ref: '#/components/schemas/LunarRule'
+    Guest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+      additionalProperties: false
+      required:
+      - email
+    Reminder:
+      type: object
+      properties:
+        channel:
+          type: string
+          enum:
+          - email
+          - inApp
+        minutesBefore:
+          type: integer
+          minimum: 0
+      additionalProperties: false
+      required:
+      - channel
+      - minutesBefore
+    EventInput:
+      type: object
+      properties:
+        calendarId:
+          type: string
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/When'
+        kind:
+          type: string
+          enum:
+          - event
+          - focus
+          - outOfOffice
+        busy:
+          type: boolean
+        guests:
+          type: array
+          items:
+            $ref: '#/components/schemas/Guest'
+        resourceIds:
+          type: array
+          items:
+            type: string
+        reminders:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reminder'
+        repeat:
+          $ref: '#/components/schemas/Repeat'
+        description:
+          type: string
+        location:
+          type: string
+      additionalProperties: false
+      required:
+      - calendarId
+      - title
+      - when
+      - kind
+      - busy
+      - guests
+      - resourceIds
+      - reminders
+    Event:
+      type: object
+      properties:
+        id:
+          type: string
+        calendarId:
+          type: string
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/When'
+        kind:
+          type: string
+          enum:
+          - event
+          - focus
+          - outOfOffice
+        busy:
+          type: boolean
+        guests:
+          type: array
+          items:
+            $ref: '#/components/schemas/Guest'
+        resourceIds:
+          type: array
+          items:
+            type: string
+        reminders:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reminder'
+        repeat:
+          $ref: '#/components/schemas/Repeat'
+        description:
+          type: string
+        location:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - calendarId
+      - title
+      - when
+      - kind
+      - busy
+      - guests
+      - resourceIds
+      - reminders
+    Occurrence:
+      type: object
+      properties:
+        eventId:
+          type: string
+        instanceKey:
+          type: string
+        calendarId:
+          type: string
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/When'
+        kind:
+          type: string
+          enum:
+          - event
+          - focus
+          - outOfOffice
+        busy:
+          type: boolean
+      additionalProperties: false
+      required:
+      - eventId
+      - instanceKey
+      - calendarId
+      - title
+      - when
+      - kind
+      - busy
+    Day:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        lunarDay:
+          type: integer
+        lunarMonth:
+          type: integer
+        lunarYear:
+          type: integer
+        leap:
+          type: boolean
+        labels:
+          type: array
+          items:
+            type: string
+        solarTerm:
+          type: string
+        auspiciousDay:
+          type: boolean
+        auspiciousHours:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - date
+      - lunarDay
+      - lunarMonth
+      - lunarYear
+      - leap
+      - labels
+    AdjustmentInput:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+        kind:
+          type: string
+          enum:
+          - dayOff
+          - workingDay
+        label:
+          type: string
+      additionalProperties: false
+      required:
+      - date
+      - kind
+      - label
+    Adjustment:
+      type: object
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+          format: date
+        kind:
+          type: string
+          enum:
+          - dayOff
+          - workingDay
+        label:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - date
+      - kind
+      - label
+    Response:
+      type: object
+      properties:
+        answer:
+          type: string
+          enum:
+          - 'yes'
+          - 'no'
+          - maybe
+        note:
+          type: string
+      additionalProperties: false
+      required:
+      - answer
+      - note
+    Attendee:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        answer:
+          type: string
+          enum:
+          - pending
+          - 'yes'
+          - 'no'
+          - maybe
+        note:
+          type: string
+        proposal:
+          $ref: '#/components/schemas/Timed'
+      additionalProperties: false
+      required:
+      - email
+      - answer
+      - note
+    AvailabilityInput:
+      type: object
+      properties:
+        userIds:
+          type: array
+          items:
+            type: string
+        resourceIds:
+          type: array
+          items:
+            type: string
+        range:
+          $ref: '#/components/schemas/Range'
+        durationMinutes:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+      required:
+      - userIds
+      - resourceIds
+      - range
+      - durationMinutes
+    Busy:
+      type: object
+      properties:
+        subjectId:
+          type: string
+        intervals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Range'
+      additionalProperties: false
+      required:
+      - subjectId
+      - intervals
+    Group:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        memberIds:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - memberIds
+    Department:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - name
+    ContactInput:
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+      additionalProperties: false
+      required:
+      - name
+      - email
+    Contact:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+      additionalProperties: false
+      required:
+      - id
+      - name
+      - email
+    Resource:
+      type: object
+      properties:
+        id:
+          type: string
+        calendarId:
+          type: string
+        name:
+          type: string
+        kind:
+          type: string
+          enum:
+          - room
+          - device
+        capacity:
+          type: integer
+        floor:
+          type: string
+        equipment:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+      required:
+      - id
+      - calendarId
+      - name
+      - kind
+      - capacity
+      - floor
+      - equipment
+    ScheduleInput:
+      type: object
+      properties:
+        title:
+          type: string
+        slug:
+          type: string
+        calendarId:
+          type: string
+        timezone:
+          type: string
+        windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Window'
+        durationMinutes:
+          type: integer
+        bufferBefore:
+          type: integer
+        bufferAfter:
+          type: integer
+        maxPerDay:
+          type: integer
+        enabled:
+          type: boolean
+      additionalProperties: false
+      required:
+      - title
+      - slug
+      - calendarId
+      - timezone
+      - windows
+      - durationMinutes
+      - bufferBefore
+      - bufferAfter
+      - maxPerDay
+      - enabled
+    Schedule:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        slug:
+          type: string
+        calendarId:
+          type: string
+        timezone:
+          type: string
+        windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/Window'
+        durationMinutes:
+          type: integer
+        bufferBefore:
+          type: integer
+        bufferAfter:
+          type: integer
+        maxPerDay:
+          type: integer
+        enabled:
+          type: boolean
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - slug
+      - calendarId
+      - timezone
+      - windows
+      - durationMinutes
+      - bufferBefore
+      - bufferAfter
+      - maxPerDay
+      - enabled
+    PublicSchedule:
+      type: object
+      properties:
+        title:
+          type: string
+        timezone:
+          type: string
+        durationMinutes:
+          type: integer
+      additionalProperties: false
+      required:
+      - title
+      - timezone
+      - durationMinutes
+    BookingInput:
+      type: object
+      properties:
+        start:
+          type: string
+          format: date-time
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+      additionalProperties: false
+      required:
+      - start
+      - name
+      - email
+    Booking:
+      type: object
+      properties:
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/Timed'
+        status:
+          type: string
+          enum:
+          - confirmed
+          - cancelled
+        manageUrl:
+          type: string
+          format: uri
+      additionalProperties: false
+      required:
+      - title
+      - when
+      - status
+      - manageUrl
+    TaskInput:
+      type: object
+      properties:
+        title:
+          type: string
+        done:
+          type: boolean
+        due:
+          type: string
+          format: date-time
+        reminder:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - title
+      - done
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        done:
+          type: boolean
+        due:
+          type: string
+          format: date-time
+        reminder:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - id
+      - title
+      - done
+    Notice:
+      type: object
+      properties:
+        id:
+          type: string
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        read:
+          type: boolean
+        eventId:
+          type: string
+      additionalProperties: false
+      required:
+      - id
+      - message
+      - createdAt
+      - read
+    ImportResult:
+      type: object
+      properties:
+        created:
+          type: integer
+        skipped:
+          type: integer
+      additionalProperties: false
+      required:
+      - created
+      - skipped
+    Register:
+      type: object
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      additionalProperties: false
+      required:
+      - name
+      - email
+      - password
+    Invitation:
+      type: object
+      properties:
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/When'
+        answer:
+          type: string
+          enum:
+          - pending
+          - 'yes'
+          - 'no'
+          - maybe
+        note:
+          type: string
+      additionalProperties: false
+      required:
+      - title
+      - when
+      - answer
+      - note
+  responses:
+    Error:
+      description: 400 invalid input, 401 session required, 403 forbidden, 404 unknown
+        or inaccessible, 409 scheduling conflict, 422 unsupported recurrence or import.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error400:
+      description: Invalid field or range
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error404:
+      description: Missing or inaccessible object
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error409:
+      description: Conflict with existing data or reservation
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error422:
+      description: Unsupported value or recurrence
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error401:
+      description: Session required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Error403:
+      description: Insufficient permission
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
