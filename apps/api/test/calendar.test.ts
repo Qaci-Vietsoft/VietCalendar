@@ -26,6 +26,7 @@ beforeAll(async () => {
       'migrations/002_calendar.sql',
       'migrations/003_group_name.sql',
       'migrations/004_invitations.sql',
+      'migrations/005_resources_schedules.sql',
       'seed.sql',
       'seed.sql',
     ])
@@ -334,4 +335,333 @@ test('accepted invitations contribute anonymous intervals and cross-zone slots f
   expect((await request('POST', '/suggestions', input, minh)).json()).toEqual([
     { start: at(13), end: at(14) },
   ]);
+});
+
+async function session(id: string) {
+  const r = await request('POST', '/auth/login', {
+    email: id + '@vietcalendar.local',
+    password: 'VietCalendarDemo',
+  });
+  return 'vc_session=' + r.cookies[0].value;
+}
+const meeting = (calendarId: string, start: string, end: string) => ({
+  calendarId,
+  title: 'Room ' + start,
+  kind: 'event',
+  busy: true,
+  guests: [],
+  reminders: [],
+  resourceIds: ['room-sen'],
+  when: { start, end, timezone: 'UTC' },
+});
+
+test('concurrent room reservations and failed series edits keep reservations', async () => {
+  const linh = await session('linh'),
+    minh = await session('minh');
+  const resources = (
+    await request('GET', '/resources', undefined, minh)
+  ).json();
+  expect(resources).toContainEqual({
+    id: 'room-sen',
+    calendarId: 'room-sen-calendar',
+    name: 'Phòng Sen',
+    kind: 'room',
+    capacity: 8,
+    floor: '3',
+    equipment: ['tv', 'whiteboard', 'video'],
+  });
+  const at = (h: number) =>
+    `2026-06-01T${String(h).padStart(2, '0')}:00:00.000Z`;
+  const race = await Promise.all([
+    request('POST', '/events', meeting('admin-personal', at(8), at(9))),
+    request('POST', '/events', meeting('linh-personal', at(8), at(9)), linh),
+  ]);
+  expect(race.map((r) => r.statusCode).sort(), race[0].body).toEqual([
+    200, 409,
+  ]);
+  const winner = race.find((r) => r.statusCode === 200)!.json();
+  // Adjacent reservations are allowed.
+  expect(
+    (await request('POST', '/events', meeting('admin-personal', at(9), at(10))))
+      .statusCode,
+  ).toBe(200);
+  const series = {
+    ...meeting('linh-personal', at(12), at(13)),
+    repeat: { rrule: 'FREQ=DAILY;COUNT=3' },
+  };
+  const created = await request('POST', '/events', series, linh);
+  expect(created.statusCode, created.body).toBe(200);
+  const blocker = meeting(
+    'admin-personal',
+    '2026-06-03T15:00:00.000Z',
+    '2026-06-03T16:00:00.000Z',
+  );
+  expect((await request('POST', '/events', blocker)).statusCode).toBe(200);
+  const moved = await request(
+    'PUT',
+    '/events/' + created.json().id + '?scope=all',
+    {
+      ...series,
+      when: {
+        ...series.when,
+        start: '2026-06-01T15:00:00.000Z',
+        end: '2026-06-01T16:00:00.000Z',
+      },
+    },
+    linh,
+  );
+  expect(moved.statusCode).toBe(409);
+  const input = {
+    range: { start: at(0), end: '2026-06-04T00:00:00.000Z' },
+    durationMinutes: 60,
+    userIds: [],
+    resourceIds: ['room-sen'],
+  };
+  expect((await request('POST', '/availability', input, minh)).json()).toEqual([
+    {
+      subjectId: 'room-sen',
+      intervals: [
+        { start: at(8), end: at(10) },
+        { start: at(12), end: at(13) },
+        { start: '2026-06-02T12:00:00.000Z', end: '2026-06-02T13:00:00.000Z' },
+        { start: '2026-06-03T12:00:00.000Z', end: '2026-06-03T13:00:00.000Z' },
+        { start: '2026-06-03T15:00:00.000Z', end: '2026-06-03T16:00:00.000Z' },
+      ],
+    },
+  ]);
+  const unbounded = await request('POST', '/events', {
+    ...meeting(
+      'admin-personal',
+      '2026-07-01T00:00:00Z',
+      '2026-07-01T01:00:00Z',
+    ),
+    repeat: { rrule: 'FREQ=WEEKLY' },
+  });
+  expect(unbounded.statusCode).toBe(422);
+  const view = await request(
+    'GET',
+    `/occurrences?calendarIds=room-sen-calendar&start=${at(0)}&end=${at(23)}`,
+    undefined,
+    minh,
+  );
+  expect(view.json().map((o: { title: string }) => o.title)).toEqual([
+    'Bận',
+    'Bận',
+  ]);
+  expect(
+    (
+      await request(
+        'DELETE',
+        '/events/' + winner.id + '?scope=all',
+        undefined,
+        winner.calendarId === 'linh-personal' ? linh : cookie,
+      )
+    ).statusCode,
+  ).toBe(204);
+  expect(
+    (
+      await request(
+        'POST',
+        '/events',
+        meeting('linh-personal', at(8), at(9)),
+        linh,
+      )
+    ).statusCode,
+  ).toBe(200);
+});
+
+test('public bookings race, respect buffers and cap, and keep the old slot on failed reschedule', async () => {
+  const linh = await session('linh');
+  const schedule = {
+    title: 'Hỏi đáp',
+    slug: 'hoi-dap',
+    calendarId: 'linh-personal',
+    timezone: 'Asia/Ho_Chi_Minh',
+    windows: [{ weekday: 1, start: '09:00', end: '11:00' }],
+    durationMinutes: 30,
+    bufferBefore: 15,
+    bufferAfter: 15,
+    maxPerDay: 2,
+    enabled: true,
+  };
+  const created = await request('POST', '/schedules', schedule, linh);
+  expect(created.statusCode, created.body).toBe(200);
+  expect((await request('POST', '/schedules', schedule, linh)).statusCode).toBe(
+    409,
+  );
+  expect((await request('GET', '/schedules', undefined, linh)).json()).toEqual([
+    { ...schedule, id: created.json().id },
+  ]);
+  expect(
+    (await request('GET', '/public/hoi-dap', undefined, '')).json(),
+  ).toEqual({
+    title: 'Hỏi đáp',
+    timezone: 'Asia/Ho_Chi_Minh',
+    durationMinutes: 30,
+  });
+  const local = (hm: string) =>
+    new Date(`2027-03-15T${hm}:00+07:00`).toISOString();
+  const slots = async () =>
+    (
+      await request(
+        'GET',
+        `/public/hoi-dap/slots?start=${local('00:00')}&end=${local('23:59')}`,
+        undefined,
+        '',
+      )
+    )
+      .json()
+      .map((r: { start: string }) => r.start);
+  expect(await slots()).toEqual(
+    ['09:00', '09:15', '09:30', '09:45', '10:00', '10:15', '10:30'].map(local),
+  );
+  const guest = (name: string, start: string) => ({
+    name,
+    email: name + '@guest.test',
+    start,
+  });
+  const race = await Promise.all(
+    ['an', 'binh'].map((n) =>
+      request('POST', '/public/hoi-dap/bookings', guest(n, local('09:00')), ''),
+    ),
+  );
+  expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+  const first = race.find((r) => r.statusCode === 200)!.json();
+  expect(first).toMatchObject({ title: 'Hỏi đáp', status: 'confirmed' });
+  const token = (b: { manageUrl: string }) =>
+    '/bookings/' + b.manageUrl.split('/bookings/')[1];
+  expect(await slots()).toEqual(
+    ['09:45', '10:00', '10:15', '10:30'].map(local),
+  );
+  const second = await request(
+    'POST',
+    '/public/hoi-dap/bookings',
+    guest('chi', local('10:30')),
+    '',
+  );
+  expect(second.statusCode, second.body).toBe(200);
+  expect(await slots()).toEqual([]);
+  expect(
+    (
+      await request(
+        'POST',
+        '/public/hoi-dap/bookings',
+        guest('dung', local('10:00')),
+        '',
+      )
+    ).statusCode,
+  ).toBe(409);
+  const failed = await request(
+    'PUT',
+    token(first),
+    { start: local('10:15') },
+    '',
+  );
+  expect(failed.statusCode).toBe(409);
+  expect(
+    (await request('GET', token(first), undefined, '')).json().when.start,
+  ).toBe(local('09:00'));
+  const host = await request(
+    'GET',
+    `/occurrences?calendarIds=linh-personal&start=${local('00:00')}&end=${local('23:59')}`,
+    undefined,
+    linh,
+  );
+  expect(
+    host.json().map((o: { when: { start: string } }) => o.when.start),
+  ).toEqual([local('09:00'), local('10:30')]);
+  expect(
+    (await request('DELETE', token(second.json()), undefined, '')).statusCode,
+  ).toBe(204);
+  expect(await slots()).toEqual(
+    ['09:45', '10:00', '10:15', '10:30'].map(local),
+  );
+  const moved = await request(
+    'PUT',
+    token(first),
+    { start: local('10:30') },
+    '',
+  );
+  expect(moved.statusCode, moved.body).toBe(200);
+  expect(await slots()).toEqual(
+    ['09:00', '09:15', '09:30', '09:45'].map(local),
+  );
+  expect(
+    (await request('GET', token(second.json()), undefined, '')).json().status,
+  ).toBe('cancelled');
+  expect(
+    (await request('GET', '/bookings/' + 'a'.repeat(64), undefined, ''))
+      .statusCode,
+  ).toBe(404);
+});
+
+test('personal contacts stay private and group guests collapse duplicates', async () => {
+  const linh = await session('linh');
+  const contact = await request('POST', '/contacts', {
+    name: 'Bác Tư',
+    email: 'BacTu@Example.test',
+  });
+  expect(contact.json()).toMatchObject({
+    name: 'Bác Tư',
+    email: 'bactu@example.test',
+  });
+  expect(
+    (
+      await request('POST', '/contacts', {
+        name: 'Dup',
+        email: 'bactu@example.test',
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect((await request('GET', '/contacts?search=tư')).json()).toEqual([
+    contact.json(),
+  ]);
+  expect(
+    (await request('GET', '/contacts?search=bactu', undefined, linh)).json(),
+  ).toEqual([]);
+  const path = '/contacts/' + contact.json().id;
+  expect(
+    (await request('PUT', path, { name: 'X', email: 'x@example.test' }, linh))
+      .statusCode,
+  ).toBe(404);
+  expect((await request('DELETE', path, undefined, linh)).statusCode).toBe(404);
+  const people = (
+    await request('GET', '/directory/people?search=vận hành')
+  ).json();
+  expect(people.map((p: { id: string }) => p.id).sort()).toEqual([
+    'admin',
+    'linh',
+  ]);
+  const group = (
+    await request('GET', '/directory/groups?search=đồng')
+  ).json()[0];
+  const everyone = (await request('GET', '/directory/people')).json();
+  const emails = group.memberIds.map(
+    (id: string) => everyone.find((p: { id: string }) => p.id === id).email,
+  );
+  const event = await request('POST', '/events', {
+    ...meeting(
+      'admin-personal',
+      '2026-08-01T01:00:00Z',
+      '2026-08-01T02:00:00Z',
+    ),
+    resourceIds: [],
+    guests: [
+      ...emails,
+      'LINH@vietcalendar.local',
+      'bactu@example.test',
+      'BacTu@example.test',
+    ].map((email) => ({ email })),
+  });
+  expect(event.statusCode, event.body).toBe(200);
+  expect(
+    (await request('GET', '/events/' + event.json().id + '/attendees'))
+      .json()
+      .map((a: { email: string }) => a.email),
+  ).toEqual([
+    'bactu@example.test',
+    'linh@vietcalendar.local',
+    'minh@vietcalendar.local',
+  ]);
+  expect((await request('DELETE', path)).statusCode).toBe(204);
 });

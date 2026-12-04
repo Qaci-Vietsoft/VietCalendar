@@ -9,6 +9,9 @@ import { eventRoute, occurrences } from './events.js';
 import { invitation, attendees } from './invitations.js';
 import { availability } from './availability.js';
 import { startMailer } from './mail.js';
+import { contacts } from './contacts.js';
+import { listResources } from './resources.js';
+import { book, manageBooking, publicSchedule, schedules } from './schedules.js';
 interface Operation {
   parameters?: {
     in: string;
@@ -86,6 +89,16 @@ async function dispatch(
     if (!rows.length) error(401, 'Invalid credentials');
     return login(db, reply, rows[0]);
   }
+  if (path.startsWith('/public/')) {
+    reply.header('cache-control', 'no-store');
+    if (path.endsWith('/bookings'))
+      return book(db, id, input as S['BookingInput']);
+    return publicSchedule(db, id, path.endsWith('/slots') ? query : undefined);
+  }
+  if (path.startsWith('/bookings/')) {
+    reply.header('cache-control', 'no-store');
+    return manageBooking(db, m, id, input as { start: string });
+  }
   if (path.startsWith('/invites/')) {
     reply.header('cache-control', 'no-store');
     return invitation(db, path, id, input);
@@ -112,7 +125,8 @@ async function dispatch(
   if (path === '/directory/people') {
     const { rows } = await db.query(
       `SELECT ${userFields} FROM app_user
-       WHERE org_id = $1 AND (strpos(lower(name), lower($2)) > 0 OR strpos(lower(email), lower($2)) > 0)
+       WHERE org_id = $1 AND (strpos(lower(name), lower($2)) > 0 OR strpos(lower(email), lower($2)) > 0
+         OR EXISTS(SELECT FROM department d WHERE d.id = department_id AND strpos(lower(d.name), lower($2)) > 0))
        ORDER BY name,id`,
       [user.org_id, query.search?.trim() ?? ''],
     );
@@ -193,6 +207,18 @@ async function dispatch(
       ).rows[0].id;
     return (await calendars(db, user.id)).find((c) => c.id === id);
   }
+  if (path.startsWith('/contacts'))
+    return contacts(
+      db,
+      user.id,
+      m,
+      id,
+      input as S['ContactInput'],
+      query.search,
+    );
+  if (path === '/resources') return listResources(db, user.org_id);
+  if (path.startsWith('/schedules'))
+    return schedules(db, user.id, m, id, input as S['ScheduleInput']);
   if (path === '/availability' || path === '/suggestions')
     return availability(
       db,
@@ -303,7 +329,11 @@ export function registerApi(app: FastifyInstance) {
     (err: Error & { code?: string; statusCode?: number }, req, reply) => {
       const status =
         err.statusCode ??
-        (err instanceof RangeError ? 422 : err.code === '23505' ? 409 : 500);
+        (err instanceof RangeError
+          ? 422
+          : err.code === '23505' || err.code === '23P01'
+            ? 409
+            : 500);
       reply.removeHeader('set-cookie');
       if (status === 500) req.log.error(err);
       reply.code(status).send({
@@ -311,9 +341,11 @@ export function registerApi(app: FastifyInstance) {
         message:
           status === 500
             ? 'Internal error'
-            : status === 409
+            : err.code === '23505'
               ? 'Already exists'
-              : err.message,
+              : err.code === '23P01'
+                ? 'Time already reserved'
+                : err.message,
       });
     },
   );
@@ -321,7 +353,7 @@ export function registerApi(app: FastifyInstance) {
     spec.paths as Record<string, Record<string, Operation>>,
   )) {
     if (
-      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\}(\/(attendees|rsvp|proposal))?)?|availability|suggestions|invites\/\{token\}(\/(proposal|rsvp))?|occurrences|almanac|directory\/(people|groups|departments)|adjustments(\/\{id\})?)$/.test(
+      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\}(\/(attendees|rsvp|proposal))?)?|availability|suggestions|invites\/\{token\}(\/(proposal|rsvp))?|occurrences|almanac|directory\/(people|groups|departments)|adjustments(\/\{id\})?|contacts(\/\{id\})?|resources|schedules(\/\{id\})?|public\/\{slug\}(\/(slots|bookings))?|bookings\/\{token\})$/.test(
         path,
       )
     )
@@ -343,7 +375,7 @@ export function registerApi(app: FastifyInstance) {
       };
       app.route({
         method: m,
-        url: '/api/v1' + path.replace(/\{(?:id|token)\}/, ':id'),
+        url: '/api/v1' + path.replace(/\{(?:id|token|slug)\}/, ':id'),
         schema: JSON.parse(
           JSON.stringify(schema).replaceAll(
             '#/components/schemas/',

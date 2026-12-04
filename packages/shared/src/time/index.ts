@@ -61,7 +61,7 @@ export function validateEvent(e: S['EventInput']) {
   if (
     new Set(e.guests.map((g) => g.email.toLowerCase())).size !==
       e.guests.length ||
-    e.resourceIds.length
+    new Set(e.resourceIds).size !== e.resourceIds.length
   )
     fail('Invalid guest or resource');
   if (e.repeat) {

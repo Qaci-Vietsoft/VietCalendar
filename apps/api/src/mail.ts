@@ -10,6 +10,7 @@ type Message = {
   key?: string;
   following?: boolean;
   token?: string;
+  manage?: string;
 };
 const stamp = (s: string) =>
   new Date(s)
@@ -72,6 +73,8 @@ function calendar(m: Message, email: string) {
   lines.push('END:VEVENT', 'END:VCALENDAR', '');
   return lines.map(folded).join('\r\n');
 }
+export const publicUrl = (path: string) =>
+  new URL(path, process.env.PUBLIC_URL ?? 'http://localhost:3000').href;
 export function startMailer(pool: Pool) {
   const smtp = nodemailer.createTransport({
     host: process.env.SMTP_HOST ?? '127.0.0.1',
@@ -94,11 +97,10 @@ export function startMailer(pool: Pool) {
         const m: Message = row.payload;
         try {
           const url = m.token
-            ? new URL(
-                '/invites/' + m.token,
-                process.env.PUBLIC_URL ?? 'http://localhost:3000',
-              ).href
-            : '';
+            ? publicUrl('/invites/' + m.token)
+            : m.manage
+              ? publicUrl('/bookings/' + m.manage)
+              : '';
           await smtp.sendMail({
             from: m.organizer,
             to: row.recipient,

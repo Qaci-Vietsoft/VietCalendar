@@ -20,3 +20,29 @@ BEGIN
  UPDATE event SET body=jsonb_set(body,'{guests}','[{"email":"linh@vietcalendar.local"},{"email":"minh@vietcalendar.local"}]') WHERE id='welcome';
  INSERT INTO attendee(event_id,email) SELECT 'welcome',email FROM app_user WHERE id IN ('minh','linh') AND EXISTS(SELECT FROM event WHERE id='welcome') ON CONFLICT DO NOTHING;
 END $$;
+DO $$
+BEGIN
+ INSERT INTO demo_seed VALUES(3) ON CONFLICT DO NOTHING;
+ IF NOT FOUND OR NOT EXISTS(SELECT FROM app_user WHERE id='admin') THEN RETURN; END IF;
+ INSERT INTO calendar(id,owner_id,name,color,org_default,is_primary) VALUES
+  ('room-sen-calendar','admin','Phòng Sen','#8a5a00','busy',false),
+  ('projector-calendar','admin','Máy chiếu','#5a3d8a','busy',false);
+ INSERT INTO resource(id,calendar_id,name,kind,capacity,floor,equipment) VALUES
+  ('room-sen','room-sen-calendar','Phòng Sen','room',8,'3',ARRAY['tv','whiteboard','video']),
+  ('projector','projector-calendar','Máy chiếu','device',0,'3',ARRAY['hdmi']);
+ INSERT INTO contact(owner_id,name,email) VALUES
+  ('admin','Chú Ba','chuba@example.test'),
+  ('admin','Đối tác An Phát','lienhe@anphat.example.test'),
+  ('linh','Mẹ','me@example.test');
+ INSERT INTO schedule(id,owner_id,calendar_id,slug,title,timezone,windows,duration_minutes,buffer_before,buffer_after,max_per_day,enabled) VALUES
+  ('admin-consult','admin','admin-personal','tu-van','Tư vấn 30 phút','Asia/Ho_Chi_Minh',
+   '[{"weekday":1,"start":"09:00","end":"12:00"},{"weekday":2,"start":"09:00","end":"12:00"},{"weekday":3,"start":"14:00","end":"17:00"},{"weekday":4,"start":"09:00","end":"12:00"},{"weekday":5,"start":"09:00","end":"12:00"}]',
+   30,10,10,4,true);
+ INSERT INTO event(id,calendar_id,organizer_id,body)
+ SELECT 'room-review','team','admin',jsonb_build_object('calendarId','team','title','Họp đánh giá tuần','kind','event','busy',true,
+  'guests','[{"email":"linh@vietcalendar.local"},{"email":"minh@vietcalendar.local"}]'::jsonb,'reminders','[]'::jsonb,'resourceIds','["room-sen","projector"]'::jsonb,
+  'when',jsonb_build_object('start',to_char((d+1+time '10:00') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'end',to_char((d+1+time '11:00') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'timezone','Asia/Ho_Chi_Minh'))
+ FROM (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d) anchor WHERE EXISTS(SELECT FROM calendar WHERE id='team');
+ INSERT INTO attendee(event_id,email) SELECT 'room-review',email FROM app_user WHERE id IN ('minh','linh') AND EXISTS(SELECT FROM event WHERE id='room-review');
+ INSERT INTO reservation SELECT r,'room-review',tstzrange((body->'when'->>'start')::timestamptz,(body->'when'->>'end')::timestamptz) FROM event CROSS JOIN unnest(ARRAY['room-sen','projector']) r WHERE id='room-review';
+END $$;

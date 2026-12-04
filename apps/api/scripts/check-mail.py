@@ -50,3 +50,16 @@ request("PUT", path + "?scope=all", event)
 assert capture(event["title"], 2, "REQUEST")[0] == uid
 request("DELETE", path + "?scope=all")
 assert capture(event["title"], 3, "CANCEL")[0] == uid
+
+# Public booking on the seeded schedule: confirmation and cancellation carry the private link.
+now = time.time()
+window = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3600)), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 21 * 86400))
+slots = request("GET", f"/public/tu-van/slots?start={window[0]}&end={window[1]}")
+assert slots, "Seeded schedule has no open slots"
+booking = request("POST", "/public/tu-van/bookings", {"start": slots[0]["start"], "name": "Khách Mailpit", "email": "visitor@example.test"})
+manage = "/bookings/" + booking["manageUrl"].split("/bookings/")[1]
+uid, text = capture("Tư vấn 30 phút", 0, "REQUEST")
+assert booking["manageUrl"] in text
+request("DELETE", manage)
+assert capture("Tư vấn 30 phút", 1, "CANCEL")[0] == uid
+assert request("GET", manage)["status"] == "cancelled"

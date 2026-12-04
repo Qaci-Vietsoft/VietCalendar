@@ -12,8 +12,11 @@ export function buildApp(webRoot?: string) {
 
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
-    app.get('/invites/:token', (_req, reply) =>
-      reply.header('cache-control', 'no-store').sendFile('index.html'),
+    // Client routes (invitations, bookings, public pages) load the SPA shell.
+    app.setNotFoundHandler((req, reply) =>
+      req.method === 'GET' && !req.url.startsWith('/api/')
+        ? reply.header('cache-control', 'no-store').sendFile('index.html')
+        : reply.code(404).send({ code: 'HTTP_404', message: 'Not found' }),
     );
   }
 

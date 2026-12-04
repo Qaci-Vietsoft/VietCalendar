@@ -5,8 +5,9 @@ import {
   instances,
   validateEvent,
 } from '@vietcalendar/shared/time';
-import { access, error, type DB, type S } from './store.js';
+import { access, calendars, error, type DB, type S } from './store.js';
 import { notifyGuests } from './invitations.js';
+import { checkResources, reserve } from './resources.js';
 type Event = S['EventInput'];
 type When = S['When'];
 interface Row {
@@ -36,6 +37,27 @@ function original(row: Row, key: string) {
   return match;
 }
 export async function eventRoute(
+  db: DB,
+  user: string,
+  method: string,
+  id: string | undefined,
+  body: Event,
+  scope?: string,
+  key?: string,
+) {
+  if (method === 'POST' || method === 'PUT') {
+    const org = (
+      await db.query('SELECT org_id FROM app_user WHERE id=$1', [user])
+    ).rows[0].org_id;
+    await checkResources(db, org, body.resourceIds);
+  }
+  const result = await writeEvent(db, user, method, id, body, scope, key);
+  if (method !== 'GET')
+    for (const touched of new Set([id, result?.id]))
+      if (touched) await reserve(db, touched);
+  return result;
+}
+async function writeEvent(
   db: DB,
   user: string,
   method: string,
@@ -239,20 +261,40 @@ export async function occurrences(
   if (!(end > start) || end - start > 366 * 86400000)
     error(400, 'Invalid range');
   const out: S['Occurrence'][] = [];
+  const roles = new Map(
+    (await calendars(db, user)).map((c) => [c.id, c.effectiveRole]),
+  );
   for (const calendarId of new Set(ids)) {
     const cal = await access(db, user, calendarId, 'busy');
-    const busy = cal.effectiveRole === 'busy';
-    if (busy && search) continue;
+    const resource: string | undefined = (
+      await db.query('SELECT id FROM resource WHERE calendar_id=$1', [
+        calendarId,
+      ])
+    ).rows[0]?.id;
+    if (cal.effectiveRole === 'busy' && search) continue;
     const intervals: number[][] = [];
     for (const row of (
-      await db.query<Row & { answer?: S['Attendee']['answer'] }>(
-        `SELECT e.*,a.answer FROM event e LEFT JOIN attendee a ON a.event_id=e.id AND a.email=(SELECT email FROM app_user WHERE id=$2) WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)`,
+      await db.query<
+        Row & { answer?: S['Attendee']['answer']; calendar_id: string }
+      >(
+        `SELECT e.*,a.answer FROM event e LEFT JOIN attendee a ON a.event_id=e.id AND a.email=(SELECT email FROM app_user WHERE id=$2) WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL) OR e.id IN (SELECT r.event_id FROM reservation r JOIN resource s ON s.id=r.resource_id WHERE s.calendar_id=$1)`,
         [calendarId, user, cal.primary && cal.ownerId === user],
       )
     ).rows) {
+      // Reservations project onto the resource calendar; their details stay
+      // limited to viewers of the organizing calendar.
+      const projected = resource && row.calendar_id !== calendarId;
+      const busy =
+        cal.effectiveRole === 'busy' ||
+        (projected &&
+          !['details', 'edit', 'manage'].includes(
+            roles.get(row.calendar_id) ?? 'none',
+          ));
+      if (busy && search) continue;
       function add(e: Event, key: string) {
         const [a, b] = bounds(e.when);
         if (a >= end || b <= start) return;
+        if (projected && !e.resourceIds.includes(resource)) return;
         if (busy) {
           if (e.busy || e.kind === 'outOfOffice')
             intervals.push([Math.max(start, a), Math.min(end, b)]);
