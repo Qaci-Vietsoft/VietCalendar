@@ -6,7 +6,7 @@ const channel = process.env.PLAYWRIGHT_CHANNEL;
 
 export default defineConfig({
   testDir: 'e2e',
-  testMatch: ['smoke.e2e.ts', 'sharing.e2e.ts', 'invites.e2e.ts'],
+  testMatch: ['smoke.e2e.ts', 'm1.e2e.ts', 'sharing.e2e.ts', 'invites.e2e.ts'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   use: {
@@ -14,17 +14,24 @@ export default defineConfig({
     locale: 'vi-VN',
     timezoneId: 'Asia/Ho_Chi_Minh',
     trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
   },
   projects: [
     {
       name: 'desktop',
       use: { ...devices['Desktop Chrome'], channel },
-      grepInvert: /@touch/,
+      grepInvert: /@touch|@mobile/,
     },
     {
       name: 'phone',
       use: { ...devices['Pixel 7'], channel },
-      grep: /@touch/,
+      grep: /@touch|@mobile/,
+    },
+    {
+      // WebKit, the engine behind iOS Safari.
+      name: 'iphone',
+      use: { ...devices['iPhone 13'] },
+      grep: /@mobile/,
     },
   ],
 });

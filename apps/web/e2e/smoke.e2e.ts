@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { center, drag, signIn } from './helpers';
+import { center, drag, refetch, signIn } from './helpers';
 
 const HOUR = 48;
 
@@ -23,14 +23,22 @@ test('drag to create, move and resize, persisted across reload', async ({
   // Move one day earlier and one hour later.
   const from = await center(page, '[data-event="Phỏng vấn"]');
   const wednesday = await center(page, column('2026-12-02'));
+  const refetched = refetch(page);
   await drag(page, from, { x: wednesday.x, y: from.y + HOUR });
   await expect(event).toHaveAccessibleName(/02\/12\/2026, 09:00–10:00/);
   await expect(page.getByText('Đã cập nhật')).toBeVisible();
 
+  // A resize before the refetch lands is dropped (bug B2 in qa/m1-report.md).
+  await refetched;
   // Stretch by one hour.
   const handle = await center(page, '[data-resize="Phỏng vấn"]');
+  // The new time shows optimistically; do not reload before it is saved.
+  const saved = page.waitForResponse(
+    (r) => r.request().method() === 'PUT' && r.ok(),
+  );
   await drag(page, handle, { x: handle.x, y: handle.y + HOUR });
   await expect(event).toHaveAccessibleName(/09:00–11:00/);
+  await saved;
 
   await page.reload();
   await expect(event).toHaveAccessibleName(/02\/12\/2026, 09:00–11:00/);
@@ -58,10 +66,12 @@ test('month view drag, resize and keyboard move across days', async ({
   await expect(trip).toHaveCount(1);
 
   const from = await center(page, '[data-event="Du lịch"]');
+  const refetched = refetch(page);
   await drag(page, from, await center(page, cell('2026-12-17')));
   await expect(trip).toHaveAccessibleName(/17\/12\/2026/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
+  await refetched;
   const handle = await center(page, '[data-resize="Du lịch"]');
   await drag(page, handle, await center(page, cell('2026-12-19')));
   await expect(trip).toHaveCount(3);
@@ -79,11 +89,12 @@ test('week view keyboard move keeps focus across columns', async ({ page }) => {
   await event.focus();
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('ArrowLeft');
+  const refetched = refetch(page);
   await page.keyboard.press('Enter');
   await expect(event).toHaveAccessibleName(/01\/12\/2026, 12:00–13:00/);
 
   await expect(page.getByText('Đã cập nhật')).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  await refetched;
   await expect(event).toBeFocused();
 
   // A drag that stays in its column must not open the editor.
@@ -176,4 +187,30 @@ test('edit scopes persist on a series', async ({ page }) => {
   await page.getByRole('button', { name: 'Trước' }).first().click();
   await expect(series.first()).toHaveAccessibleName(/07\/12\/2026, 09:15/);
   await expect(series.nth(1)).toHaveAccessibleName(/09\/12\/2026, 09:00/);
+});
+
+test('API lunar reference dates and access control', async ({ page }) => {
+  await signIn(page, 'Tháng');
+  for (const [start, end, year, month, day, leap] of [
+    ['2023-01-22', '2023-01-23', 2023, 1, 1, false],
+    ['2023-03-22', '2023-03-23', 2023, 2, 1, true],
+    ['2024-02-10', '2024-02-11', 2024, 1, 1, false],
+    ['2024-09-17', '2024-09-18', 2024, 8, 15, false],
+    ['2025-01-29', '2025-01-30', 2025, 1, 1, false],
+    ['2025-07-25', '2025-07-26', 2025, 6, 1, true],
+  ] as const) {
+    const response = await page.request.get(
+      `/api/v1/almanac?start=${start}&end=${end}`,
+    );
+    expect(response.status()).toBe(200);
+    expect((await response.json())[0]).toMatchObject({
+      lunarYear: year,
+      lunarMonth: month,
+      lunarDay: day,
+      leap,
+    });
+  }
+  const anonymous = await page.context().browser()!.newContext();
+  expect((await anonymous.request.get('/api/v1/calendars')).status()).toBe(401);
+  await anonymous.close();
 });

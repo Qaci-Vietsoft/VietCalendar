@@ -112,3 +112,13 @@ export async function drag(
   await page.mouse.move(to.x, to.y, { steps: 8 });
   await page.mouse.up();
 }
+
+/** Resolves once the reloaded occurrences are on screen; call before the action. */
+export async function refetch(page: Page) {
+  const response = await page.waitForResponse(
+    (r) => r.url().includes('/api/v1/occurrences?') && r.ok(),
+  );
+  await response.finished();
+  // The page's clock is faked, so wait from the test side for React to render.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
