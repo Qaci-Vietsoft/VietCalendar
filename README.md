@@ -35,6 +35,8 @@ Open [Vite](http://localhost:5173). It proxies `/healthz` and `/api/v1` to Fasti
 
 All published ports bind to loopback. Inside Compose, connect to SMTP at `mailpit:1025`.
 
+The built app (not the Vite dev server) installs as a PWA. A service worker keeps the app shell and the browser keeps read-only snapshots of what the signed-in account has viewed; signing out or switching account erases them.
+
 ## Workspace checks
 
 Run `pnpm gen` after changing `docs/api-contract.yaml` and commit the resulting files under `packages/shared/src/generated/`. CI checks for drift. Run `pnpm lint`, `pnpm test`, and `pnpm build` from the workspace root.

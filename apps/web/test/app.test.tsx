@@ -45,6 +45,10 @@ async function signIn(view = 'Tuần') {
   );
   fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập' }));
   fireEvent.click(await screen.findByRole('tab', { name: view }));
+  // Buttons and shortcuts need the calendar list.
+  await waitFor(() =>
+    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+  );
 }
 
 const events = (title: string) => [

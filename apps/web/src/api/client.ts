@@ -22,7 +22,11 @@ import type {
   EventInput,
   Grant,
   Group,
+  ImportResult,
   Invitation,
+  Notice,
+  Task,
+  TaskInput,
   Occurrence,
   Range,
   Reply,
@@ -216,6 +220,52 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
       ),
     cancelBooking: (value: string) =>
       unwrap(client.DELETE('/bookings/{token}', token(value))),
+    myRsvp: (eventId: string) =>
+      unwrap<Invitation>(client.GET('/events/{id}/rsvp', id(eventId))),
+    search: (
+      start: string,
+      end: string,
+      calendarIds: string[],
+      search: string,
+    ) =>
+      unwrap<Occurrence[]>(
+        client.GET('/occurrences', {
+          params: { query: { start, end, calendarIds, search } },
+        }),
+      ),
+    tasks: () => unwrap<Task[]>(client.GET('/tasks')),
+    createTask: (body: TaskInput) =>
+      unwrap<Task>(client.POST('/tasks', { body })),
+    updateTask: (task: string, body: TaskInput) =>
+      unwrap<Task>(client.PUT('/tasks/{id}', { ...id(task), body })),
+    deleteTask: (task: string) =>
+      unwrap(client.DELETE('/tasks/{id}', id(task))),
+    notices: () => unwrap<Notice[]>(client.GET('/notifications')),
+    readNotice: (notice: string) =>
+      unwrap(client.PUT('/notifications/{id}/read', id(notice))),
+    exportCalendar: (cal: string) =>
+      unwrap<string>(
+        client.GET('/calendars/{id}/export', {
+          ...id(cal),
+          parseAs: 'text',
+        }),
+      ),
+    /** Refusals carry the server's reason, which names the bad entry. */
+    importCalendar: async (cal: string, text: string) => {
+      const request = client.POST('/calendars/{id}/import', {
+        ...id(cal),
+        body: text,
+        bodySerializer: (body: string) => body,
+        headers: { 'content-type': 'text/calendar' },
+      });
+      const { error, response } = await request.catch(() => {
+        throw new ApiError(t('state.offline'), 0);
+      });
+      const reason = (error as { message?: string } | undefined)?.message;
+      if (response.status === 422 && reason)
+        throw new ApiError(reason, response.status);
+      return unwrap<ImportResult>(request);
+    },
     adjustments: () => unwrap<Adjustment[]>(client.GET('/adjustments')),
     createAdjustment: (body: Omit<Adjustment, 'id'>) =>
       unwrap<Adjustment>(client.POST('/adjustments', { body })),

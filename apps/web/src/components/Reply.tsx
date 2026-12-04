@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { Api } from '../api/client';
 import { t } from '../i18n';
 import {
   formatTime,
@@ -86,6 +87,38 @@ export function RsvpForm(props: {
         {t('reply.send')}
       </button>
     </form>
+  );
+}
+
+/** A guest's own RSVP form, filled with what they answered before. */
+export function MyReply(props: {
+  api: Api;
+  eventId: string;
+  /** Used when the stored response cannot be read. */
+  fallback?: Answer;
+  onReplied: () => void;
+}) {
+  const { api, eventId, fallback } = props;
+  const [initial, setInitial] = useState<{
+    answer: Answer;
+    note: string;
+  } | null>(null);
+  useEffect(() => {
+    let stale = false;
+    api.myRsvp(eventId).then(
+      (mine) => !stale && setInitial(mine),
+      () => !stale && setInitial({ answer: fallback ?? 'pending', note: '' }),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [api, eventId]);
+  if (!initial) return <p className="muted">{t('state.loading')}</p>;
+  return (
+    <RsvpForm
+      initial={initial}
+      onSend={(reply) => api.rsvp(eventId, reply).then(props.onReplied)}
+    />
   );
 }
 

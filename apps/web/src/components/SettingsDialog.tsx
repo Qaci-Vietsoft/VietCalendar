@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { formatDate } from '../lib/date';
 import type { Adjustment, Settings, User } from '../lib/types';
 import { TIMEZONES } from './EventEditor';
+import { useInstall } from '../lib/install';
 import { DateInput, Modal } from './ui';
 import { WorkingHours } from './WorkingHours';
 
@@ -89,6 +90,7 @@ export function SettingsDialog(props: {
   onClose: () => void;
 }) {
   const { settings, onChange } = props;
+  const install = useInstall();
   const zones = TIMEZONES.includes(settings.timezone)
     ? TIMEZONES
     : [settings.timezone, ...TIMEZONES];
@@ -146,6 +148,16 @@ export function SettingsDialog(props: {
       {props.user.orgRole === 'admin' && (
         <Adjustments api={props.api} onChange={props.onAdjusted} />
       )}
+      <section className="field">
+        <span>{t('install.title')}</span>
+        {install ? (
+          <button type="button" className="ghost" onClick={install}>
+            {t('install.button')}
+          </button>
+        ) : (
+          <p className="muted">{t('install.hint')}</p>
+        )}
+      </section>
       <footer className="actions">
         <button type="button" className="ghost" onClick={props.onLogout}>
           {t('auth.logout')}

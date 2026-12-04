@@ -27,7 +27,7 @@ import { formatWhen } from '../lib/format';
 import { GuestPicker } from './GuestPicker';
 import { fromForm, toForm } from './repeat';
 import type { Preset, RepeatForm } from './repeat';
-import { ProposeForm, RsvpForm } from './Reply';
+import { MyReply, ProposeForm } from './Reply';
 import { Responses } from './Responses';
 import { RoomPicker } from './RoomPicker';
 import { Scheduler } from './Scheduler';
@@ -239,33 +239,38 @@ export function EventEditor(props: {
       // Shown in the zone the event already uses.
       ...fields({ ...initial, when: { ...time, timezone: f.timezone } }),
     }));
-  /** The form's span as instants, once it is complete and ordered. */
-  const span = () => {
+  /** The form's time, once it is complete and ordered. */
+  const span = (): EventInput['when'] | undefined => {
     if (!form.startDate || !form.endDate) return undefined;
-    const from = form.allDay ? '00:00' : normalizeTime(form.startTime);
-    const until = form.allDay ? '00:00' : normalizeTime(form.endTime);
+    if (form.allDay)
+      return form.endDate < form.startDate
+        ? undefined
+        : {
+            startDate: form.startDate,
+            endDate: addDays(form.endDate, 1),
+            timezone,
+          };
+    const from = normalizeTime(form.startTime);
+    const until = normalizeTime(form.endTime);
     if (!from || !until) return undefined;
     const start = instantAt(form.startDate, parseTime(from), timezone);
-    const end = instantAt(
-      form.allDay ? addDays(form.endDate, 1) : form.endDate,
-      parseTime(until),
-      timezone,
-    );
+    const end = instantAt(form.endDate, parseTime(until), timezone);
     return end > start
-      ? { start: isoInZone(start, timezone), end: isoInZone(end, timezone) }
+      ? {
+          start: isoInZone(start, timezone),
+          end: isoInZone(end, timezone),
+          timezone,
+        }
       : undefined;
   };
-  const held = () => {
-    const stored = props.saved ?? initial;
-    if (!existing) return undefined;
-    const { when } = stored;
-    const [start, end] = isAllDay(when)
-      ? [when.startDate, when.endDate].map((d) =>
-          isoInZone(instantAt(d, 0, when.timezone), when.timezone),
-        )
-      : [when.start, when.end];
-    return { ids: stored.resourceIds, start: start!, end: end! };
-  };
+  const stored = props.saved ?? initial;
+  const held = props.eventId
+    ? {
+        eventId: props.eventId,
+        calendarId: stored.calendarId,
+        ids: stored.resourceIds,
+      }
+    : undefined;
   const length = () => {
     const from = normalizeTime(form.startTime);
     const until = normalizeTime(form.endTime);
@@ -290,13 +295,11 @@ export function EventEditor(props: {
             <h3>{initial.title || t('event.untitled')}</h3>
             <p className="muted">{formatWhen(initial.when, props.timeZone)}</p>
             <span>{t('reply.title')}</span>
-            <RsvpForm
-              initial={
-                props.answer ? { answer: props.answer, note: '' } : undefined
-              }
-              onSend={(reply) =>
-                api.rsvp(props.eventId!, reply).then(props.onReplied)
-              }
+            <MyReply
+              api={api}
+              eventId={props.eventId}
+              fallback={props.answer}
+              onReplied={props.onReplied}
             />
             <ProposeForm
               when={initial.when}
@@ -408,9 +411,11 @@ export function EventEditor(props: {
                   setError('');
                   set({ resourceIds });
                 }}
-                time={span()}
-                held={held()}
-                repeating={repeat.preset !== 'none'}
+                when={span()}
+                repeat={
+                  repeatTouched ? fromForm(repeat, form.allDay) : initial.repeat
+                }
+                held={held}
                 disabled={readOnly}
               />
             )}

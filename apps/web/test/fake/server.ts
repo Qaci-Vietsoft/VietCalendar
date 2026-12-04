@@ -235,6 +235,26 @@ export function createMockServer(
       db.events = db.events.filter((e) => e.calendarId !== id);
       return undefined;
     }
+    if (head === 'tasks') {
+      if (method === 'GET') return db.tasks;
+      if (method === 'DELETE') {
+        db.tasks = db.tasks.filter((x) => x.id !== id);
+        return undefined;
+      }
+      const saved = { ...(body as object), id: id ?? nextId('task') };
+      db.tasks = [
+        ...db.tasks.filter((x) => x.id !== id),
+        saved as Db['tasks'][number],
+      ];
+      return saved;
+    }
+    if (head === 'notifications') {
+      if (method === 'GET') return db.notices;
+      db.notices = db.notices.map((n) =>
+        n.id === id ? { ...n, read: true } : n,
+      );
+      return undefined;
+    }
     if (head === 'resources') return RESOURCES;
     if (head === 'contacts') {
       if (method === 'GET') return db.contacts;
@@ -290,7 +310,15 @@ export function createMockServer(
       const { email } = publicUser(me);
       // Invitations show up in the guest's own (first) calendar.
       const primary = db.calendars.find((c) => c.ownerId === me)?.id;
-      return db.events.flatMap((e) => {
+      const search = q.get('search')?.toLowerCase();
+      const wanted = search
+        ? db.events.filter((e) =>
+            [e.title, e.location, e.description].some((v) =>
+              v?.toLowerCase().includes(search),
+            ),
+          )
+        : db.events;
+      return wanted.flatMap((e) => {
         if (primary && ids.includes(primary) && isGuest(e, email))
           return occurrences(e, start, end).map((o) => ({
             ...o,
@@ -360,6 +388,17 @@ export function createMockServer(
         fail(404, 'Không tìm thấy sự kiện.');
       if (sub === 'attendees')
         return event.guests.map((g) => attendee(db, event.id, g.email));
+      if (sub === 'rsvp' && method === 'GET') {
+        const { email } = publicUser(me);
+        const { answer, note } = attendee(db, event.id, email);
+        return {
+          title: event.title,
+          when: event.when,
+          answer,
+          note,
+          organizer: 'an@vietcalendar.test',
+        };
+      }
       if (sub === 'rsvp' || sub === 'proposal') {
         const { email } = publicUser(me);
         if (!isGuest(event, email)) fail(403, 'Không phải khách mời.');

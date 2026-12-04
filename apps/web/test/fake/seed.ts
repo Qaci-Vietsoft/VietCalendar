@@ -7,6 +7,8 @@ import type {
   EventData,
   Grant,
   Group,
+  Notice,
+  Task,
   Settings,
   User,
   When,
@@ -24,6 +26,8 @@ export interface Stored extends EventData {
   exceptions: Record<string, EventData | null>;
 }
 export interface Db extends M3 {
+  tasks: Task[];
+  notices: Notice[];
   session: string | null;
   users: (User & { password: string })[];
   settings: Record<string, Settings>;
@@ -153,6 +157,8 @@ export function seed(today: string): Db {
     seq: 100,
     replies: {},
     ...m3Seed(),
+    tasks: [],
+    notices: [],
     events: [
       event('cal-work', 'Họp giao ban', timed(0, 9, 10), {
         location: 'Phòng Sen, tầng 3',

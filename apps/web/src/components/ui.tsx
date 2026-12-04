@@ -16,6 +16,8 @@ export function Modal(props: {
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  /** Extra class on the dialog, e.g. a side panel. */
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -32,7 +34,9 @@ export function Modal(props: {
     >
       <div
         ref={ref}
-        className={props.wide ? 'modal wide' : 'modal'}
+        className={['modal', props.wide && 'wide', props.className]
+          .filter(Boolean)
+          .join(' ')}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

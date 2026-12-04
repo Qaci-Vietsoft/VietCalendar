@@ -1,75 +1,119 @@
 import { useEffect, useState } from 'react';
-import type { Api, ApiError } from '../api/client';
+import type { Api } from '../api/client';
 import { t } from '../i18n';
-import type { Range, Resource } from '../lib/types';
+import { formatDate, zoned } from '../lib/date';
+import { expandSeries, subtract } from '../lib/series';
+import type { EventInput, Resource, When } from '../lib/types';
 import { ResourceFilter, describeResource } from './Resources';
 
-const overlaps = (a: number, b: number, range: Range) =>
-  Date.parse(range.start!) < b && Date.parse(range.end!) > a;
+const YEAR = 366 * 86_400_000;
 
-/** Rooms and equipment for an event, marked free or taken for its time. */
+/** The API answers at most 366 days at a time. */
+function chunks(from: number, to: number) {
+  const list: [string, string][] = [];
+  for (let a = from; a < to; a += YEAR)
+    list.push([
+      new Date(a).toISOString(),
+      new Date(Math.min(to, a + YEAR)).toISOString(),
+    ]);
+  return list;
+}
+
+interface Taken {
+  /** How many occurrences collide, and where the first one starts. */
+  count: number;
+  first: number;
+}
+
+/** Rooms and equipment for an event, checked against every occurrence. */
 export function RoomPicker(props: {
   api: Api;
   resources: Resource[];
   value: string[];
   onChange: (ids: string[]) => void;
   /** Absent while the form's time is incomplete. */
-  time?: { start: string; end: string };
-  /** What the saved event already holds, which is not a conflict. */
-  held?: { ids: string[]; start: string; end: string };
-  repeating: boolean;
+  when?: When;
+  repeat?: EventInput['repeat'];
+  /** The saved event, whose own reservations are not conflicts. */
+  held?: { eventId: string; calendarId: string; ids: string[] };
   disabled?: boolean;
 }) {
-  const { api, resources, value, time, held } = props;
+  const { api, resources, value, when, repeat, held } = props;
   const [open, setOpen] = useState(false);
-  const [taken, setTaken] = useState(new Set<string>());
+  const [taken, setTaken] = useState(new Map<string, Taken>());
+  const [checked, setChecked] = useState({ total: 0, tooLong: false });
   const [error, setError] = useState('');
   const ids = resources.map((r) => r.id).join(',');
   const wanted = !props.disabled && (open || value.length > 0);
+  const key = JSON.stringify([when, repeat]);
 
   useEffect(() => {
-    setTaken(new Set());
+    setTaken(new Map());
+    setChecked({ total: 0, tooLong: false });
     setError('');
-    if (!wanted || !time || !ids) return;
+    if (!wanted || !when || !ids) return;
     let stale = false;
-    const from = Date.parse(time.start);
-    const to = Date.parse(time.end);
-    api
-      .availability({
-        userIds: [],
-        resourceIds: ids.split(','),
-        range: time,
-        durationMinutes: 1,
-      })
-      .then(
-        (list) => {
-          if (stale) return;
-          setTaken(
-            new Set(
-              list
-                .filter((busy) => {
-                  // Cut the event's own reservation out of the busy time.
-                  const own = held?.ids.includes(busy.subjectId!);
-                  const a = own ? Date.parse(held!.start) : 0;
-                  const b = own ? Date.parse(held!.end) : 0;
-                  return busy.intervals!.some((i) =>
-                    own
-                      ? (from < a && overlaps(from, Math.min(to, a), i)) ||
-                        (to > b && overlaps(Math.max(from, b), to, i))
-                      : overlaps(from, to, i),
-                  );
-                })
-                .map((busy) => busy.subjectId!),
-            ),
-          );
-        },
-        (e: ApiError) => !stale && setError(e.message),
-      );
+    async function check() {
+      const { occurrences, tooLong } = await expandSeries(when!, repeat);
+      if (!occurrences.length) return;
+      const from = occurrences[0]!.start;
+      const to = Math.max(...occurrences.map((o) => o.end));
+      const ranges = chunks(from, to);
+      const busy = (
+        await Promise.all(
+          ranges.map(([start, end]) =>
+            api.availability({
+              userIds: [],
+              resourceIds: ids.split(','),
+              range: { start, end },
+              durationMinutes: 1,
+            }),
+          ),
+        )
+      ).flat();
+      // What this event already reserves, moved exceptions included.
+      const own: { start: number; end: number }[] = [];
+      if (held?.ids.length) {
+        const { bounds } = await import('../lib/recurrence');
+        for (const [start, end] of ranges)
+          for (const o of await api.occurrences(start, end, [held.calendarId]))
+            if (o.eventId === held.eventId) {
+              const [a, b] = bounds(o.when);
+              own.push({ start: a!, end: b! });
+            }
+      }
+      if (stale) return;
+      const result = new Map<string, Taken>();
+      for (const id of ids.split(',')) {
+        const spans = subtract(
+          busy.filter((b) => b.subjectId === id).flatMap((b) => b.intervals!),
+          held?.ids.includes(id) ? own : [],
+        );
+        const hits = occurrences.filter((o) =>
+          spans.some((s) => s.start < o.end && s.end > o.start),
+        );
+        if (hits.length)
+          result.set(id, { count: hits.length, first: hits[0]!.start });
+      }
+      setTaken(result);
+      setChecked({ total: occurrences.length, tooLong });
+    }
+    check().catch((e: Error) => !stale && setError(e.message));
     return () => {
       stale = true;
     };
-  }, [api, ids, wanted, time?.start, time?.end]);
+  }, [api, ids, wanted, key]);
 
+  const detail = (id: string) => {
+    const hit = taken.get(id)!;
+    return checked.total === 1
+      ? ''
+      : t('resource.seriesDetail', {
+          count: hit.count,
+          total: checked.total,
+          date: formatDate(zoned(hit.first, when!.timezone).date),
+        });
+  };
   const selected = resources.filter((r) => value.includes(r.id));
   const conflicts = selected.filter((r) => taken.has(r.id));
   return (
@@ -98,7 +142,7 @@ export function RoomPicker(props: {
       {conflicts.length > 0 && (
         <p className="error" role="alert">
           {t('resource.conflict', {
-            names: conflicts.map((r) => r.name).join(', '),
+            names: conflicts.map((r) => `${r.name}${detail(r.id)}`).join(', '),
           })}
         </p>
       )}
@@ -113,6 +157,16 @@ export function RoomPicker(props: {
         </button>
       )}
       {error && <p className="error">{error}</p>}
+      {checked.tooLong && value.length > 0 && (
+        <p className="error" role="alert">
+          {t('resource.tooLong')}
+        </p>
+      )}
+      {checked.total > 1 && !checked.tooLong && wanted && (
+        <p className="muted">
+          {t('resource.seriesChecked', { total: checked.total })}
+        </p>
+      )}
       {open && !props.disabled && (
         <ResourceFilter resources={resources}>
           {(matching) => (
@@ -135,16 +189,13 @@ export function RoomPicker(props: {
                     {r.name}
                     <small>{describeResource(r)}</small>
                   </span>
-                  {time && (
+                  {when && (
                     <em className={taken.has(r.id) ? 'taken' : ''}>
                       {t(taken.has(r.id) ? 'resource.busy' : 'resource.free')}
                     </em>
                   )}
                 </label>
               ))}
-              {props.repeating && (
-                <p className="muted">{t('resource.repeatNote')}</p>
-              )}
             </>
           )}
         </ResourceFilter>

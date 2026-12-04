@@ -7,6 +7,7 @@ export default defineConfig({
     'screenshots.e2e.ts',
     'm2-screenshots.e2e.ts',
     'm3-screenshots.e2e.ts',
+    'm4-screenshots.e2e.ts',
   ],
   projects: [{ name: 'screenshots', use: base.projects![0]!.use }],
 });

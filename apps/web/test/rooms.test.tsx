@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   cleanup,
+  configure,
   fireEvent,
   render,
   screen,
@@ -12,6 +13,9 @@ import { createApi } from '../src/api/client';
 import type { Api } from '../src/api/client';
 import { App } from '../src/App';
 import { createMockServer } from './fake/server';
+
+// The first room check also loads the recurrence module.
+configure({ asyncUtilTimeout: 5000 });
 
 let api: Api;
 const TODAY = '2026-12-04';
@@ -42,6 +46,10 @@ async function signIn() {
   await api.login('an@vietcalendar.test', 'matkhau123');
   render(<App api={api} />);
   fireEvent.click(await screen.findByRole('tab', { name: 'Tuần' }));
+  // Buttons and shortcuts need the calendar list.
+  await waitFor(() =>
+    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+  );
 }
 const newEvent = async () => {
   fireEvent.click(screen.getAllByRole('button', { name: 'Tạo sự kiện' })[0]!);

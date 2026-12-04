@@ -70,6 +70,8 @@ export function Sidebar(props: {
   onCreate: () => void;
   onBlockTime: (kind: 'focus' | 'outOfOffice') => void;
   onSchedule: () => void;
+  offline: boolean;
+  onTool: (tool: 'ics' | 'keys') => void;
 }) {
   const { calendars, user, date } = props;
   const groups = [
@@ -78,7 +80,12 @@ export function Sidebar(props: {
   ] as const;
   return (
     <>
-      <button type="button" className="primary create" onClick={props.onCreate}>
+      <button
+        type="button"
+        className="primary create"
+        disabled={props.offline}
+        onClick={props.onCreate}
+      >
         <span aria-hidden="true">＋</span> {t('event.new')}
       </button>
       <div className="quick">
@@ -202,6 +209,23 @@ export function Sidebar(props: {
           </ResourceFilter>
         </section>
       )}
+      <div className="quick">
+        <button
+          type="button"
+          className="ghost"
+          disabled={props.offline}
+          onClick={() => props.onTool('ics')}
+        >
+          {t('ics.title')}
+        </button>
+        <button
+          type="button"
+          className="ghost keys-button"
+          onClick={() => props.onTool('keys')}
+        >
+          {t('keys.title')}
+        </button>
+      </div>
     </>
   );
 }

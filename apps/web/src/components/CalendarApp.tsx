@@ -6,6 +6,7 @@ import {
   addDays,
   addMonths,
   formatDate,
+  formatTime,
   instantAt,
   isoInZone,
   monthGrid,
@@ -18,6 +19,8 @@ import {
   zoned,
 } from '../lib/date';
 import { canChiYear } from '../lib/lunarText';
+import type { Connection } from '../lib/offline';
+import { applyTheme } from '../lib/theme';
 import { canEdit, isAllDay, isLunar } from '../lib/types';
 import type {
   Calendar,
@@ -41,11 +44,20 @@ import type { Draft, Item, ViewProps } from '../views/model';
 import { CalendarDialog } from './CalendarDialog';
 import { ContactsPage } from './ContactsPage';
 import { EventEditor, toInput } from './EventEditor';
+import { IcsDialog } from './IcsDialog';
+import { NoticesPanel } from './NoticesPanel';
+import { SearchPanel } from './SearchPanel';
+import { ShortcutHelp, useShortcuts } from './Shortcuts';
+import type { Action } from './Shortcuts';
+import { TasksPanel } from './TasksPanel';
+import { useNotices } from './useNotices';
 import { ScopeDialog } from './ScopeDialog';
 import { Scheduler } from './Scheduler';
 import { SchedulesPage } from './SchedulesPage';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
+import { Modal } from './ui';
+import { formatWhen } from '../lib/format';
 
 const VIEWS = ['day', 'week', 'month', 'year', 'agenda'] as const;
 export type View = (typeof VIEWS)[number];
@@ -128,9 +140,11 @@ function heading(view: View, date: string) {
 export function CalendarApp(props: {
   api: Api;
   user: User;
+  connection: Connection;
   onLogout: () => void;
 }) {
-  const { api, user } = props;
+  const { api, user, connection } = props;
+  const offline = connection.offline;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
   const [view, setViewState] = useState<View>(storedView);
@@ -158,6 +172,17 @@ export function CalendarApp(props: {
   const [shownResources, setShownResources] = useState(() =>
     storedResources(user.id),
   );
+
+  const [panel, setPanel] = useState<
+    'search' | 'tasks' | 'notices' | 'ics' | 'keys' | null
+  >(() => {
+    const wanted = new URLSearchParams(window.location.search).get('do');
+    return wanted === 'tasks' ? 'tasks' : null;
+  });
+  /** An occurrence tapped while offline, shown from the saved snapshot. */
+  const [glance, setGlance] = useState<Occurrence | null>(null);
+  const inbox = useNotices(api);
+  const unread = inbox.notices.filter((n) => !n.read).length;
 
   const timezone = settings?.timezone ?? 'Asia/Ho_Chi_Minh';
   const today = zoned(Date.now(), timezone).date;
@@ -209,17 +234,36 @@ export function CalendarApp(props: {
     }
   };
 
-  const theme = settings?.theme ?? 'system';
+  const theme = settings?.theme;
   useEffect(() => {
+    // Until the settings arrive the remembered theme stays.
+    if (!theme) return;
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const apply = () => {
-      document.documentElement.dataset.theme =
-        theme === 'system' ? (media?.matches ? 'dark' : 'light') : theme;
-    };
+    const apply = () => applyTheme(theme);
     apply();
     media?.addEventListener('change', apply);
     return () => media?.removeEventListener('change', apply);
   }, [theme]);
+
+  // Fresh data as soon as the network returns.
+  useEffect(() => {
+    const online = () => {
+      if (!settings) api.settings().then(setSettings, fail);
+      setError('');
+      reload();
+      void inbox.reload();
+    };
+    window.addEventListener('online', online);
+    // Reading again shows the saved copy and its age straight away.
+    window.addEventListener('offline', reload);
+    // The server can come back without the browser noticing any change.
+    const retry = offline ? setInterval(online, 4000) : undefined;
+    return () => {
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', reload);
+      clearInterval(retry);
+    };
+  }, [api, settings, reload, offline]);
 
   const [from, to] = viewRange(view, date);
   const visibleIds = calendars
@@ -246,7 +290,15 @@ export function CalendarApp(props: {
         setOccurrences(list);
         setLoading(false);
       },
-      (e) => !stale && fail(e),
+      (e) => {
+        if (stale) return;
+        // Offline with nothing saved for this range: show an empty calendar.
+        if (e instanceof ApiError && e.status === 0) {
+          setOccurrences([]);
+          setLoading(false);
+        }
+        fail(e);
+      },
     );
     return () => {
       stale = true;
@@ -266,7 +318,7 @@ export function CalendarApp(props: {
       // Outside the supported range cells show an unavailable marker.
       (e) =>
         !stale &&
-        (e instanceof ApiError && e.status === 422
+        (e instanceof ApiError && (e.status === 422 || e.status === 0)
           ? setDays(new Map())
           : fail(e)),
     );
@@ -303,12 +355,12 @@ export function CalendarApp(props: {
         timezone,
       );
       // Bookings are changed on their event, not on the room's calendar.
-      if (rooms.has(o.calendarId)) item.editable = false;
+      if (rooms.has(o.calendarId) || offline) item.editable = false;
       // A one-off event gets a new instanceKey when it moves; keying it by
       // event keeps its element, and keyboard focus, in place after saving.
       return counts.get(o.eventId) === 1 ? { ...item, key: o.eventId } : item;
     });
-  }, [occurrences, calendars, resources, timezone]);
+  }, [occurrences, calendars, resources, timezone, offline]);
 
   const saveSettings = (next: Settings) => {
     const previous = settings;
@@ -396,8 +448,9 @@ export function CalendarApp(props: {
 
   /** Keeps the form when a save is refused, e.g. the room was just taken. */
   function refused(e: unknown, editor?: Editing) {
-    if (!(e instanceof ApiError) || e.status !== 409) return fail(e);
-    const message = t('resource.conflictSave');
+    if (!(e instanceof ApiError) || ![409, 422].includes(e.status))
+      return fail(e);
+    const message = e.status === 409 ? t('resource.conflictSave') : e.message;
     if (editor) setEditing({ ...editor, saveError: message });
     else setError(message);
   }
@@ -450,6 +503,7 @@ export function CalendarApp(props: {
 
   async function onOpen(item: Item) {
     const { eventId, instanceKey, calendarId } = item.occ;
+    if (offline) return setGlance(item.occ);
     const calendar = calendars.find((c) => c.id === calendarId);
     const { answer } = item.occ;
     if (calendar?.effectiveRole === 'busy' && !answer)
@@ -472,6 +526,7 @@ export function CalendarApp(props: {
   }
 
   function onCreate(draft: Draft, preset: Partial<EventInput> = {}) {
+    if (offline) return setToast(t('offline.readOnly'));
     const writable = personal.filter(canEdit);
     const calendar =
       writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
@@ -550,6 +605,99 @@ export function CalendarApp(props: {
       });
     else api.deleteEvent(target!.eventId, 'all').then(reload, fail);
   }
+
+  /** Shows an event found by search or named by a notification. */
+  async function reveal(eventId: string, occurrence?: Occurrence) {
+    setPanel(null);
+    setPage('calendar');
+    try {
+      const event = await api.event(eventId, occurrence?.instanceKey);
+      const day = startDateOf(occurrence?.when ?? event.when);
+      setDate(day);
+      const calendar = calendars.find((c) => c.id === event.calendarId);
+      setEditing({
+        input: toInput(event),
+        target: {
+          eventId,
+          instanceKey:
+            occurrence?.instanceKey ??
+            (isAllDay(event.when)
+              ? event.when.startDate
+              : new Date(event.when.start).toISOString()),
+          before: event.when,
+        },
+        readOnly: !canEdit(calendar),
+        answer: occurrence?.answer,
+      });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  const act = (action: Action) => {
+    if (action === 'help') return setPanel('keys');
+    if (action === 'search' || action === 'tasks' || action === 'notices')
+      return setPanel(action);
+    setPage('calendar');
+    if (action === 'today') setDate('');
+    else if (action === 'new') createNow();
+    else if (action === 'prev') setDate(step(view, date, -1));
+    else if (action === 'next') setDate(step(view, date, 1));
+    else setView(action);
+  };
+  useShortcuts(act);
+
+  // The manifest's "new event" shortcut.
+  const launched = useRef(false);
+  useEffect(() => {
+    if (launched.current || !calendars.length) return;
+    launched.current = true;
+    if (new URLSearchParams(window.location.search).get('do') === 'new')
+      createNow();
+  }, [calendars]);
+
+  const tools = (
+    <nav className="tools" aria-label={t('nav.tools')}>
+      <button
+        type="button"
+        className="tool home"
+        aria-current={!panel ? 'page' : undefined}
+        onClick={() => {
+          setPage('calendar');
+          setPanel(null);
+        }}
+      >
+        <span aria-hidden="true">▦</span>
+        <em>{t('nav.calendar')}</em>
+      </button>
+      {(
+        [
+          ['search', '⌕', 'search.title'],
+          ['tasks', '✓', 'tasks.title'],
+          ['notices', '🔔', 'notices.title'],
+        ] as const
+      ).map(([key, icon, label]) => (
+        <button
+          type="button"
+          className="tool"
+          key={key}
+          aria-label={
+            key === 'notices' && unread
+              ? t('notices.unread', { count: unread })
+              : t(label)
+          }
+          title={t(label)}
+          onClick={() => setPanel(key)}
+        >
+          <span aria-hidden="true">{icon}</span>
+          <em>{t(label)}</em>
+          {key === 'notices' && unread > 0 && (
+            <b aria-hidden="true">{unread > 99 ? '99+' : unread}</b>
+          )}
+        </button>
+      ))}
+    </nav>
+  );
 
   const viewProps: ViewProps = {
     date,
@@ -647,6 +795,7 @@ export function CalendarApp(props: {
             </div>
           </div>
         )}
+        {tools}
         <button
           type="button"
           className="icon-btn settings"
@@ -703,6 +852,11 @@ export function CalendarApp(props: {
               kind === 'outOfOffice',
             );
           }}
+          offline={offline}
+          onTool={(tool) => {
+            setDrawer(false);
+            setPanel(tool);
+          }}
           onSchedule={() => {
             setDrawer(false);
             setScheduling(true);
@@ -726,6 +880,15 @@ export function CalendarApp(props: {
             >
               {t('state.retry')}
             </button>
+          </div>
+        )}
+        {offline && (
+          <div className="banner offline" role="status">
+            {connection.at
+              ? t('offline.since', {
+                  when: `${formatDate(zoned(connection.at, timezone).date)} ${formatTime(zoned(connection.at, timezone).minutes)}`,
+                })
+              : t('offline.nothing')}
           </div>
         )}
         {loading && !error && <p className="muted">{t('state.loading')}</p>}
@@ -752,7 +915,7 @@ export function CalendarApp(props: {
           {t('event.kbdHint')}
         </p>
       </main>
-      {page === 'calendar' && (
+      {page === 'calendar' && !offline && (
         <button
           type="button"
           className="fab"
@@ -768,6 +931,90 @@ export function CalendarApp(props: {
         </div>
       )}
 
+      {/* A panel shows the same items; the cards would only cover it. */}
+      {!panel && inbox.alerts.length > 0 && (
+        <div className="alerts">
+          {inbox.alerts.map((n) => (
+            <div className="alert-card" role="alert" key={n.id}>
+              <p>{n.message}</p>
+              <div>
+                {n.eventId && (
+                  <button
+                    type="button"
+                    className="primary small"
+                    onClick={() => {
+                      void inbox.read([n.id]);
+                      void reveal(n.eventId!);
+                    }}
+                  >
+                    {t('notices.open')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() => void inbox.read([n.id])}
+                >
+                  {t('notices.dismiss')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {panel === 'search' && (
+        <SearchPanel
+          api={api}
+          calendars={calendars}
+          ids={visibleIds ? visibleIds.split(',') : []}
+          from={from}
+          to={to}
+          date={date}
+          timeZone={timezone}
+          onPick={(o) => void reveal(o.eventId, o)}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === 'tasks' && (
+        <TasksPanel
+          api={api}
+          timeZone={timezone}
+          offline={offline}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === 'notices' && (
+        <NoticesPanel
+          notices={inbox.notices}
+          timeZone={timezone}
+          offline={offline}
+          onRead={(ids) => void inbox.read(ids)}
+          onOpen={(n) => {
+            if (!n.read && !offline) void inbox.read([n.id]);
+            if (n.eventId && !offline) void reveal(n.eventId);
+          }}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === 'ics' && (
+        <IcsDialog
+          api={api}
+          calendars={personal}
+          onImported={reload}
+          onClose={() => setPanel(null)}
+        />
+      )}
+      {panel === 'keys' && <ShortcutHelp onClose={() => setPanel(null)} />}
+      {glance && (
+        <Modal title={t('event.view')} onClose={() => setGlance(null)}>
+          <h3>{glance.title || t('event.untitled')}</h3>
+          <p>{formatWhen(glance.when, timezone)}</p>
+          <p className="muted">
+            {calendars.find((c) => c.id === glance.calendarId)?.name}
+          </p>
+          <p className="notice">{t('offline.readOnly')}</p>
+        </Modal>
+      )}
       {editing && (
         <EventEditor
           api={api}

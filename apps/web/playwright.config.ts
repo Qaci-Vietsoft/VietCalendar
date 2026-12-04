@@ -12,6 +12,8 @@ export default defineConfig({
     'sharing.e2e.ts',
     'invites.e2e.ts',
     'booking.e2e.ts',
+    'offline.e2e.ts',
+    'm4.e2e.ts',
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
@@ -21,6 +23,8 @@ export default defineConfig({
     timezoneId: 'Asia/Ho_Chi_Minh',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // Only the offline test wants the app's service worker.
+    serviceWorkers: 'block',
   },
   projects: [
     {

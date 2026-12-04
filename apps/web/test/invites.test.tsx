@@ -45,6 +45,10 @@ async function signIn(email = AN) {
   await api.login(email, 'matkhau123');
   render(<App api={api} />);
   fireEvent.click(await screen.findByRole('tab', { name: 'Tuần' }));
+  // Buttons and shortcuts need the calendar list.
+  await waitFor(() =>
+    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+  );
 }
 /** Autocomplete rows only; native selects have options too. */
 const suggestion = (scope: HTMLElement, name?: RegExp) =>
@@ -212,12 +216,26 @@ test('a guest proposes from their calendar and the organizer applies it', async 
   const again = await screen.findByRole('dialog', {
     name: 'Chi tiết sự kiện',
   });
-  fireEvent.click(within(again).getByRole('radio', { name: 'Tham dự' }));
+  fireEvent.click(await within(again).findByRole('radio', { name: 'Tham dự' }));
+  fireEvent.change(within(again).getByLabelText(/Lời nhắn/), {
+    target: { value: 'Hẹn gặp' },
+  });
   fireEvent.click(within(again).getByRole('button', { name: 'Gửi phản hồi' }));
   await waitFor(async () =>
     expect(
       (await eventNamed('Họp dự án')).getAttribute('aria-label'),
     ).toContain('Tham dự'),
+  );
+
+  // The guest reads their own answer and note back.
+  fireEvent.click(within(again).getByRole('button', { name: 'Đóng' }));
+  fireEvent.click(await eventNamed('Họp dự án'));
+  const later = await screen.findByRole('dialog', {
+    name: 'Chi tiết sự kiện',
+  });
+  expect(await within(later).findByLabelText(/Lời nhắn/)).toHaveProperty(
+    'value',
+    'Hẹn gặp',
   );
 });
 
