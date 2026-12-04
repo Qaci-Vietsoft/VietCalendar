@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run",
+    "test": "tsc -p ../../packages/shared && vitest run",
     "e2e": "playwright test",
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },

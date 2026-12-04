@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { Api } from '../api/client';
 import {
   addDays,
   diffDays,
@@ -11,16 +12,25 @@ import {
 } from '../lib/date';
 import { isAllDay } from '../lib/types';
 import type {
+  Answer,
   Calendar,
   Day,
   EventData,
   EventInput,
   Reminder,
+  Timed,
+  User,
 } from '../lib/types';
 import { t } from '../i18n';
+import { formatWhen } from '../lib/format';
+import { GuestPicker } from './GuestPicker';
 import { fromForm, toForm } from './repeat';
 import type { Preset, RepeatForm } from './repeat';
+import { ProposeForm, RsvpForm } from './Reply';
+import { Responses } from './Responses';
+import { Scheduler } from './Scheduler';
 import { DateInput, Modal } from './ui';
+import { useDirectory } from './useDirectory';
 
 const VN = 'Asia/Ho_Chi_Minh';
 export const TIMEZONES = [
@@ -78,17 +88,34 @@ function fields(input: EventInput) {
 }
 
 export function EventEditor(props: {
+  api: Api;
+  user: User;
+  /** The viewer's display zone. */
+  timeZone: string;
   initial: EventInput;
-  existing: boolean;
+  /** Set once the event is saved. */
+  eventId?: string;
   calendars: Calendar[];
   readOnly: boolean;
+  /** Present when the viewer is a guest. */
+  answer?: Answer;
+  onReplied: () => void;
   /** Lunar date of a civil date, from the almanac. */
   lunarOf: (date: string) => Promise<Day | undefined>;
   onSave: (input: EventInput, repeatChanged: boolean) => void;
   onDelete: () => void;
   onClose: () => void;
 }) {
-  const { initial, readOnly } = props;
+  const { api, user, initial, readOnly } = props;
+  const existing = !!props.eventId;
+  const directory = useDirectory(api);
+  const [scheduling, setScheduling] = useState(false);
+  const [applied, setApplied] = useState(false);
+  const invited =
+    !!props.answer ||
+    initial.guests.some(
+      (g) => g.email.toLowerCase() === user.email.toLowerCase(),
+    );
   const [form, setForm] = useState(() => ({
     ...fields(initial),
     title: initial.title,
@@ -98,6 +125,7 @@ export function EventEditor(props: {
     location: initial.location ?? '',
     description: initial.description ?? '',
     reminders: initial.reminders,
+    guests: initial.guests,
   }));
   const [repeat, setRepeat] = useState<RepeatForm>(() =>
     toForm(initial.repeat),
@@ -133,7 +161,7 @@ export function EventEditor(props: {
         : 0;
     set({ startDate, endDate: addDays(startDate, length) });
     // New events follow the picked day; saved series are handled on save.
-    if (lunar && !props.existing) void syncLunar(startDate);
+    if (lunar && !existing) void syncLunar(startDate);
   };
 
   function submit(e: React.FormEvent) {
@@ -169,10 +197,12 @@ export function EventEditor(props: {
         title: form.title.trim(),
         calendarId: form.calendarId,
         kind: form.kind,
-        busy: form.busy,
+        // The server always counts an absence as busy.
+        busy: form.busy || form.kind === 'outOfOffice',
         location: form.location,
         description: form.description,
         reminders: form.reminders,
+        guests: form.guests,
         when,
         ...(rule ? { repeat: rule } : {}),
       },
@@ -193,326 +223,444 @@ export function EventEditor(props: {
       c.id === initial.calendarId,
   );
 
-  return (
-    <Modal
-      title={t(
-        readOnly ? 'event.view' : props.existing ? 'event.edit' : 'event.new',
-      )}
-      onClose={props.onClose}
-    >
-      <form onSubmit={submit} noValidate>
-        {readOnly && <p className="notice">{t('event.readOnly')}</p>}
-        <fieldset disabled={readOnly} className="plain">
-          <input
-            className="title-input"
-            aria-label={t('event.title')}
-            placeholder={t('event.titlePlaceholder')}
-            value={form.title}
-            data-autofocus
-            onChange={(e) => set({ title: e.target.value })}
-          />
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={form.allDay}
-              onChange={(e) => set({ allDay: e.target.checked })}
-            />
-            {t('event.allDay')}
-          </label>
-          <div className="pair">
-            <DateInput
-              label={t('event.start')}
-              value={form.startDate}
-              onChange={changeStart}
-            />
-            {!form.allDay && (
-              <label className="field time">
-                <span>{t('event.time')}</span>
-                <input
-                  inputMode="numeric"
-                  placeholder="hh:mm"
-                  aria-label={`${t('event.time')} ${t('event.start')}`}
-                  aria-invalid={!normalizeTime(form.startTime)}
-                  value={form.startTime}
-                  onChange={(e) => set({ startTime: e.target.value })}
-                  onBlur={() =>
-                    set({
-                      startTime:
-                        normalizeTime(form.startTime) ?? form.startTime,
-                    })
-                  }
-                />
-              </label>
-            )}
-          </div>
-          <div className="pair">
-            <DateInput
-              label={t('event.end')}
-              value={form.endDate}
-              onChange={(endDate) => set({ endDate })}
-            />
-            {!form.allDay && (
-              <label className="field time">
-                <span>{t('event.time')}</span>
-                <input
-                  inputMode="numeric"
-                  placeholder="hh:mm"
-                  aria-label={`${t('event.time')} ${t('event.end')}`}
-                  aria-invalid={!normalizeTime(form.endTime)}
-                  value={form.endTime}
-                  onChange={(e) => set({ endTime: e.target.value })}
-                  onBlur={() =>
-                    set({
-                      endTime: normalizeTime(form.endTime) ?? form.endTime,
-                    })
-                  }
-                />
-              </label>
-            )}
-          </div>
-          <div className="pair">
-            <label className="field">
-              <span>{t('event.calendar')}</span>
-              <select
-                value={form.calendarId}
-                onChange={(e) => set({ calendarId: e.target.value })}
-              >
-                {writable.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>{t('event.timezone')}</span>
-              <select
-                value={timezone}
-                disabled={lunar && !form.allDay}
-                onChange={(e) => set({ timezone: e.target.value })}
-              >
-                {zones.map((z) => (
-                  <option key={z}>{z}</option>
-                ))}
-              </select>
-            </label>
-          </div>
+  /** Moves the form to a proposed or suggested time; Save still decides. */
+  const useTime = (time: Timed) =>
+    setForm((f) => ({
+      ...f,
+      // Shown in the zone the event already uses.
+      ...fields({ ...initial, when: { ...time, timezone: f.timezone } }),
+    }));
+  const length = () => {
+    const from = normalizeTime(form.startTime);
+    const until = normalizeTime(form.endTime);
+    if (form.allDay || !from || !until) return undefined;
+    const minutes =
+      diffDays(form.endDate, form.startDate) * 1440 +
+      parseTime(until) -
+      parseTime(from);
+    return minutes > 0 && minutes <= 480 ? minutes : undefined;
+  };
 
-          <label className="field">
-            <span>{t('repeat.title')}</span>
-            <select
-              value={repeat.preset}
-              onChange={(e) =>
-                changeRepeat({ preset: e.target.value as Preset })
+  return (
+    <>
+      <Modal
+        title={t(
+          readOnly ? 'event.view' : existing ? 'event.edit' : 'event.new',
+        )}
+        onClose={props.onClose}
+      >
+        {invited && props.eventId && (
+          <section className="field invitee">
+            <h3>{initial.title || t('event.untitled')}</h3>
+            <p className="muted">{formatWhen(initial.when, props.timeZone)}</p>
+            <span>{t('reply.title')}</span>
+            <RsvpForm
+              initial={
+                props.answer ? { answer: props.answer, note: '' } : undefined
               }
-            >
-              {PRESETS.map((p) => (
-                <option key={p} value={p}>
-                  {t(`repeat.${p}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {lunar && (
-            <div className="sub lunar-box">
-              <div className="pair">
-                <label className="field">
-                  <span>{t('repeat.lunarDay')}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={repeat.day}
-                    onChange={(e) =>
-                      changeRepeat({ day: Number(e.target.value) })
-                    }
-                  />
-                </label>
-                {repeat.preset === 'lunarYearly' && (
-                  <label className="field">
-                    <span>{t('repeat.lunarMonth')}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={repeat.month}
-                      onChange={(e) =>
-                        changeRepeat({ month: Number(e.target.value) })
-                      }
-                    />
-                  </label>
-                )}
-                <label className="field">
-                  <span>{t('repeat.leap')}</span>
-                  <select
-                    value={repeat.leapMonth}
-                    onChange={(e) =>
-                      changeRepeat({
-                        leapMonth: e.target.value as RepeatForm['leapMonth'],
-                      })
-                    }
-                  >
-                    {(['regular', 'leap', 'both'] as const).map((v) => (
-                      <option key={v} value={v}>
-                        {t(`repeat.leap.${v}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="muted">{t('repeat.lunarNote')}</p>
-            </div>
+              onSend={(reply) =>
+                api.rsvp(props.eventId!, reply).then(props.onReplied)
+              }
+            />
+            <ProposeForm
+              when={initial.when}
+              timeZone={props.timeZone}
+              onSend={(proposal) => api.propose(props.eventId!, proposal)}
+            />
+          </section>
+        )}
+        <form onSubmit={submit} noValidate>
+          {readOnly && !invited && (
+            <p className="notice">{t('event.readOnly')}</p>
           )}
-          {repeat.preset === 'custom' && (
-            <label className="field sub">
-              <span>{t('repeat.rrule')}</span>
+          <fieldset disabled={readOnly} className="plain">
+            {!(invited && readOnly) && (
               <input
-                value={repeat.rrule}
-                onChange={(e) => changeRepeat({ rrule: e.target.value })}
+                className="title-input"
+                aria-label={t('event.title')}
+                placeholder={t('event.titlePlaceholder')}
+                value={form.title}
+                data-autofocus
+                onChange={(e) => set({ title: e.target.value })}
               />
+            )}
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={form.allDay}
+                onChange={(e) => set({ allDay: e.target.checked })}
+              />
+              {t('event.allDay')}
             </label>
-          )}
-          {!['none', 'custom', 'weekdays'].includes(repeat.preset) && (
-            <div className="pair sub">
-              {!lunar && (
-                <label className="field">
-                  <span>{t('repeat.interval')}</span>
+            <div className="pair">
+              <DateInput
+                label={t('event.start')}
+                value={form.startDate}
+                onChange={changeStart}
+              />
+              {!form.allDay && (
+                <label className="field time">
+                  <span>{t('event.time')}</span>
                   <input
-                    type="number"
-                    min={1}
-                    value={repeat.interval}
-                    onChange={(e) =>
-                      changeRepeat({ interval: Number(e.target.value) })
+                    inputMode="numeric"
+                    placeholder="hh:mm"
+                    aria-label={`${t('event.time')} ${t('event.start')}`}
+                    aria-invalid={!normalizeTime(form.startTime)}
+                    value={form.startTime}
+                    onChange={(e) => set({ startTime: e.target.value })}
+                    onBlur={() =>
+                      set({
+                        startTime:
+                          normalizeTime(form.startTime) ?? form.startTime,
+                      })
                     }
                   />
                 </label>
               )}
-              <DateInput
-                label={t('repeat.until')}
-                value={repeat.until}
-                onChange={(until) => changeRepeat({ until })}
-              />
             </div>
-          )}
+            <div className="pair">
+              <DateInput
+                label={t('event.end')}
+                value={form.endDate}
+                onChange={(endDate) => set({ endDate })}
+              />
+              {!form.allDay && (
+                <label className="field time">
+                  <span>{t('event.time')}</span>
+                  <input
+                    inputMode="numeric"
+                    placeholder="hh:mm"
+                    aria-label={`${t('event.time')} ${t('event.end')}`}
+                    aria-invalid={!normalizeTime(form.endTime)}
+                    value={form.endTime}
+                    onChange={(e) => set({ endTime: e.target.value })}
+                    onBlur={() =>
+                      set({
+                        endTime: normalizeTime(form.endTime) ?? form.endTime,
+                      })
+                    }
+                  />
+                </label>
+              )}
+            </div>
+            <GuestPicker
+              label={t('guest.title')}
+              placeholder={t('guest.placeholder')}
+              value={form.guests}
+              onChange={(guests) => set({ guests })}
+              directory={directory}
+              ownEmail={user.email}
+              allowEmail
+              disabled={readOnly}
+            />
+            {!readOnly && (
+              <button
+                type="button"
+                className="ghost small start"
+                onClick={() => setScheduling(true)}
+              >
+                {t('schedule.title')}
+              </button>
+            )}
 
-          <div className="field">
-            <span>{t('reminder.title')}</span>
-            {form.reminders.map((r, i) => (
-              <div className="reminder" key={i}>
-                <input
-                  type="number"
-                  min={0}
-                  aria-label={t('reminder.minutes')}
-                  value={r.minutesBefore}
-                  onChange={(e) =>
-                    setReminder(i, { minutesBefore: Number(e.target.value) })
-                  }
-                />
-                <em>{t('reminder.before')}</em>
+            <div className="pair">
+              {writable.some((c) => c.id === form.calendarId) && (
+                <label className="field">
+                  <span>{t('event.calendar')}</span>
+                  <select
+                    value={form.calendarId}
+                    onChange={(e) => set({ calendarId: e.target.value })}
+                  >
+                    {writable.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label className="field">
+                <span>{t('event.timezone')}</span>
                 <select
-                  aria-label={t('reminder.channel')}
-                  value={r.channel}
-                  onChange={(e) =>
-                    setReminder(i, {
-                      channel: e.target.value as Reminder['channel'],
-                    })
-                  }
+                  value={timezone}
+                  disabled={lunar && !form.allDay}
+                  onChange={(e) => set({ timezone: e.target.value })}
                 >
-                  <option value="inApp">{t('reminder.inApp')}</option>
-                  <option value="email">{t('reminder.email')}</option>
+                  {zones.map((z) => (
+                    <option key={z}>{z}</option>
+                  ))}
                 </select>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label={t('reminder.remove')}
-                  onClick={() =>
-                    set({
-                      reminders: form.reminders.filter((_, j) => j !== i),
-                    })
-                  }
-                >
-                  ✕
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="ghost small"
-              onClick={() =>
-                set({
-                  reminders: [
-                    ...form.reminders,
-                    { channel: 'inApp', minutesBefore: 10 },
-                  ],
-                })
-              }
-            >
-              + {t('reminder.add')}
-            </button>
-          </div>
+              </label>
+            </div>
 
-          <label className="field">
-            <span>{t('event.location')}</span>
-            <input
-              value={form.location}
-              onChange={(e) => set({ location: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>{t('event.description')}</span>
-            <textarea
-              rows={3}
-              value={form.description}
-              onChange={(e) => set({ description: e.target.value })}
-            />
-          </label>
-          <div className="pair">
             <label className="field">
-              <span>{t('event.kind')}</span>
+              <span>{t('repeat.title')}</span>
               <select
-                value={form.kind}
+                value={repeat.preset}
                 onChange={(e) =>
-                  set({ kind: e.target.value as EventInput['kind'] })
+                  changeRepeat({ preset: e.target.value as Preset })
                 }
               >
-                {(['event', 'focus', 'outOfOffice'] as const).map((k) => (
-                  <option key={k} value={k}>
-                    {t(`event.kind.${k}`)}
+                {PRESETS.map((p) => (
+                  <option key={p} value={p}>
+                    {t(`repeat.${p}`)}
                   </option>
                 ))}
               </select>
             </label>
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={form.busy}
-                onChange={(e) => set({ busy: e.target.checked })}
-              />
-              {t('event.busy')}
-            </label>
-          </div>
-        </fieldset>
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
-        {!readOnly && (
-          <footer className="actions sticky">
-            {props.existing && (
-              <button type="button" className="danger" onClick={props.onDelete}>
-                {t('event.delete')}
-              </button>
+            {lunar && (
+              <div className="sub lunar-box">
+                <div className="pair">
+                  <label className="field">
+                    <span>{t('repeat.lunarDay')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={repeat.day}
+                      onChange={(e) =>
+                        changeRepeat({ day: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                  {repeat.preset === 'lunarYearly' && (
+                    <label className="field">
+                      <span>{t('repeat.lunarMonth')}</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={12}
+                        value={repeat.month}
+                        onChange={(e) =>
+                          changeRepeat({ month: Number(e.target.value) })
+                        }
+                      />
+                    </label>
+                  )}
+                  <label className="field">
+                    <span>{t('repeat.leap')}</span>
+                    <select
+                      value={repeat.leapMonth}
+                      onChange={(e) =>
+                        changeRepeat({
+                          leapMonth: e.target.value as RepeatForm['leapMonth'],
+                        })
+                      }
+                    >
+                      {(['regular', 'leap', 'both'] as const).map((v) => (
+                        <option key={v} value={v}>
+                          {t(`repeat.leap.${v}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <p className="muted">{t('repeat.lunarNote')}</p>
+              </div>
             )}
-            <button type="button" className="ghost" onClick={props.onClose}>
-              {t('event.cancel')}
-            </button>
-            <button type="submit" className="primary">
-              {t('event.save')}
-            </button>
-          </footer>
-        )}
-      </form>
-    </Modal>
+            {repeat.preset === 'custom' && (
+              <label className="field sub">
+                <span>{t('repeat.rrule')}</span>
+                <input
+                  value={repeat.rrule}
+                  onChange={(e) => changeRepeat({ rrule: e.target.value })}
+                />
+              </label>
+            )}
+            {!['none', 'custom', 'weekdays'].includes(repeat.preset) && (
+              <div className="pair sub">
+                {!lunar && (
+                  <label className="field">
+                    <span>{t('repeat.interval')}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={repeat.interval}
+                      onChange={(e) =>
+                        changeRepeat({ interval: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                )}
+                <DateInput
+                  label={t('repeat.until')}
+                  value={repeat.until}
+                  onChange={(until) => changeRepeat({ until })}
+                />
+              </div>
+            )}
+
+            <div className="field">
+              <span>{t('reminder.title')}</span>
+              {form.reminders.map((r, i) => (
+                <div className="reminder" key={i}>
+                  <input
+                    type="number"
+                    min={0}
+                    aria-label={t('reminder.minutes')}
+                    value={r.minutesBefore}
+                    onChange={(e) =>
+                      setReminder(i, { minutesBefore: Number(e.target.value) })
+                    }
+                  />
+                  <em>{t('reminder.before')}</em>
+                  <select
+                    aria-label={t('reminder.channel')}
+                    value={r.channel}
+                    onChange={(e) =>
+                      setReminder(i, {
+                        channel: e.target.value as Reminder['channel'],
+                      })
+                    }
+                  >
+                    <option value="inApp">{t('reminder.inApp')}</option>
+                    <option value="email">{t('reminder.email')}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={t('reminder.remove')}
+                    onClick={() =>
+                      set({
+                        reminders: form.reminders.filter((_, j) => j !== i),
+                      })
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() =>
+                  set({
+                    reminders: [
+                      ...form.reminders,
+                      { channel: 'inApp', minutesBefore: 10 },
+                    ],
+                  })
+                }
+              >
+                + {t('reminder.add')}
+              </button>
+            </div>
+
+            <label className="field">
+              <span>{t('event.location')}</span>
+              <input
+                value={form.location}
+                onChange={(e) => set({ location: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              <span>{t('event.description')}</span>
+              <textarea
+                rows={3}
+                value={form.description}
+                onChange={(e) => set({ description: e.target.value })}
+              />
+            </label>
+            <div className="pair">
+              <label className="field">
+                <span>{t('event.kind')}</span>
+                <select
+                  value={form.kind}
+                  onChange={(e) =>
+                    set({ kind: e.target.value as EventInput['kind'] })
+                  }
+                >
+                  {(['event', 'focus', 'outOfOffice'] as const).map((k) => (
+                    <option key={k} value={k}>
+                      {t(`event.kind.${k}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={form.busy || form.kind === 'outOfOffice'}
+                  disabled={form.kind === 'outOfOffice'}
+                  onChange={(e) => set({ busy: e.target.checked })}
+                />
+                {t('event.busy')}
+              </label>
+            </div>
+          </fieldset>
+          {applied && (
+            <p className="notice" role="status">
+              {t('responses.applied')}
+            </p>
+          )}
+          {!readOnly && props.eventId && initial.guests.length > 0 && (
+            <Responses
+              api={api}
+              eventId={props.eventId}
+              guests={initial.guests}
+              when={initial.when}
+              timeZone={props.timeZone}
+              onApply={(proposal) => {
+                useTime(proposal);
+                setApplied(true);
+              }}
+            />
+          )}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {!readOnly && (
+            <footer className="actions sticky">
+              {existing && (
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={props.onDelete}
+                >
+                  {t('event.delete')}
+                </button>
+              )}
+              <button type="button" className="ghost" onClick={props.onClose}>
+                {t('event.cancel')}
+              </button>
+              <button type="submit" className="primary">
+                {t('event.save')}
+              </button>
+            </footer>
+          )}
+        </form>
+      </Modal>
+      {scheduling && (
+        <Scheduler
+          api={api}
+          user={user}
+          timeZone={props.timeZone}
+          date={form.startDate || zoned(Date.now(), props.timeZone).date}
+          guests={form.guests}
+          duration={length()}
+          onClose={() => setScheduling(false)}
+          onPick={(slot, picked) => {
+            setScheduling(false);
+            // External guests cannot be compared, so keep them invited.
+            const known = new Set(
+              directory.people.map((p) => p.email.toLowerCase()),
+            );
+            set({
+              guests: [
+                ...picked,
+                ...form.guests.filter(
+                  (g) =>
+                    !known.has(g.email.toLowerCase()) &&
+                    !picked.some((p) => p.email === g.email),
+                ),
+              ],
+            });
+            useTime(slot);
+          }}
+        />
+      )}
+    </>
   );
 }

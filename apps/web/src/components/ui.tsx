@@ -7,6 +7,7 @@ export function Modal(props: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -23,7 +24,7 @@ export function Modal(props: {
     >
       <div
         ref={ref}
-        className="modal"
+        className={props.wide ? 'modal wide' : 'modal'}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -5,6 +5,7 @@ import { formatDate } from '../lib/date';
 import type { Adjustment, Settings, User } from '../lib/types';
 import { TIMEZONES } from './EventEditor';
 import { DateInput, Modal } from './ui';
+import { WorkingHours } from './WorkingHours';
 
 function Adjustments({ api, onChange }: { api: Api; onChange: () => void }) {
   const [list, setList] = useState<Adjustment[]>([]);
@@ -138,6 +139,10 @@ export function SettingsDialog(props: {
           {t(label)}
         </label>
       ))}
+      <WorkingHours
+        value={settings.workingHours}
+        onSave={(workingHours) => onChange({ ...settings, workingHours })}
+      />
       {props.user.orgRole === 'admin' && (
         <Adjustments api={props.api} onChange={props.onAdjusted} />
       )}

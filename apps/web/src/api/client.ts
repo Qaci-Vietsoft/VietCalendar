@@ -3,6 +3,9 @@ import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
 import type {
   Adjustment,
+  Attendee,
+  AvailabilityInput,
+  Busy,
   Calendar,
   CalendarInput,
   Day,
@@ -10,9 +13,13 @@ import type {
   EventInput,
   Grant,
   Group,
+  Invitation,
   Occurrence,
+  Range,
+  Reply,
   Scope,
   Settings,
+  Timed,
   User,
 } from '../lib/types';
 
@@ -62,6 +69,7 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
     ...(fetcher ? { fetch: fetcher } : {}),
   });
   const id = (value: string) => ({ params: { path: { id: value } } });
+  const token = (value: string) => ({ params: { path: { token: value } } });
   return {
     me: () => unwrap<User>(client.GET('/me')),
     login: (email: string, password: string) =>
@@ -133,6 +141,26 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
             query: { scope, ...(instanceKey ? { instanceKey } : {}) },
           },
         }),
+      ),
+    attendees: (eventId: string) =>
+      unwrap<Attendee[]>(client.GET('/events/{id}/attendees', id(eventId))),
+    rsvp: (eventId: string, body: Reply) =>
+      unwrap(client.PUT('/events/{id}/rsvp', { ...id(eventId), body })),
+    propose: (eventId: string, body: Timed) =>
+      unwrap(client.PUT('/events/{id}/proposal', { ...id(eventId), body })),
+    availability: (body: AvailabilityInput) =>
+      unwrap<Busy[]>(client.POST('/availability', { body })),
+    suggestions: (body: AvailabilityInput) =>
+      unwrap<Range[]>(client.POST('/suggestions', { body })),
+    invitation: (value: string) =>
+      unwrap<Invitation>(client.GET('/invites/{token}', token(value))),
+    inviteRsvp: (value: string, body: Reply) =>
+      unwrap<Invitation>(
+        client.PUT('/invites/{token}/rsvp', { ...token(value), body }),
+      ),
+    invitePropose: (value: string, body: Timed) =>
+      unwrap(
+        client.PUT('/invites/{token}/proposal', { ...token(value), body }),
       ),
     adjustments: () => unwrap<Adjustment[]>(client.GET('/adjustments')),
     createAdjustment: (body: Omit<Adjustment, 'id'>) =>

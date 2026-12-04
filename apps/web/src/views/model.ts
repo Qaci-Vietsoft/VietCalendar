@@ -51,9 +51,11 @@ export function toItem(
     occ,
     title: occ.title || t('event.untitled'),
     color: calendar?.color ?? '#64748b',
+    // An invitation is answered, never moved, by its guest.
     editable:
-      calendar?.effectiveRole === 'edit' ||
-      calendar?.effectiveRole === 'manage',
+      !occ.answer &&
+      (calendar?.effectiveRole === 'edit' ||
+        calendar?.effectiveRole === 'manage'),
   };
   if (isAllDay(occ.when))
     return {
@@ -94,7 +96,11 @@ export const timeLabel = (item: Item) =>
     : `${formatTime(item.startMinutes)}–${formatTime(item.endMinutes)}`;
 
 export const itemLabel = (item: Item) =>
-  `${item.title}, ${formatDate(item.startDate)}, ${timeLabel(item)}`;
+  `${item.title}, ${formatDate(item.startDate)}, ${timeLabel(item)}` +
+  (item.occ.answer ? `, ${t(`answer.${item.occ.answer}`)}` : '');
+
+export const rsvpClass = (item: Item) =>
+  item.occ.answer ? `rsvp-${item.occ.answer}` : '';
 
 const add = (a: Delta, b: Partial<Delta>): Delta => ({
   startDays: a.startDays + (b.startDays ?? 0),

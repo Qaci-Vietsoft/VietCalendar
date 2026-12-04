@@ -1059,6 +1059,292 @@ input[type='radio'] {
   background: var(--jade-soft);
 }
 
+/* guests and responses */
+.start {
+  align-self: flex-start;
+}
+.tags,
+.responses ul,
+.combo ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tags li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 4px 2px 12px;
+  overflow-wrap: anywhere;
+  border-radius: 999px;
+  background: var(--jade-soft);
+}
+.tags button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+}
+.combo [role='listbox'] {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.combo [role='listbox'][hidden] {
+  display: none;
+}
+.combo [role='option'] {
+  display: flex;
+  flex-direction: column;
+  min-height: 44px;
+  justify-content: center;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+.combo [role='option'][aria-selected='true'],
+.combo [role='option']:hover {
+  background: var(--jade-soft);
+}
+.combo small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.responses li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.responses li > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.responses .link {
+  align-self: flex-start;
+}
+.answer {
+  flex: none;
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.answer.yes {
+  color: var(--jade);
+  font-weight: 600;
+}
+.answer.no {
+  color: var(--red);
+  font-weight: 600;
+}
+.answer.maybe {
+  color: var(--gold);
+  font-weight: 600;
+}
+.proposal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--sunken);
+}
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.invitee {
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.invitee h3 {
+  font-size: 18px;
+}
+
+/* the viewer's own invitations */
+.rsvp-pending {
+  outline: 1px dashed var(--c);
+  outline-offset: -1px;
+}
+.chip.rsvp-pending,
+.block.rsvp-pending {
+  background-color: var(--surface);
+}
+.rsvp-maybe {
+  opacity: 0.75;
+}
+.rsvp-no {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.row .answer {
+  margin-left: auto;
+}
+
+/* invitation page */
+.invite {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 24px 16px 40px;
+}
+.invite article {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.invite h1 {
+  font-size: 22px;
+}
+.invite-when {
+  font-weight: 600;
+  color: var(--jade);
+}
+
+/* working hours */
+.work {
+  border: 0;
+  margin: 12px 0;
+  padding: 0;
+  gap: 6px;
+}
+.work legend {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.work-day {
+  display: grid;
+  grid-template-columns: 78px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+}
+.work-window {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 2px 0;
+}
+.work-window input {
+  min-width: 0;
+  text-align: center;
+}
+
+/* quick actions and scheduling assistant */
+.quick {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.modal.wide {
+  width: min(760px, 100%);
+}
+.modal.wide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.modal.wide > * {
+  flex: none;
+}
+.day-switch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+.freebusy {
+  --hour-height: 28px;
+  display: flex;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.fb-hours,
+.fb-col {
+  display: flex;
+  flex-direction: column;
+}
+.fb-hours {
+  flex: 0 0 44px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.fb-col {
+  flex: 1 0 88px;
+}
+.fb-hours > span,
+.fb-col > span {
+  height: 26px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.fb-hours small {
+  display: block;
+  height: var(--hour-height);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.fb-col > div {
+  position: relative;
+  height: calc(var(--hours) * var(--hour-height));
+  border-left: 1px solid var(--line);
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--line) 0 1px,
+    transparent 1px var(--hour-height)
+  );
+}
+.fb-private > div {
+  background: var(--sunken);
+}
+.fb-busy,
+.fb-free {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  border-radius: 5px;
+}
+.fb-busy {
+  background: var(--red);
+  opacity: 0.75;
+}
+.fb-free {
+  background: var(--jade-soft);
+}
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 /* login */
 .login {
   min-height: 100%;

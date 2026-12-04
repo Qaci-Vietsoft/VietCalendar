@@ -4,7 +4,7 @@ import { t } from '../i18n';
 import { dateAt } from '../components/useDrag';
 import type { useDrag } from '../components/useDrag';
 import { noDelta } from '../lib/when';
-import { eventKeys, itemLabel, move } from './model';
+import { eventKeys, itemLabel, move, rsvpClass } from './model';
 import type { Item, Pending, ViewProps } from './model';
 
 /** An event pill on a day-based grid (month cells and the all-day row). */
@@ -60,6 +60,7 @@ export function DayChip(
         last ? '' : 'cont-right',
         pending?.key === item.key ? 'pending' : '',
         item.occ.kind,
+        rsvpClass(item),
       ].join(' ')}
       style={{ '--c': item.color } as CSSProperties}
       role="button"

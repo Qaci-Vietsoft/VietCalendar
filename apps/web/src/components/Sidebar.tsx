@@ -61,6 +61,8 @@ export function Sidebar(props: {
   onToggle: (id: string) => void;
   onEditCalendar: (calendar: Calendar | null) => void;
   onCreate: () => void;
+  onBlockTime: (kind: 'focus' | 'outOfOffice') => void;
+  onSchedule: () => void;
 }) {
   const { calendars, user, date } = props;
   const groups = [
@@ -72,6 +74,21 @@ export function Sidebar(props: {
       <button type="button" className="primary create" onClick={props.onCreate}>
         <span aria-hidden="true">＋</span> {t('event.new')}
       </button>
+      <div className="quick">
+        <button type="button" className="ghost" onClick={props.onSchedule}>
+          {t('schedule.title')}
+        </button>
+        {(['focus', 'outOfOffice'] as const).map((kind) => (
+          <button
+            type="button"
+            className="ghost"
+            key={kind}
+            onClick={() => props.onBlockTime(kind)}
+          >
+            {t(`block.${kind}`)}
+          </button>
+        ))}
+      </div>
       <DayCard date={date} today={props.today} day={props.days.get(date)} />
       <div className="mini-nav">
         <button

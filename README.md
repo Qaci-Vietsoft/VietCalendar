@@ -39,6 +39,6 @@ All published ports bind to loopback. Inside Compose, connect to SMTP at `mailpi
 
 Run `pnpm gen` after changing `docs/api-contract.yaml` and commit the resulting files under `packages/shared/src/generated/`. CI checks for drift. Run `pnpm lint`, `pnpm test`, and `pnpm build` from the workspace root.
 
-With the Compose app running, `pnpm --filter @vietcalendar/web e2e` runs the browser smoke (first run `pnpm --filter @vietcalendar/web exec playwright install chromium`; set `E2E_BASE_URL` to target another server). `pnpm --filter @vietcalendar/web screenshots` refreshes `apps/web/screenshots/`.
+With the Compose app running, `pnpm --filter @vietcalendar/web e2e` runs the browser tests (they read invitation links from Mailpit; set `MAILPIT_URL` if it is not on port 8025) (first run `pnpm --filter @vietcalendar/web exec playwright install chromium`; set `E2E_BASE_URL` to target another server). `pnpm --filter @vietcalendar/web screenshots` refreshes `apps/web/screenshots/`.
 
 Add ordered SQL migrations under `apps/api/migrations/`. Keep applied migrations immutable and write repeatable demo data in `apps/api/seed.sql`.

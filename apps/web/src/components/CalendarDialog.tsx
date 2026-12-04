@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Api, ApiError } from '../api/client';
+import type { Api } from '../api/client';
 import { t } from '../i18n';
 import type { Calendar, Grant, Group, User } from '../lib/types';
 import { Modal } from './ui';
@@ -32,20 +32,15 @@ export function CalendarDialog(props: {
   const [people, setPeople] = useState<User[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [error, setError] = useState('');
-  const [noDirectory, setNoDirectory] = useState(false);
 
   useEffect(() => {
     if (!manage) return;
     const report = (e: Error) => setError(e.message);
     if (calendar) api.acl(calendar.id).then(setGrants, report);
-    Promise.all([api.people(), api.groups()]).then(
-      ([p, g]) => {
-        setPeople(p);
-        setGroups(g);
-      },
-      // The directory is a separate service; grants stay editable without it.
-      (e: ApiError) => (e.status === 404 ? setNoDirectory(true) : report(e)),
-    );
+    Promise.all([api.people(), api.groups()]).then(([p, g]) => {
+      setPeople(p);
+      setGroups(g);
+    }, report);
   }, [api, calendar, manage]);
 
   const nameOf = (g: Grant) =>
@@ -154,49 +149,45 @@ export function CalendarDialog(props: {
                   </button>
                 </div>
               ))}
-              {noDirectory ? (
-                <p className="muted">{t('share.noDirectory')}</p>
-              ) : (
-                <select
-                  aria-label={t('share.add')}
-                  value=""
-                  onChange={(e) => {
-                    const [principalType, principalId] = e.target.value.split(
-                      ':',
-                    ) as [Grant['principalType'], string];
-                    setGrants([
-                      ...grants,
-                      { principalType, principalId, role: 'details' },
-                    ]);
-                  }}
-                >
-                  <option value="" disabled>
-                    {t('share.choose')}
-                  </option>
-                  <optgroup label={t('share.people')}>
-                    {people
-                      .filter(
-                        (p) =>
-                          !taken.has(p.id) &&
-                          p.id !== (calendar?.ownerId ?? props.ownUserId),
-                      )
-                      .map((p) => (
-                        <option key={p.id} value={`user:${p.id}`}>
-                          {p.name} ({p.email})
-                        </option>
-                      ))}
-                  </optgroup>
-                  <optgroup label={t('share.groups')}>
-                    {groups
-                      .filter((g) => !taken.has(g.id))
-                      .map((g) => (
-                        <option key={g.id} value={`group:${g.id}`}>
-                          {g.name}
-                        </option>
-                      ))}
-                  </optgroup>
-                </select>
-              )}
+              <select
+                aria-label={t('share.add')}
+                value=""
+                onChange={(e) => {
+                  const [principalType, principalId] = e.target.value.split(
+                    ':',
+                  ) as [Grant['principalType'], string];
+                  setGrants([
+                    ...grants,
+                    { principalType, principalId, role: 'details' },
+                  ]);
+                }}
+              >
+                <option value="" disabled>
+                  {t('share.choose')}
+                </option>
+                <optgroup label={t('share.people')}>
+                  {people
+                    .filter(
+                      (p) =>
+                        !taken.has(p.id) &&
+                        p.id !== (calendar?.ownerId ?? props.ownUserId),
+                    )
+                    .map((p) => (
+                      <option key={p.id} value={`user:${p.id}`}>
+                        {p.name} ({p.email})
+                      </option>
+                    ))}
+                </optgroup>
+                <optgroup label={t('share.groups')}>
+                  {groups
+                    .filter((g) => !taken.has(g.id))
+                    .map((g) => (
+                      <option key={g.id} value={`group:${g.id}`}>
+                        {g.name}
+                      </option>
+                    ))}
+                </optgroup>
+              </select>
             </div>
           )}
         </fieldset>

@@ -3,7 +3,7 @@ import { formatDate, parts, range, weekday } from '../lib/date';
 import { WEEKDAYS_LONG, t } from '../i18n';
 import { lunarLong } from '../lib/lunarText';
 import { Markers } from './DayLabel';
-import { onDay, timeLabel } from './model';
+import { onDay, rsvpClass, timeLabel } from './model';
 import type { ViewProps } from './model';
 
 export const AGENDA_DAYS = 30;
@@ -43,13 +43,18 @@ export function AgendaView(props: ViewProps) {
               <button
                 type="button"
                 key={item.key}
-                className="row"
+                className={`row ${rsvpClass(item)}`}
                 data-event={item.title}
                 style={{ '--c': item.color } as CSSProperties}
                 onClick={() => props.onOpen(item)}
               >
                 <time>{timeLabel(item)}</time>
                 <span>{item.title}</span>
+                {item.occ.answer && (
+                  <em className={`answer ${item.occ.answer}`}>
+                    {t(`answer.${item.occ.answer}`)}
+                  </em>
+                )}
               </button>
             ))}
           </div>

@@ -17,7 +17,7 @@ import { WEEKDAYS, t } from '../i18n';
 import { DayChip } from './DayChip';
 import { usePending } from './usePending';
 import { Lunar, Markers } from './DayLabel';
-import { eventKeys, itemLabel, move, onDay, preview } from './model';
+import { eventKeys, itemLabel, move, onDay, preview, rsvpClass } from './model';
 import type { Item, ViewProps } from './model';
 
 export const HOUR = 48;
@@ -215,7 +215,7 @@ export function TimeGrid(
                 {layoutColumns(segments).map(({ item: s, column, columns }) => (
                   <div
                     key={s.item.key}
-                    className={`block ${s.item.occ.kind}${pending?.key === s.item.key ? ' pending' : ''}${s.end - s.start <= 45 ? ' short' : ''}`}
+                    className={`block ${s.item.occ.kind}${pending?.key === s.item.key ? ' pending' : ''}${s.end - s.start <= 45 ? ' short' : ''} ${rsvpClass(s.item)}`}
                     style={
                       {
                         '--c': s.item.color,

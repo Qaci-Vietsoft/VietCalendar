@@ -2,6 +2,7 @@
 import { addDays, instantAt, isoInZone, startOfWeek } from '../../src/lib/date';
 import type {
   Adjustment,
+  Attendee,
   Calendar,
   EventData,
   Grant,
@@ -27,6 +28,8 @@ export interface Db {
   calendars: Calendar[];
   acl: Record<string, Grant[]>;
   events: Stored[];
+  /** Guest answers, keyed by invitation token. */
+  replies: Record<string, Attendee>;
   groups: Group[];
   adjustments: Adjustment[];
   seq: number;
@@ -144,6 +147,7 @@ export function seed(today: string): Db {
     ],
     adjustments: [],
     seq: 100,
+    replies: {},
     events: [
       event('cal-work', 'Họp giao ban', timed(0, 9, 10), {
         location: 'Phòng Sen, tầng 3',

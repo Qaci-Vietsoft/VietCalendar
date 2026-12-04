@@ -8,6 +8,7 @@ export type CalendarInput = S['CalendarInput'];
 export type Grant = S['Grant'];
 export type EventData = S['Event'];
 export type EventInput = S['EventInput'];
+/** `answer` marks an invitation in the viewer's own calendar. */
 export type Occurrence = S['Occurrence'];
 export type When = S['When'];
 export type Timed = S['Timed'];
@@ -18,6 +19,15 @@ export type Reminder = S['Reminder'];
 export type Day = S['Day'];
 export type Adjustment = S['Adjustment'];
 export type Group = S['Group'];
+export type Guest = S['Guest'];
+export type Attendee = S['Attendee'];
+export type Answer = Attendee['answer'];
+export type Reply = S['Response'];
+export type Invitation = S['Invitation'];
+export type AvailabilityInput = S['AvailabilityInput'];
+export type Busy = S['Busy'];
+export type Range = S['Range'];
+export type WorkingWindow = S['Window'];
 export type Scope = 'this' | 'following' | 'all';
 
 export const isAllDay = (w: When): w is AllDay => 'startDate' in w;

@@ -40,6 +40,7 @@ import type { Draft, Item, ViewProps } from '../views/model';
 import { CalendarDialog } from './CalendarDialog';
 import { EventEditor, toInput } from './EventEditor';
 import { ScopeDialog } from './ScopeDialog';
+import { Scheduler } from './Scheduler';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
 
@@ -59,6 +60,8 @@ interface Editing {
   /** Absent while creating. */
   target?: { eventId: string; instanceKey: string; before: When };
   readOnly: boolean;
+  /** The viewer's answer when they are a guest. */
+  answer?: Occurrence['answer'];
 }
 
 function storedView(): View {
@@ -130,6 +133,7 @@ export function CalendarApp(props: {
     calendar: Calendar | null;
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
 
   const timezone = settings?.timezone ?? 'Asia/Ho_Chi_Minh';
   const today = zoned(Date.now(), timezone).date;
@@ -228,10 +232,16 @@ export function CalendarApp(props: {
   }, [toast]);
 
   const items = useMemo(() => {
+    // A guest who can also see the organizer's calendar gets both copies.
+    const unique = [
+      ...new Map(
+        occurrences.map((o) => [`${o.eventId}|${o.instanceKey}`, o]),
+      ).values(),
+    ];
     const counts = new Map<string, number>();
-    for (const o of occurrences)
+    for (const o of unique)
       counts.set(o.eventId, (counts.get(o.eventId) ?? 0) + 1);
-    return occurrences.map((o) => {
+    return unique.map((o) => {
       const item = toItem(
         o,
         calendars.find((c) => c.id === o.calendarId),
@@ -340,20 +350,26 @@ export function CalendarApp(props: {
   async function onOpen(item: Item) {
     const { eventId, instanceKey, calendarId } = item.occ;
     const calendar = calendars.find((c) => c.id === calendarId);
-    if (calendar?.effectiveRole === 'busy') return setToast(t('event.hidden'));
+    const { answer } = item.occ;
+    if (calendar?.effectiveRole === 'busy' && !answer)
+      return setToast(t('event.hidden'));
     try {
       const event = await api.event(eventId, instanceKey);
       setEditing({
         input: toInput(event),
         target: { eventId, instanceKey, before: event.when },
-        readOnly: !canEdit(calendar),
+        // A guest reads the event from a calendar they may not be able to edit.
+        readOnly: !canEdit(
+          answer ? calendars.find((c) => c.id === event.calendarId) : calendar,
+        ),
+        answer,
       });
     } catch (e) {
       fail(e);
     }
   }
 
-  function onCreate(draft: Draft) {
+  function onCreate(draft: Draft, preset: Partial<EventInput> = {}) {
     const writable = calendars.filter(canEdit);
     const calendar =
       writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
@@ -381,18 +397,22 @@ export function CalendarApp(props: {
         guests: [],
         resourceIds: [],
         reminders: [],
+        ...preset,
       },
     });
   }
 
-  const createNow = () =>
-    onCreate({
-      startDate: date,
-      endDate: date,
-      allDay: false,
-      startMinutes: 540,
-      endMinutes: 600,
-    });
+  const createNow = (preset?: Partial<EventInput>, allDay = false) =>
+    onCreate(
+      {
+        startDate: date,
+        endDate: date,
+        allDay,
+        startMinutes: 540,
+        endMinutes: 600,
+      },
+      preset,
+    );
 
   function onSave(input: EventInput, repeatChanged: boolean) {
     const current = editing!;
@@ -428,7 +448,7 @@ export function CalendarApp(props: {
     days,
     onOpen: (item) => void onOpen(item),
     onChange: (item, delta) => void onChange(item, delta),
-    onCreate,
+    onCreate: (draft) => onCreate(draft),
     onSelectDate: (d, next) => {
       setDate(d);
       if (next) setView(next);
@@ -534,6 +554,17 @@ export function CalendarApp(props: {
             setDrawer(false);
             createNow();
           }}
+          onBlockTime={(kind) => {
+            setDrawer(false);
+            createNow(
+              { kind, title: t(`event.kind.${kind}`) },
+              kind === 'outOfOffice',
+            );
+          }}
+          onSchedule={() => {
+            setDrawer(false);
+            setScheduling(true);
+          }}
         />
       </aside>
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
@@ -575,7 +606,7 @@ export function CalendarApp(props: {
         type="button"
         className="fab"
         aria-label={t('event.new')}
-        onClick={createNow}
+        onClick={() => createNow()}
       >
         ＋
       </button>
@@ -587,14 +618,44 @@ export function CalendarApp(props: {
 
       {editing && (
         <EventEditor
+          api={api}
+          user={user}
+          timeZone={timezone}
           initial={editing.input}
-          existing={!!editing.target}
+          eventId={editing.target?.eventId}
           readOnly={editing.readOnly}
+          answer={editing.answer}
+          onReplied={reload}
           calendars={calendars}
           lunarOf={lunarOf}
           onSave={onSave}
           onDelete={onDelete}
           onClose={() => setEditing(null)}
+        />
+      )}
+      {scheduling && (
+        <Scheduler
+          api={api}
+          user={user}
+          timeZone={timezone}
+          date={date}
+          guests={[]}
+          onClose={() => setScheduling(false)}
+          onPick={(slot, guests) => {
+            setScheduling(false);
+            const start = zoned(slot.start, timezone);
+            const end = zoned(slot.end, timezone);
+            onCreate(
+              {
+                startDate: start.date,
+                endDate: end.date,
+                allDay: false,
+                startMinutes: start.minutes,
+                endMinutes: end.minutes,
+              },
+              { guests },
+            );
+          }}
         />
       )}
       {scoping?.action === 'edit' && (

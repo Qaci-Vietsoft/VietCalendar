@@ -3,15 +3,26 @@
 import { addDays, zoned } from '../../src/lib/date';
 import { isAllDay } from '../../src/lib/types';
 import type {
+  AvailabilityInput,
   EventData,
   EventInput,
   Occurrence,
+  Reply,
   Scope,
+  Timed,
   When,
 } from '../../src/lib/types';
 import { startDateOf } from '../../src/lib/when';
 import { instanceAt, ruleParts, seriesDates } from './expand';
 import { almanacDay } from '@vietcalendar/shared/lunar';
+import {
+  attendee,
+  availability,
+  invitation,
+  isGuest,
+  reply,
+  suggestions,
+} from './invites';
 import { defaultSettings, seed } from './seed';
 import type { Db, Stored } from './seed';
 
@@ -95,7 +106,8 @@ export function createMockServer(
       .replace(/^\/api\/v1/, '')
       .split('/')
       .slice(1);
-    const [head, id, sub] = path;
+    const [head, rawId, sub] = path;
+    const id = rawId && decodeURIComponent(rawId);
     const q = url.searchParams;
     const fail = (status: number, message: string): never => {
       throw { status, message };
@@ -140,6 +152,17 @@ export function createMockServer(
       return publicUser(user.id);
     }
 
+    if (head === 'invites') {
+      const [, eventId, email] = id!.split('~');
+      if (!invitation(db, id!)) fail(404, 'Không tìm thấy lời mời.');
+      if (sub === 'rsvp') reply(db, eventId!, email!, body as Reply);
+      if (sub === 'proposal') {
+        reply(db, eventId!, email!, { proposal: body as Timed });
+        return undefined;
+      }
+      return invitation(db, id!);
+    }
+
     const me = db.session ?? fail(401, 'Chưa đăng nhập.');
     const mine = db.calendars.filter(
       (c) => c.ownerId === me || (me === 'u-an' && c.id === 'cal-team'),
@@ -180,13 +203,29 @@ export function createMockServer(
         : id === 'groups'
           ? db.groups
           : [];
+    if (head === 'availability') {
+      const input = body as AvailabilityInput;
+      if (input.userIds.includes('u-chi')) fail(403, 'Chưa chia sẻ.');
+      return availability(db, input);
+    }
+    if (head === 'suggestions')
+      return suggestions(db, body as AvailabilityInput);
     if (head === 'occurrences') {
       const ids = q.getAll('calendarIds');
       const start = Date.parse(q.get('start')!);
       const end = Date.parse(q.get('end')!);
-      return db.events
-        .filter((e) => ids.includes(e.calendarId))
-        .flatMap((e) => occurrences(e, start, end));
+      const { email } = publicUser(me);
+      // Invitations show up in the guest's own (first) calendar.
+      const primary = db.calendars.find((c) => c.ownerId === me)?.id;
+      return db.events.flatMap((e) => {
+        if (primary && ids.includes(primary) && isGuest(e, email))
+          return occurrences(e, start, end).map((o) => ({
+            ...o,
+            calendarId: primary,
+            answer: attendee(db, e.id, email).answer,
+          }));
+        return ids.includes(e.calendarId) ? occurrences(e, start, end) : [];
+      });
     }
     if (head === 'almanac') {
       const settings = db.settings[me] ?? defaultSettings();
@@ -233,6 +272,19 @@ export function createMockServer(
       const event =
         db.events.find((e) => e.id === id) ??
         fail(404, 'Không tìm thấy sự kiện.');
+      if (sub === 'attendees')
+        return event.guests.map((g) => attendee(db, event.id, g.email));
+      if (sub === 'rsvp' || sub === 'proposal') {
+        const { email } = publicUser(me);
+        if (!isGuest(event, email)) fail(403, 'Không phải khách mời.');
+        reply(
+          db,
+          event.id,
+          email,
+          sub === 'rsvp' ? (body as Reply) : { proposal: body as Timed },
+        );
+        return undefined;
+      }
       const key = q.get('instanceKey');
       const scope = q.get('scope') as Scope | null;
       if (method === 'GET') {
