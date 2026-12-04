@@ -22,10 +22,22 @@ beforeAll(async () => {
   const db = pg.getPgClient();
   await db.connect();
   try {
-    for (const f of ['migrations/002_calendar.sql', 'seed.sql', 'seed.sql'])
+    for (const f of [
+      'migrations/002_calendar.sql',
+      'migrations/003_group_name.sql',
+      'seed.sql',
+      'seed.sql',
+    ])
       await db.query(
         await readFile(new URL('../' + f, import.meta.url), 'utf8'),
       );
+    await db.query(`
+      INSERT INTO organization VALUES ('outside', 'Outside');
+      INSERT INTO app_user(id,org_id,name,email,password_hash)
+      VALUES ('outside-minh','outside','Minh','minh@outside.test','disabled');
+      INSERT INTO org_group(id,org_id,name) VALUES ('outside-group','outside','Đồng nghiệp');
+      INSERT INTO group_member VALUES ('colleagues','outside-minh');
+    `);
   } finally {
     await db.end();
   }
@@ -181,4 +193,30 @@ test('registration, immediate ACL revocation, preferences and admin adjustments'
   expect((await request('GET', '/me', undefined, account)).statusCode).toBe(
     401,
   );
+});
+
+test('sharing directory searches organization people and groups', async () => {
+  for (const route of ['/directory/people', '/directory/groups']) {
+    expect((await request('GET', route, undefined, '')).statusCode).toBe(401);
+  }
+  const people = await request('GET', '/directory/people?search=MINH%40');
+  expect(people.json()).toEqual([
+    {
+      id: 'minh',
+      name: 'Minh',
+      email: 'minh@vietcalendar.local',
+      orgRole: 'member',
+      departmentId: 'engineering',
+    },
+  ]);
+  const groups = await request(
+    'GET',
+    '/directory/groups?search=' + encodeURIComponent('nghiệp'),
+  );
+  expect(groups.json()).toEqual([
+    { id: 'colleagues', name: 'Đồng nghiệp', memberIds: ['linh', 'minh'] },
+  ]);
+  expect(
+    (await request('GET', '/directory/groups?search=unmatched')).json(),
+  ).toEqual([]);
 });

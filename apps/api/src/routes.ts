@@ -85,7 +85,7 @@ async function dispatch(
   }
   const user = (
     await db.query(
-      `SELECT ${userFields},settings FROM app_user JOIN session ON user_id=id WHERE token=$1 AND expires>now()`,
+      `SELECT ${userFields},settings,org_id FROM app_user JOIN session ON user_id=id WHERE token=$1 AND expires>now()`,
       [hash(token)],
     )
   ).rows[0];
@@ -101,6 +101,29 @@ async function dispatch(
   if (path === '/me') {
     if (user.departmentId == null) delete user.departmentId;
     return user;
+  }
+  if (path === '/directory/people') {
+    const { rows } = await db.query(
+      `SELECT ${userFields} FROM app_user
+       WHERE org_id = $1 AND (strpos(lower(name), lower($2)) > 0 OR strpos(lower(email), lower($2)) > 0)
+       ORDER BY name,id`,
+      [user.org_id, query.search?.trim() ?? ''],
+    );
+    return rows.map((person) => {
+      if (person.departmentId == null) delete person.departmentId;
+      return person;
+    });
+  }
+  if (path === '/directory/groups') {
+    const { rows } = await db.query(
+      `SELECT g.id,g.name,ARRAY(
+         SELECT u.id FROM group_member m JOIN app_user u ON u.id=m.user_id
+         WHERE m.group_id=g.id AND u.org_id=g.org_id ORDER BY u.id
+       ) AS "memberIds" FROM org_group g
+       WHERE g.org_id=$1 AND strpos(lower(g.name), lower($2)) > 0 ORDER BY g.name,g.id`,
+      [user.org_id, query.search?.trim() ?? ''],
+    );
+    return rows;
   }
   if (path === '/me/settings') {
     if (m === 'GET') return user.settings;
@@ -269,7 +292,7 @@ export function registerApi(app: FastifyInstance) {
     spec.paths as Record<string, Record<string, Operation>>,
   )) {
     if (
-      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\})?|occurrences|almanac|adjustments(\/\{id\})?)$/.test(
+      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\})?|occurrences|almanac|directory\/(people|groups)|adjustments(\/\{id\})?)$/.test(
         path,
       )
     )

@@ -1,7 +1,16 @@
 import { Temporal } from '@js-temporal/polyfill';
-import rrule from 'rrule';
+import * as recurrence from 'rrule';
 import type { components } from '../generated/schema.js';
 import { solarToLunar } from '../lunar/index.js';
+// Node resolves rrule's CommonJS entry, while Vite uses its ESM entry.
+function resolveRRule(
+  module: Pick<typeof recurrence, 'RRule'> & {
+    default?: Pick<typeof recurrence, 'RRule'>;
+  },
+) {
+  return (module.default ?? module).RRule;
+}
+const RRule = resolveRRule(recurrence);
 type S = components['schemas'];
 const dayMs = 86400000;
 const fail = (message: string): never => {
@@ -42,7 +51,7 @@ function parseRule(text: string) {
       (key === 'BYMONTHDAY' && lists(v, /^-?([1-9]|[12]\d|3[01])$/));
     if (!ok) fail('Unsupported RRULE part');
   }
-  return rrule.RRule.parseString(text);
+  return RRule.parseString(text);
 }
 export function validateEvent(e: S['EventInput']) {
   const zone = e.when.timezone;
@@ -122,7 +131,7 @@ export function instances(
   if ('rrule' in repeat) {
     const opts = parseRule(repeat.rrule),
       { count, until } = opts;
-    const rule = new rrule.RRule(
+    const rule = new RRule(
       {
         ...opts,
         count: null,

@@ -7,7 +7,7 @@ BEGIN
  INSERT INTO calendar(id,owner_id,name,color,org_default,is_primary) SELECT id||'-personal',id,'Lịch của '||name,'#226844','busy',true FROM app_user WHERE id IN ('admin','minh','linh');
  INSERT INTO department VALUES('operations','demo','Vận hành'),('engineering','demo','Kỹ thuật');
  UPDATE app_user SET department_id = CASE WHEN id='minh' THEN 'engineering' ELSE 'operations' END WHERE id IN ('admin','minh','linh');
- INSERT INTO org_group VALUES('colleagues');
+ INSERT INTO org_group(id,name) VALUES('colleagues','Đồng nghiệp');
  INSERT INTO group_member VALUES('colleagues','minh'),('colleagues','linh');
  INSERT INTO calendar VALUES('team','admin','Lịch nhóm','#3366aa','details',false);
  INSERT INTO event(id,calendar_id,organizer_id,body) SELECT id,'team','admin',jsonb_build_object('calendarId','team','title',title,'kind','event','busy',true,'guests','[]'::jsonb,'reminders','[]'::jsonb,'resourceIds','[]'::jsonb,'when',jsonb_build_object('startDate',d,'endDate',d+1,'timezone','Asia/Ho_Chi_Minh'))||extra FROM (VALUES('welcome','Gặp mặt nhóm','{}'::jsonb),('full-moon','Ngày rằm','{"repeat":{"frequency":"monthly","day":15,"leapMonth":"both"}}'::jsonb)) v(id,title,extra) CROSS JOIN (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d) anchor;

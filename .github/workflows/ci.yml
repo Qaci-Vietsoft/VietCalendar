@@ -25,6 +25,12 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+      - name: Bundle the web app with the shared recurrence module
+        run: |
+          pnpm --filter @vietcalendar/web exec node --input-type=module -e "
+            import { build } from 'vite';
+            await build({ build: { write: false, rollupOptions: { input: ['index.html', '@vietcalendar/shared/time'] } } });
+          "
 
   compose:
     runs-on: ubuntu-latest
