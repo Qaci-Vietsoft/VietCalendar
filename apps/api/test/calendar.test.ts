@@ -527,7 +527,11 @@ test('public bookings race, respect buffers and cap, and keep the old slot on fa
   );
   expect(race.map((r) => r.statusCode).sort()).toEqual([200, 409]);
   const first = race.find((r) => r.statusCode === 200)!.json();
-  expect(first).toMatchObject({ title: 'Hỏi đáp', status: 'confirmed' });
+  expect(first).toMatchObject({
+    title: 'Hỏi đáp',
+    status: 'confirmed',
+    slug: 'hoi-dap',
+  });
   const token = (b: { manageUrl: string }) =>
     '/bookings/' + b.manageUrl.split('/bookings/')[1];
   expect(await slots()).toEqual(
@@ -558,9 +562,9 @@ test('public bookings race, respect buffers and cap, and keep the old slot on fa
     '',
   );
   expect(failed.statusCode).toBe(409);
-  expect(
-    (await request('GET', token(first), undefined, '')).json().when.start,
-  ).toBe(local('09:00'));
+  const managed = (await request('GET', token(first), undefined, '')).json();
+  expect(managed.when.start).toBe(local('09:00'));
+  expect(managed.slug).toBe('hoi-dap');
   const host = await request(
     'GET',
     `/occurrences?calendarIds=linh-personal&start=${local('00:00')}&end=${local('23:59')}`,

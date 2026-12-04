@@ -2629,12 +2629,15 @@ components:
         manageUrl:
           type: string
           format: uri
+        slug:
+          type: string
       additionalProperties: false
       required:
       - title
       - when
       - status
       - manageUrl
+      - slug
     TaskInput:
       type: object
       properties:

@@ -968,6 +968,7 @@ export interface components {
             status: "confirmed" | "cancelled";
             /** Format: uri */
             manageUrl: string;
+            slug: string;
         };
         TaskInput: {
             title: string;

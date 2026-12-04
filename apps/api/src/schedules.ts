@@ -266,6 +266,7 @@ function view(
     when,
     status,
     manageUrl: publicUrl('/bookings/' + token),
+    slug: s.slug,
   };
 }
 export async function manageBooking(
