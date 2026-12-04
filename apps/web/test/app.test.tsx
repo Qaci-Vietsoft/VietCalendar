@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createApi } from '../src/api/client';
+import type { Api } from '../src/api/client';
+import { createMockServer } from './fake/server';
+import { App } from '../src/App';
+
+let api: Api;
+const TODAY = '2026-12-04';
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(`${TODAY}T03:00:00Z`));
+  localStorage.clear();
+  const memory = new Map<string, string>();
+  api = createApi(
+    createMockServer(
+      {
+        getItem: (k) => memory.get(k) ?? null,
+        setItem: (k, v) => void memory.set(k, v),
+      },
+      TODAY,
+    ),
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+async function signIn(view = 'Tuần') {
+  render(
+    <App
+      api={api}
+      demo={{ email: 'an@vietcalendar.test', password: 'matkhau123' }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập' }));
+  fireEvent.click(await screen.findByRole('tab', { name: view }));
+}
+
+const events = (title: string) => [
+  ...document.querySelectorAll<HTMLElement>(`[data-event="${title}"]`),
+];
+const found = (title: string) =>
+  waitFor(() => {
+    expect(events(title).length).toBeGreaterThan(0);
+    return events(title)[0]!;
+  });
+
+const occurrences = async (title: string) =>
+  (
+    await api.occurrences(
+      '2026-11-01T00:00:00+07:00',
+      '2027-03-01T00:00:00+07:00',
+      ['cal-work', 'cal-home', 'cal-me', 'cal-team'],
+    )
+  )
+    .filter((o) => o.title === title)
+    .map((o) => ('start' in o.when ? o.when.start : o.when.startDate))
+    .sort();
+
+test('rejects a wrong password in Vietnamese', async () => {
+  render(<App api={api} />);
+  fireEvent.change(await screen.findByLabelText('Email'), {
+    target: { value: 'an@vietcalendar.test' },
+  });
+  fireEvent.change(screen.getByLabelText('Mật khẩu'), {
+    target: { value: 'sai' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('chưa đúng');
+});
+
+test('all five views render with lunar dates', async () => {
+  await signIn('Tháng');
+  await waitFor(() =>
+    expect(screen.getAllByTitle(/âm lịch/).length).toBeGreaterThan(40),
+  );
+  for (const [tab, heading] of [
+    ['Ngày', 'Thứ Sáu, 04/12/2026'],
+    ['Tuần', '30/11 – 06/12/2026'],
+    ['Tháng', 'Tháng 12, 2026'],
+    ['Lịch biểu', '04/12 – 02/01/2027'],
+    ['Năm', 'Năm 2026'],
+  ]) {
+    fireEvent.click(screen.getByRole('tab', { name: tab }));
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(heading);
+  }
+  // Twelve mini months, each day with its lunar label.
+  await waitFor(() =>
+    expect(
+      document.querySelectorAll('.year button .lunar[title*="âm"]').length,
+    ).toBe(365),
+  );
+});
+
+test('hiding a calendar removes its events and is saved', async () => {
+  await signIn();
+  await found('Họp giao ban');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Công việc' }));
+  await waitFor(() => expect(events('Họp giao ban')).toHaveLength(0));
+  expect((await api.settings()).hiddenCalendarIds).toEqual(['cal-work']);
+});
+
+test('keyboard move of a series asks for scope and moves one occurrence', async () => {
+  await signIn();
+  const before = await occurrences('Họp giao ban');
+  const first = await found('Họp giao ban');
+  fireEvent.keyDown(first, { key: 'ArrowDown' });
+  fireEvent.keyDown(events('Họp giao ban')[0]!, { key: 'Enter' });
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Áp dụng thay đổi cho',
+  });
+  expect(within(dialog).getByRole('status').textContent).toContain(
+    '30/11/2026',
+  );
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận' }));
+  await waitFor(async () => {
+    const after = await occurrences('Họp giao ban');
+    expect(after).toContain('2026-11-30T09:15:00+07:00');
+    expect(after.slice(1)).toEqual(before.slice(1));
+  });
+});
+
+test.each([
+  ['Sự kiện này và các sự kiện sau', '2026-11-30T09:00:00+07:00'],
+  ['Tất cả sự kiện trong chuỗi', '2026-11-30T09:15:00+07:00'],
+])('scope "%s" from the second week', async (scope, firstStart) => {
+  await signIn();
+  await found('Họp giao ban');
+  fireEvent.click(screen.getByRole('button', { name: 'Sau' }));
+  await waitFor(() =>
+    expect(events('Họp giao ban')[0]!.getAttribute('aria-label')).toContain(
+      '07/12/2026',
+    ),
+  );
+  fireEvent.keyDown(events('Họp giao ban')[0]!, { key: 'ArrowDown' });
+  fireEvent.keyDown(events('Họp giao ban')[0]!, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('radio', { name: scope }));
+  fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
+  await waitFor(async () => {
+    const after = await occurrences('Họp giao ban');
+    expect(after[0]).toBe(firstStart);
+    expect(after).toContain('2026-12-07T09:15:00+07:00');
+    expect(after).toContain('2027-01-04T09:15:00+07:00');
+  });
+});
+
+test('creates a yearly lunar giỗ from the editor', async () => {
+  await signIn('Tháng');
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Tạo sự kiện ngày 18/12/2026',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
+  fireEvent.change(within(dialog).getByLabelText('Tiêu đề'), {
+    target: { value: 'Giỗ bà' },
+  });
+  fireEvent.change(within(dialog).getByLabelText('Lặp lại'), {
+    target: { value: 'lunarYearly' },
+  });
+  // 18/12/2026 is the 10th of lunar month 11.
+  await waitFor(() =>
+    expect(
+      (within(dialog).getByLabelText('Ngày âm') as HTMLInputElement).value,
+    ).toBe('10'),
+  );
+  expect(
+    (within(dialog).getByLabelText('Tháng âm') as HTMLInputElement).value,
+  ).toBe('11');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+  await found('Giỗ bà');
+  expect(await occurrences('Giỗ bà')).toEqual(['2026-12-18T09:00:00+07:00']);
+  const next = await api.occurrences(
+    '2027-01-01T00:00:00+07:00',
+    '2028-01-01T00:00:00+07:00',
+    ['cal-work'],
+  );
+  expect(next.filter((o) => o.title === 'Giỗ bà')).toHaveLength(1);
+});
+
+test('editor shows dd/mm/yyyy and rejects a bad range', async () => {
+  await signIn();
+  fireEvent.click(await found('Duyệt thiết kế trang chủ'));
+  const dialog = await screen.findByRole('dialog', { name: 'Sửa sự kiện' });
+  const end = within(dialog).getByLabelText('Kết thúc') as HTMLInputElement;
+  expect(end.value).toBe('01/12/2026');
+  fireEvent.change(end, { target: { value: '30/11/2026' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+  expect(within(dialog).getByRole('alert').textContent).toContain(
+    'sau bắt đầu',
+  );
+});
+
+test('shares a calendar with a person', async () => {
+  await signIn();
+  fireEvent.click(
+    await screen.findByRole('button', {
+      name: 'Sửa và chia sẻ “Gia đình”',
+    }),
+  );
+  fireEvent.change(await screen.findByLabelText('Thêm người hoặc nhóm'), {
+    target: { value: 'user:u-binh' },
+  });
+  fireEvent.change(screen.getByLabelText('Quyền của Trần Thu Bình'), {
+    target: { value: 'edit' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+  await waitFor(async () =>
+    expect(await api.acl('cal-home')).toContainEqual({
+      principalType: 'user',
+      principalId: 'u-binh',
+      role: 'edit',
+    }),
+  );
+});

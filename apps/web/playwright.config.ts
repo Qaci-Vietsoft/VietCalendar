@@ -1,0 +1,30 @@
+import { defineConfig, devices } from '@playwright/test';
+
+// Runs against the real app (`docker compose up --build --wait`), or any
+// server named by E2E_BASE_URL. PLAYWRIGHT_CHANNEL=chrome uses a local Chrome.
+const channel = process.env.PLAYWRIGHT_CHANNEL;
+
+export default defineConfig({
+  testDir: 'e2e',
+  testMatch: 'smoke.e2e.ts',
+  fullyParallel: true,
+  forbidOnly: !!process.env.CI,
+  use: {
+    baseURL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000',
+    locale: 'vi-VN',
+    timezoneId: 'Asia/Ho_Chi_Minh',
+    trace: 'retain-on-failure',
+  },
+  projects: [
+    {
+      name: 'desktop',
+      use: { ...devices['Desktop Chrome'], channel },
+      grepInvert: /@touch/,
+    },
+    {
+      name: 'phone',
+      use: { ...devices['Pixel 7'], channel },
+      grep: /@touch/,
+    },
+  ],
+});

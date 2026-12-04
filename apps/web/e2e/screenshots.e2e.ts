@@ -1,0 +1,54 @@
+import { devices, test } from '@playwright/test';
+import { signIn } from './helpers';
+
+const sizes = {
+  desktop: { viewport: { width: 1440, height: 900 } },
+  mobile: {
+    viewport: devices['Pixel 7'].viewport,
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+  },
+};
+
+for (const [size, use] of Object.entries(sizes))
+  for (const scheme of ['light', 'dark'] as const)
+    test(`${size} ${scheme}`, async ({ browser, baseURL }) => {
+      const context = await browser.newContext({
+        ...use,
+        baseURL,
+        colorScheme: scheme,
+        locale: 'vi-VN',
+        timezoneId: 'Asia/Ho_Chi_Minh',
+      });
+      const page = await context.newPage();
+      const shot = (name: string) =>
+        page.screenshot({
+          path: `screenshots/${size}-${scheme}-${name}.png`,
+          animations: 'disabled',
+        });
+      await signIn(page, 'Tuần');
+      await shot('week');
+      for (const [tab, name] of [
+        ['Tháng', 'month'],
+        ['Ngày', 'day'],
+        ['Lịch biểu', 'agenda'],
+        ['Năm', 'year'],
+      ] as const) {
+        await page.getByRole('tab', { name: tab }).click();
+        await page.waitForTimeout(250);
+        await shot(name);
+      }
+      await page.getByRole('tab', { name: 'Tháng' }).click();
+      await page
+        .getByRole('button', { name: 'Tạo sự kiện ngày 18/12/2026' })
+        .or(page.locator('.fab'))
+        .filter({ visible: true })
+        .last()
+        .click();
+      await page.getByLabel('Tiêu đề').fill('Giỗ bà ngoại');
+      await page.getByLabel('Lặp lại').selectOption('lunarYearly');
+      await page.waitForTimeout(250);
+      await shot('editor');
+      await context.close();
+    });

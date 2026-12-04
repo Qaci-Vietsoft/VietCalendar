@@ -36,6 +36,21 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:3000/ | grep -F '<title>VietCalendar</title>'
           curl --fail --silent --show-error http://127.0.0.1:3000/healthz | grep -Fx '{"ok":true}'
           curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8025/ --output /dev/null
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Playwright smoke against Compose
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium
+          pnpm --filter @vietcalendar/web e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: apps/web/test-results
       - name: Show service logs on failure
         if: failure()
         run: docker compose logs

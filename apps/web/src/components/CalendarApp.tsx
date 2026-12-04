@@ -1,0 +1,657 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Api } from '../api/client';
+import { ApiError } from '../api/client';
+import { t, WEEKDAYS_LONG } from '../i18n';
+import {
+  addDays,
+  addMonths,
+  formatDate,
+  instantAt,
+  isoInZone,
+  monthGrid,
+  parts,
+  range,
+  startOfMonth,
+  startOfWeek,
+  weekday,
+  ymd,
+  zoned,
+} from '../lib/date';
+import { canChiYear } from '../lib/lunarText';
+import { canEdit, isLunar } from '../lib/types';
+import type {
+  Calendar,
+  Day,
+  EventInput,
+  Occurrence,
+  Scope,
+  Settings,
+  User,
+  When,
+} from '../lib/types';
+import { applyDelta, inputForScope, startDateOf } from '../lib/when';
+import type { Delta } from '../lib/when';
+import { AGENDA_DAYS, AgendaView } from '../views/AgendaView';
+import { MonthView } from '../views/MonthView';
+import { TimeGrid } from '../views/TimeGrid';
+import { YearView } from '../views/YearView';
+import { toItem } from '../views/model';
+import type { Draft, Item, ViewProps } from '../views/model';
+import { CalendarDialog } from './CalendarDialog';
+import { EventEditor, toInput } from './EventEditor';
+import { ScopeDialog } from './ScopeDialog';
+import { SettingsDialog } from './SettingsDialog';
+import { Sidebar } from './Sidebar';
+
+const VIEWS = ['day', 'week', 'month', 'year', 'agenda'] as const;
+export type View = (typeof VIEWS)[number];
+
+interface Change {
+  eventId: string;
+  instanceKey: string;
+  before: When;
+  edited: EventInput;
+  repeatChanged: boolean;
+}
+
+interface Editing {
+  input: EventInput;
+  /** Absent while creating. */
+  target?: { eventId: string; instanceKey: string; before: When };
+  readOnly: boolean;
+}
+
+function storedView(): View {
+  try {
+    const saved = localStorage.getItem('vietcalendar-view') as View;
+    if (VIEWS.includes(saved)) return saved;
+  } catch {
+    /* storage can be blocked */
+  }
+  return window.matchMedia?.('(max-width: 720px)').matches ? 'month' : 'week';
+}
+
+function viewRange(view: View, date: string): [string, string] {
+  if (view === 'day') return [date, addDays(date, 1)];
+  if (view === 'week') {
+    const monday = startOfWeek(date);
+    return [monday, addDays(monday, 7)];
+  }
+  if (view === 'month') {
+    const grid = monthGrid(date);
+    return [grid[0]!, addDays(grid[41]!, 1)];
+  }
+  if (view === 'agenda') return [date, addDays(date, AGENDA_DAYS)];
+  const { y } = parts(date);
+  return [ymd(y, 1, 1), ymd(y + 1, 1, 1)];
+}
+
+function step(view: View, date: string, direction: number) {
+  if (view === 'day') return addDays(date, direction);
+  if (view === 'week') return addDays(date, 7 * direction);
+  if (view === 'agenda') return addDays(date, AGENDA_DAYS * direction);
+  return addMonths(date, view === 'year' ? 12 * direction : direction);
+}
+
+function heading(view: View, date: string) {
+  const { y, m } = parts(date);
+  if (view === 'year') return `Năm ${y}`;
+  if (view === 'month') return `Tháng ${m}, ${y}`;
+  if (view === 'day')
+    return `${WEEKDAYS_LONG[weekday(date) - 1]}, ${formatDate(date)}`;
+  const [from, to] = viewRange(view, date);
+  return `${formatDate(from).slice(0, 5)} – ${formatDate(addDays(to, -1))}`;
+}
+
+export function CalendarApp(props: {
+  api: Api;
+  user: User;
+  onLogout: () => void;
+}) {
+  const { api, user } = props;
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [calendars, setCalendars] = useState<Calendar[]>([]);
+  const [view, setViewState] = useState<View>(storedView);
+  const [picked, setDate] = useState('');
+  const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
+  const [days, setDays] = useState(new Map<string, Day>());
+  const [version, setVersion] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [drawer, setDrawer] = useState(false);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [scoping, setScoping] = useState<
+    | { action: 'edit'; change: Change; scopes: Scope[] }
+    | { action: 'delete'; eventId: string; instanceKey: string; date: string }
+    | null
+  >(null);
+  const [calendarDialog, setCalendarDialog] = useState<{
+    calendar: Calendar | null;
+  } | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const timezone = settings?.timezone ?? 'Asia/Ho_Chi_Minh';
+  const today = zoned(Date.now(), timezone).date;
+  const date = picked || today;
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) return props.onLogout();
+      setError(e instanceof Error ? e.message : String(e));
+    },
+    [props],
+  );
+  const setView = (next: View) => {
+    setViewState(next);
+    try {
+      localStorage.setItem('vietcalendar-view', next);
+    } catch {
+      /* storage can be blocked */
+    }
+  };
+
+  useEffect(() => {
+    api.settings().then(setSettings, fail);
+  }, [api]);
+
+  useEffect(() => {
+    api.calendars().then(setCalendars, fail);
+  }, [api, version]);
+
+  const theme = settings?.theme ?? 'system';
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => {
+      document.documentElement.dataset.theme =
+        theme === 'system' ? (media?.matches ? 'dark' : 'light') : theme;
+    };
+    apply();
+    media?.addEventListener('change', apply);
+    return () => media?.removeEventListener('change', apply);
+  }, [theme]);
+
+  const [from, to] = viewRange(view, date);
+  const visibleIds = calendars
+    .filter((c) => !settings?.hiddenCalendarIds.includes(c.id))
+    .map((c) => c.id)
+    .join(',');
+  const almanacKey = `${settings?.showSolarTerms}${settings?.showAuspicious}`;
+
+  useEffect(() => {
+    if (!settings) return;
+    let stale = false;
+    const ids = visibleIds ? visibleIds.split(',') : [];
+    const at = (d: string) => isoInZone(instantAt(d, 0, timezone), timezone);
+    const request = ids.length
+      ? api.occurrences(at(from), at(to), ids)
+      : Promise.resolve([]);
+    request.then(
+      (list) => {
+        if (stale) return;
+        setOccurrences(list);
+        setLoading(false);
+      },
+      (e) => !stale && fail(e),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [api, from, to, visibleIds, timezone, version, !settings]);
+
+  // The almanac also covers the sidebar's mini month.
+  const monthStart = startOfMonth(date);
+  const monthEnd = addMonths(monthStart, 1);
+  const lunarFrom = from < monthStart ? from : monthStart;
+  const lunarTo = to > monthEnd ? to : monthEnd;
+  useEffect(() => {
+    if (!settings) return;
+    let stale = false;
+    api.almanac(lunarFrom, lunarTo).then(
+      (list) => !stale && setDays(new Map(list.map((d) => [d.date, d]))),
+      // Outside the supported range cells show an unavailable marker.
+      (e) =>
+        !stale &&
+        (e instanceof ApiError && e.status === 422
+          ? setDays(new Map())
+          : fail(e)),
+    );
+    return () => {
+      stale = true;
+    };
+  }, [api, lunarFrom, lunarTo, almanacKey, version, !settings]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 3500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const items = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of occurrences)
+      counts.set(o.eventId, (counts.get(o.eventId) ?? 0) + 1);
+    return occurrences.map((o) => {
+      const item = toItem(
+        o,
+        calendars.find((c) => c.id === o.calendarId),
+        timezone,
+      );
+      // A one-off event gets a new instanceKey when it moves; keying it by
+      // event keeps its element, and keyboard focus, in place after saving.
+      return counts.get(o.eventId) === 1 ? { ...item, key: o.eventId } : item;
+    });
+  }, [occurrences, calendars, timezone]);
+
+  const saveSettings = (next: Settings) => {
+    const previous = settings;
+    setSettings(next);
+    api.saveSettings(next).then(
+      // Almanac toggles are applied by the server.
+      () => reload(),
+      (e) => {
+        setSettings(previous);
+        fail(e);
+      },
+    );
+  };
+
+  const lunarOf = useCallback(
+    async (d: string) => (await api.almanac(d, addDays(d, 1)))[0],
+    [api],
+  );
+
+  /** Writes a change; `scope` is meaningful only for a series. */
+  async function persist(change: Change, scope: Scope, series: boolean) {
+    const { eventId, instanceKey, before, edited, repeatChanged } = change;
+    try {
+      let body = edited;
+      if (series) {
+        const master =
+          scope === 'all' ? toInput(await api.event(eventId)) : edited;
+        const newDate = startDateOf(edited.when);
+        const newLunarDay =
+          isLunar(edited.repeat) && newDate !== startDateOf(before)
+            ? await lunarOf(newDate)
+            : undefined;
+        body = inputForScope({
+          scope,
+          master,
+          before,
+          edited,
+          repeatChanged,
+          newLunarDay,
+        });
+      }
+      await api.updateEvent(
+        eventId,
+        scope,
+        body,
+        scope === 'all' ? undefined : instanceKey,
+      );
+      setToast(t('event.moved', { title: edited.title }));
+    } catch (e) {
+      fail(e);
+    }
+    reload();
+  }
+
+  /** Asks for a scope when the stored event repeats. */
+  function commit(change: Change, series: boolean) {
+    if (!series) return void persist(change, 'all', false);
+    setScoping({
+      action: 'edit',
+      change,
+      // A new rule cannot be stored on a single occurrence.
+      scopes: change.repeatChanged
+        ? ['following', 'all']
+        : ['this', 'following', 'all'],
+    });
+  }
+
+  async function onChange(item: Item, delta: Delta) {
+    const { eventId, instanceKey, when } = item.occ;
+    const after = applyDelta(when, delta, timezone);
+    // Show the new position while the event loads and saves.
+    setOccurrences((list) =>
+      list.map((o) => (o === item.occ ? { ...o, when: after } : o)),
+    );
+    try {
+      const event = await api.event(eventId, instanceKey);
+      commit(
+        {
+          eventId,
+          instanceKey,
+          before: event.when,
+          edited: {
+            ...toInput(event),
+            when: applyDelta(event.when, delta, timezone),
+          },
+          repeatChanged: false,
+        },
+        !!event.repeat,
+      );
+    } catch (e) {
+      fail(e);
+      reload();
+    }
+  }
+
+  async function onOpen(item: Item) {
+    const { eventId, instanceKey, calendarId } = item.occ;
+    const calendar = calendars.find((c) => c.id === calendarId);
+    if (calendar?.effectiveRole === 'busy') return setToast(t('event.hidden'));
+    try {
+      const event = await api.event(eventId, instanceKey);
+      setEditing({
+        input: toInput(event),
+        target: { eventId, instanceKey, before: event.when },
+        readOnly: !canEdit(calendar),
+      });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  function onCreate(draft: Draft) {
+    const writable = calendars.filter(canEdit);
+    const calendar =
+      writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
+    if (!calendar) return;
+    const at = (d: string, minutes: number) =>
+      isoInZone(instantAt(d, minutes, timezone), timezone);
+    setEditing({
+      readOnly: false,
+      input: {
+        calendarId: calendar.id,
+        title: '',
+        when: draft.allDay
+          ? {
+              startDate: draft.startDate,
+              endDate: addDays(draft.endDate, 1),
+              timezone,
+            }
+          : {
+              start: at(draft.startDate, draft.startMinutes),
+              end: at(draft.endDate, draft.endMinutes),
+              timezone,
+            },
+        kind: 'event',
+        busy: true,
+        guests: [],
+        resourceIds: [],
+        reminders: [],
+      },
+    });
+  }
+
+  const createNow = () =>
+    onCreate({
+      startDate: date,
+      endDate: date,
+      allDay: false,
+      startMinutes: 540,
+      endMinutes: 600,
+    });
+
+  function onSave(input: EventInput, repeatChanged: boolean) {
+    const current = editing!;
+    setEditing(null);
+    if (!current.target) {
+      api.createEvent(input).then(reload, fail);
+      return;
+    }
+    commit(
+      { ...current.target, edited: input, repeatChanged },
+      !!current.input.repeat,
+    );
+  }
+
+  function onDelete() {
+    const { target, input } = editing!;
+    if (!input.repeat && !confirm(t('event.confirmDelete'))) return;
+    setEditing(null);
+    if (input.repeat)
+      setScoping({
+        action: 'delete',
+        eventId: target!.eventId,
+        instanceKey: target!.instanceKey,
+        date: startDateOf(target!.before),
+      });
+    else api.deleteEvent(target!.eventId, 'all').then(reload, fail);
+  }
+
+  const viewProps: ViewProps = {
+    date,
+    today,
+    items,
+    days,
+    onOpen: (item) => void onOpen(item),
+    onChange: (item, delta) => void onChange(item, delta),
+    onCreate,
+    onSelectDate: (d, next) => {
+      setDate(d);
+      if (next) setView(next);
+    },
+  };
+  const lunarYear = days.get(date)?.lunarYear;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <button
+          type="button"
+          className="icon-btn menu"
+          aria-label={t('nav.menu')}
+          aria-expanded={drawer}
+          onClick={() => setDrawer(!drawer)}
+        >
+          ☰
+        </button>
+        <div className="brand">
+          <img src="/icon-192.png" alt="" />
+          <span>{t('app.name')}</span>
+        </div>
+        <div className="period">
+          <button type="button" className="ghost" onClick={() => setDate('')}>
+            {t('nav.today')}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('nav.prev')}
+            onClick={() => setDate(step(view, date, -1))}
+          >
+            ‹
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('nav.next')}
+            onClick={() => setDate(step(view, date, 1))}
+          >
+            ›
+          </button>
+          <div className="heading">
+            <h1>{heading(view, date)}</h1>
+            {lunarYear && <small>{canChiYear(lunarYear)}</small>}
+          </div>
+        </div>
+        <div
+          className="segmented views"
+          role="tablist"
+          aria-label={t('view.switch')}
+        >
+          {VIEWS.map((v) => (
+            <button
+              type="button"
+              role="tab"
+              key={v}
+              aria-selected={v === view}
+              onClick={() => setView(v)}
+            >
+              {t(`view.${v}`)}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="icon-btn settings"
+          aria-label={t('nav.settings')}
+          onClick={() => setSettingsOpen(true)}
+        >
+          ⚙
+        </button>
+      </header>
+
+      <aside
+        className={drawer ? 'sidebar open' : 'sidebar'}
+        onKeyDown={(e) => e.key === 'Escape' && setDrawer(false)}
+      >
+        <Sidebar
+          user={user}
+          date={date}
+          today={today}
+          days={days}
+          calendars={calendars}
+          hidden={settings?.hiddenCalendarIds ?? []}
+          onSelectDate={(d) => {
+            setDate(d);
+            setDrawer(false);
+          }}
+          onToggle={(id) => {
+            if (!settings) return;
+            const hidden = settings.hiddenCalendarIds;
+            saveSettings({
+              ...settings,
+              hiddenCalendarIds: hidden.includes(id)
+                ? hidden.filter((x) => x !== id)
+                : [...hidden, id],
+            });
+          }}
+          onEditCalendar={(calendar) => setCalendarDialog({ calendar })}
+          onCreate={() => {
+            setDrawer(false);
+            createNow();
+          }}
+        />
+      </aside>
+      {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
+
+      <main className={`content view-${view}`} aria-busy={loading}>
+        {error && (
+          <div className="banner error" role="alert">
+            {t('state.error', { message: error })}
+            <button
+              type="button"
+              className="ghost small"
+              onClick={() => {
+                setError('');
+                if (!settings) api.settings().then(setSettings, fail);
+                reload();
+              }}
+            >
+              {t('state.retry')}
+            </button>
+          </div>
+        )}
+        {loading && !error && <p className="muted">{t('state.loading')}</p>}
+        {view === 'month' && <MonthView {...viewProps} />}
+        {(view === 'week' || view === 'day') && (
+          <TimeGrid
+            key={view}
+            {...viewProps}
+            timezone={timezone}
+            dates={view === 'day' ? [date] : range(from, 7)}
+          />
+        )}
+        {view === 'agenda' && <AgendaView {...viewProps} />}
+        {view === 'year' && <YearView {...viewProps} />}
+        <p id="kbd-hint" className="sr-only">
+          {t('event.kbdHint')}
+        </p>
+      </main>
+      <button
+        type="button"
+        className="fab"
+        aria-label={t('event.new')}
+        onClick={createNow}
+      >
+        ＋
+      </button>
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+
+      {editing && (
+        <EventEditor
+          initial={editing.input}
+          existing={!!editing.target}
+          readOnly={editing.readOnly}
+          calendars={calendars}
+          lunarOf={lunarOf}
+          onSave={onSave}
+          onDelete={onDelete}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {scoping?.action === 'edit' && (
+        <ScopeDialog
+          action="edit"
+          date={startDateOf(scoping.change.before)}
+          scopes={scoping.scopes}
+          onPick={(scope) => {
+            setScoping(null);
+            void persist(scoping.change, scope, true);
+          }}
+          onClose={() => {
+            setScoping(null);
+            reload();
+          }}
+        />
+      )}
+      {scoping?.action === 'delete' && (
+        <ScopeDialog
+          action="delete"
+          date={scoping.date}
+          onPick={(scope) => {
+            setScoping(null);
+            api
+              .deleteEvent(
+                scoping.eventId,
+                scope,
+                scope === 'all' ? undefined : scoping.instanceKey,
+              )
+              .then(reload, fail);
+          }}
+          onClose={() => setScoping(null)}
+        />
+      )}
+      {calendarDialog && (
+        <CalendarDialog
+          api={api}
+          calendar={calendarDialog.calendar}
+          ownUserId={user.id}
+          onSaved={() => {
+            setCalendarDialog(null);
+            reload();
+          }}
+          onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {settingsOpen && settings && (
+        <SettingsDialog
+          api={api}
+          user={user}
+          settings={settings}
+          onChange={saveSettings}
+          onAdjusted={reload}
+          onLogout={() => void api.logout().then(props.onLogout, fail)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

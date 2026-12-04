@@ -1,0 +1,60 @@
+import type { CSSProperties } from 'react';
+import { formatDate, parts, range, weekday } from '../lib/date';
+import { WEEKDAYS_LONG, t } from '../i18n';
+import { lunarLong } from '../lib/lunarText';
+import { Markers } from './DayLabel';
+import { onDay, timeLabel } from './model';
+import type { ViewProps } from './model';
+
+export const AGENDA_DAYS = 30;
+
+export function AgendaView(props: ViewProps) {
+  const rows = range(props.date, AGENDA_DAYS)
+    .map((d) => ({
+      d,
+      list: onDay(props.items, d),
+      day: props.days.get(d),
+    }))
+    .filter(
+      (r) => r.list.length || r.day?.labels.length || r.day?.lunarDay === 1,
+    );
+  return (
+    <div className="agenda">
+      {rows.length === 0 && <p className="muted">{t('agenda.empty')}</p>}
+      {rows.map(({ d, list, day }) => (
+        <section key={d} className={d === props.today ? 'today' : ''}>
+          <button
+            type="button"
+            className="agenda-date"
+            onClick={() => props.onSelectDate(d, 'day')}
+          >
+            <strong>{parts(d).d}</strong>
+            <span>{WEEKDAYS_LONG[weekday(d) - 1]}</span>
+          </button>
+          <div className="agenda-items">
+            <h3>
+              {formatDate(d)}
+              {day && <span className="muted"> · {lunarLong(day)}</span>}
+            </h3>
+            <div className="markers">
+              <Markers day={day} />
+            </div>
+            {list.map((item) => (
+              <button
+                type="button"
+                key={item.key}
+                className="row"
+                data-event={item.title}
+                style={{ '--c': item.color } as CSSProperties}
+                onClick={() => props.onOpen(item)}
+              >
+                <time>{timeLabel(item)}</time>
+                <span>{item.title}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}

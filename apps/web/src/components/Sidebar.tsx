@@ -1,0 +1,147 @@
+import type { CSSProperties } from 'react';
+import { addMonths, formatDate, parts, weekday } from '../lib/date';
+import { WEEKDAYS_LONG, t } from '../i18n';
+import { canChiYear, lunarLong } from '../lib/lunarText';
+import type { Calendar, Day, User } from '../lib/types';
+import { Markers } from '../views/DayLabel';
+import { MiniMonth } from '../views/MiniMonth';
+
+/** A page of the tear-off "lịch bloc" for the selected day. */
+function DayCard({
+  date,
+  today,
+  day,
+}: {
+  date: string;
+  today: string;
+  day?: Day;
+}) {
+  const p = parts(date);
+  return (
+    <section
+      className="day-card"
+      aria-label={
+        date === today
+          ? t('almanac.today')
+          : t('almanac.selected', { date: formatDate(date) })
+      }
+    >
+      <header>
+        Tháng {p.m} · {p.y}
+      </header>
+      <strong>{p.d}</strong>
+      <span>{WEEKDAYS_LONG[weekday(date) - 1]}</span>
+      {day && (
+        <p>
+          {lunarLong(day)}
+          <br />
+          {t('almanac.year', { name: canChiYear(day.lunarYear) })}
+        </p>
+      )}
+      <div className="markers">
+        <Markers day={day} />
+      </div>
+      {day?.auspiciousHours && day.auspiciousHours.length > 0 && (
+        <p className="muted">
+          {t('almanac.goodHours', { hours: day.auspiciousHours.join(', ') })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function Sidebar(props: {
+  user: User;
+  date: string;
+  today: string;
+  days: Map<string, Day>;
+  calendars: Calendar[];
+  hidden: string[];
+  onSelectDate: (date: string) => void;
+  onToggle: (id: string) => void;
+  onEditCalendar: (calendar: Calendar | null) => void;
+  onCreate: () => void;
+}) {
+  const { calendars, user, date } = props;
+  const groups = [
+    ['cal.mine', calendars.filter((c) => c.ownerId === user.id)],
+    ['cal.others', calendars.filter((c) => c.ownerId !== user.id)],
+  ] as const;
+  return (
+    <>
+      <button type="button" className="primary create" onClick={props.onCreate}>
+        <span aria-hidden="true">＋</span> {t('event.new')}
+      </button>
+      <DayCard date={date} today={props.today} day={props.days.get(date)} />
+      <div className="mini-nav">
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`${t('nav.prev')} – tháng`}
+          onClick={() => props.onSelectDate(addMonths(date, -1))}
+        >
+          ‹
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={`${t('nav.next')} – tháng`}
+          onClick={() => props.onSelectDate(addMonths(date, 1))}
+        >
+          ›
+        </button>
+      </div>
+      <MiniMonth
+        title={`Tháng ${parts(date).m}/${parts(date).y}`}
+        month={date}
+        selected={date}
+        today={props.today}
+        days={props.days}
+        onSelect={props.onSelectDate}
+      />
+      {groups.map(([title, list]) => (
+        <section className="calendars" key={title}>
+          <h3>
+            {t(title)}
+            {title === 'cal.mine' && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t('cal.add')}
+                onClick={() => props.onEditCalendar(null)}
+              >
+                +
+              </button>
+            )}
+          </h3>
+          {list.map((c) => (
+            <div
+              className="calendar-row"
+              key={c.id}
+              style={{ '--c': c.color } as CSSProperties}
+            >
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!props.hidden.includes(c.id)}
+                  onChange={() => props.onToggle(c.id)}
+                />
+                <span>{c.name}</span>
+              </label>
+              {c.effectiveRole === 'manage' && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={t('cal.edit', { name: c.name })}
+                  onClick={() => props.onEditCalendar(c)}
+                >
+                  ⋯
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      ))}
+    </>
+  );
+}
