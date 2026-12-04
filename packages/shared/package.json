@@ -1,0 +1,25 @@
+{
+  "name": "@vietcalendar/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./lunar": "./dist/lunar/index.js",
+    "./time": "./dist/time/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch --preserveWatchOutput",
+    "test": "vitest run",
+    "gen": "node scripts/gen.mjs"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.14.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "^7.9.1",
+    "vitest": "^3.2.4",
+    "yaml": "^2.8.1"
+  }
+}
