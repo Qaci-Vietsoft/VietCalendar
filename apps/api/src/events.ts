@@ -6,6 +6,7 @@ import {
   validateEvent,
 } from '@vietcalendar/shared/time';
 import { access, error, type DB, type S } from './store.js';
+import { notifyGuests } from './invitations.js';
 type Event = S['EventInput'];
 type When = S['When'];
 interface Row {
@@ -44,6 +45,14 @@ export async function eventRoute(
   key?: string,
 ) {
   if (method === 'POST' || method === 'PUT') {
+    body.guests = Array.from(
+      new Map(
+        body.guests.map((g) => [
+          g.email.toLowerCase(),
+          { ...g, email: g.email.toLowerCase() },
+        ]),
+      ).values(),
+    );
     validateEvent(body);
     await access(db, user, body.calendarId, 'edit');
   }
@@ -52,18 +61,28 @@ export async function eventRoute(
       'INSERT INTO event(calendar_id,organizer_id,body) VALUES($1,$2,$3) RETURNING id',
       [body.calendarId, user, body],
     );
+    await notifyGuests(db, result.rows[0].id, body);
     return { ...body, id: result.rows[0].id };
   }
   const row = (
     await db.query<Row>('SELECT id,body,stop_key FROM event WHERE id=$1', [id])
   ).rows[0];
   if (!row) error(404, 'Event unavailable');
-  await access(
-    db,
-    user,
-    row.body.calendarId,
-    method === 'GET' ? 'details' : 'edit',
-  );
+  const invited =
+    method === 'GET' &&
+    (
+      await db.query(
+        'SELECT 1 FROM attendee a JOIN app_user u USING(email) WHERE a.event_id=$1 AND u.id=$2',
+        [id, user],
+      )
+    ).rowCount;
+  if (!invited)
+    await access(
+      db,
+      user,
+      row.body.calendarId,
+      method === 'GET' ? 'details' : 'edit',
+    );
   if (method !== 'GET' && (scope === 'all') !== (key === undefined))
     error(422, 'Invalid edit scope and instance key');
   const selected = key ? original(row, key) : undefined;
@@ -78,6 +97,18 @@ export async function eventRoute(
   if (scope === 'this') {
     if (method === 'PUT' && body.calendarId !== row.body.calendarId)
       error(422, 'A single occurrence must stay on its calendar');
+    await notifyGuests(
+      db,
+      id,
+      method === 'DELETE'
+        ? {
+            ...(exceptions.get(key!) ?? row.body),
+            when: exceptions.get(key!)?.when ?? selected!.when,
+          }
+        : body,
+      method === 'DELETE',
+      key,
+    );
     await db.query(
       'INSERT INTO event_exception VALUES($1,$2,$3) ON CONFLICT(event_id,instance_key) DO UPDATE SET replacement=excluded.replacement',
       [id, key, method === 'DELETE' ? null : body],
@@ -85,6 +116,14 @@ export async function eventRoute(
     return { ...body, id };
   }
   if (scope === 'following' && selected) {
+    await notifyGuests(
+      db,
+      id,
+      { ...row.body, when: selected.when },
+      true,
+      key,
+      true,
+    );
     await db.query('UPDATE event SET stop_key=$2 WHERE id=$1', [id, key]);
     if (method === 'DELETE') {
       await db.query(
@@ -145,11 +184,14 @@ export async function eventRoute(
           replacement,
         ]);
     }
+    await notifyGuests(db, next, body);
     return { ...body, id: next };
   } else if (method === 'DELETE') {
+    await notifyGuests(db, id, row.body, true);
     await db.query('DELETE FROM event WHERE id=$1', [id]);
     return;
   } else {
+    await notifyGuests(db, id, body);
     await db.query('UPDATE event SET calendar_id=$2,body=$3 WHERE id=$1', [
       id,
       body.calendarId,
@@ -172,6 +214,20 @@ export async function eventRoute(
   }
   return { ...body, id };
 }
+export async function expand(
+  db: DB,
+  row: Row,
+  end: number,
+  add: (event: Event, key: string) => void,
+) {
+  const exceptions = await overrides(db, row.id);
+  instances(row.body, end, (when) => {
+    const k = instanceKey(when);
+    if (row.stop_key && k >= row.stop_key) return false;
+    if (!exceptions.has(k)) add({ ...row.body, when }, k);
+  });
+  for (const [key, e] of exceptions) if (e) add(e, key);
+}
 export async function occurrences(
   db: DB,
   user: string,
@@ -189,16 +245,17 @@ export async function occurrences(
     if (busy && search) continue;
     const intervals: number[][] = [];
     for (const row of (
-      await db.query<Row>('SELECT * FROM event WHERE calendar_id=$1', [
-        calendarId,
-      ])
+      await db.query<Row & { answer?: S['Attendee']['answer'] }>(
+        `SELECT e.*,a.answer FROM event e LEFT JOIN attendee a ON a.event_id=e.id AND a.email=(SELECT email FROM app_user WHERE id=$2) WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)`,
+        [calendarId, user, cal.primary && cal.ownerId === user],
+      )
     ).rows) {
-      const exceptions = await overrides(db, row.id);
       function add(e: Event, key: string) {
         const [a, b] = bounds(e.when);
         if (a >= end || b <= start) return;
         if (busy) {
-          if (e.busy) intervals.push([Math.max(start, a), Math.min(end, b)]);
+          if (e.busy || e.kind === 'outOfOffice')
+            intervals.push([Math.max(start, a), Math.min(end, b)]);
           return;
         }
         if (
@@ -209,6 +266,7 @@ export async function occurrences(
         )
           return;
         out.push({
+          ...(row.answer ? { answer: row.answer } : {}),
           eventId: row.id,
           instanceKey: key,
           calendarId,
@@ -218,12 +276,7 @@ export async function occurrences(
           when: e.when,
         });
       }
-      instances(row.body, end, (when) => {
-        const k = instanceKey(when);
-        if (row.stop_key && k >= row.stop_key) return false;
-        if (!exceptions.has(k)) add({ ...row.body, when }, k);
-      });
-      for (const [key, e] of exceptions) if (e) add(e, key);
+      await expand(db, row, end, add);
     }
     const merged: number[][] = [];
     for (const [a, b] of intervals.sort((x, y) => x[0] - y[0])) {

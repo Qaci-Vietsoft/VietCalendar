@@ -2247,6 +2247,9 @@ components:
     Occurrence:
       type: object
       properties:
+        answer:
+          type: string
+          enum: [pending, 'yes', 'no', maybe]
         eventId:
           type: string
         instanceKey:
@@ -2718,6 +2721,13 @@ components:
     Invitation:
       type: object
       properties:
+        organizer:
+          type: string
+          format: email
+        location:
+          type: string
+        proposal:
+          $ref: '#/components/schemas/Timed'
         title:
           type: string
         when:
@@ -2733,6 +2743,7 @@ components:
           type: string
       additionalProperties: false
       required:
+      - organizer
       - title
       - when
       - answer

@@ -12,6 +12,9 @@ export function buildApp(webRoot?: string) {
 
   if (webRoot) {
     app.register(fastifyStatic, { root: webRoot });
+    app.get('/invites/:token', (_req, reply) =>
+      reply.header('cache-control', 'no-store').sendFile('index.html'),
+    );
   }
 
   return app;

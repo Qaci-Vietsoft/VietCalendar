@@ -169,3 +169,42 @@ export function instances(
       break;
   }
 }
+
+export function workingWindows(
+  settings: S['Settings'],
+  start: number,
+  end: number,
+  dayType: (date: string) => 'dayOff' | 'workingDay' | undefined,
+) {
+  const zone = settings.timezone;
+  let date = Temporal.Instant.fromEpochMilliseconds(start)
+    .toZonedDateTimeISO(zone)
+    .toPlainDate();
+  const last = Temporal.Instant.fromEpochMilliseconds(end)
+    .toZonedDateTimeISO(zone)
+    .toPlainDate();
+  const windows: number[][] = [];
+  while (Temporal.PlainDate.compare(date, last) <= 0) {
+    const adjustment = dayType(date.toString());
+    let hours = settings.workingHours.filter(
+      (w) => w.weekday === date.dayOfWeek,
+    );
+    if (adjustment === 'workingDay' && !hours.length) {
+      const weekday = settings.workingHours.find(
+        (w) => w.weekday >= 1 && w.weekday <= 5,
+      )?.weekday;
+      hours = settings.workingHours.filter((w) => w.weekday === weekday);
+    }
+    if (adjustment !== 'dayOff')
+      for (const w of hours)
+        windows.push(
+          [w.start, w.end].map(
+            (t) =>
+              date.toZonedDateTime({ timeZone: zone, plainTime: t })
+                .epochMilliseconds,
+          ),
+        );
+    date = date.add({ days: 1 });
+  }
+  return windows;
+}

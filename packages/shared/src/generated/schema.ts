@@ -833,6 +833,8 @@ export interface components {
             location?: string;
         };
         Occurrence: {
+            /** @enum {string} */
+            answer?: "pending" | "yes" | "no" | "maybe";
             eventId: string;
             instanceKey: string;
             calendarId: string;
@@ -1003,6 +1005,10 @@ export interface components {
             password: string;
         };
         Invitation: {
+            /** Format: email */
+            organizer: string;
+            location?: string;
+            proposal?: components["schemas"]["Timed"];
             title: string;
             when: components["schemas"]["When"];
             /** @enum {string} */

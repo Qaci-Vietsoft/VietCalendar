@@ -25,6 +25,7 @@ beforeAll(async () => {
     for (const f of [
       'migrations/002_calendar.sql',
       'migrations/003_group_name.sql',
+      'migrations/004_invitations.sql',
       'seed.sql',
       'seed.sql',
     ])
@@ -219,4 +220,118 @@ test('sharing directory searches organization people and groups', async () => {
   expect(
     (await request('GET', '/directory/groups?search=unmatched')).json(),
   ).toEqual([]);
+});
+
+test('accepted invitations contribute anonymous intervals and cross-zone slots fit adjacent boundaries', async () => {
+  async function loginAs(id: string) {
+    const r = await request('POST', '/auth/login', {
+      email: id + '@vietcalendar.local',
+      password: 'VietCalendarDemo',
+    });
+    return 'vc_session=' + r.cookies[0].value;
+  }
+  const linh = await loginAs('linh'),
+    minh = await loginAs('minh');
+  const settings = (
+    await request('GET', '/me/settings', undefined, linh)
+  ).json();
+  await request(
+    'PUT',
+    '/me/settings',
+    {
+      ...settings,
+      workingHours: [{ weekday: 1, start: '20:00', end: '23:00' }],
+    },
+    linh,
+  );
+  const at = (hour: number) => '2026-04-06T' + hour + ':00:00.000Z';
+  const when = { start: at(14), end: at(15), timezone: 'UTC' };
+  const body = {
+    when,
+    calendarId: 'admin-personal',
+    title: 'Private meeting',
+    kind: 'focus',
+    busy: true,
+    guests: [{ email: 'linh@vietcalendar.local' }],
+    reminders: [],
+    resourceIds: [],
+  };
+  const created = await request('POST', '/events', body);
+  expect(created.statusCode, created.body).toBe(200);
+  const path = '/events/' + created.json().id;
+  for (const answer of ['maybe', 'yes', 'yes'])
+    expect(
+      (await request('PUT', path + '/rsvp', { answer, note: 'OK' }, linh))
+        .statusCode,
+    ).toBe(204);
+  expect(
+    (await request('PUT', path + '/proposal', when, linh)).statusCode,
+  ).toBe(204);
+  expect((await request('GET', path + '/attendees')).json()).toEqual([
+    { email: body.guests[0].email, answer: 'yes', note: 'OK', proposal: when },
+  ]);
+  expect(
+    (await request('GET', path + '/attendees', undefined, linh)).statusCode,
+  ).toBe(403);
+  expect((await request('GET', path, undefined, minh)).statusCode).toBe(403);
+  const query = '&start=' + at(12) + '&end=' + at(17);
+  expect(
+    (
+      await request(
+        'GET',
+        '/occurrences?calendarIds=linh-personal' + query,
+        undefined,
+        linh,
+      )
+    ).json()[0],
+  ).toMatchObject({ eventId: created.json().id, answer: 'yes' });
+  const busy = await request(
+    'GET',
+    '/occurrences?calendarIds=admin-personal' + query,
+    undefined,
+    minh,
+  );
+  expect(busy.json()[0]).toMatchObject({ title: 'Bận', kind: 'event' });
+  expect(
+    (
+      await request(
+        'GET',
+        '/occurrences?calendarIds=admin-personal' + query + '&search=Private',
+        undefined,
+        minh,
+      )
+    ).json(),
+  ).toEqual([]);
+  const input = {
+    range: { start: at(12), end: at(17) },
+    durationMinutes: 60,
+    userIds: ['minh', 'linh'],
+    resourceIds: [],
+  };
+  expect((await request('POST', '/availability', input, minh)).json()).toEqual([
+    { subjectId: 'minh', intervals: [] },
+    { subjectId: 'linh', intervals: [{ start: at(14), end: at(15) }] },
+  ]);
+  expect((await request('POST', '/suggestions', input, minh)).json()).toEqual([
+    { start: at(13), end: at(14) },
+    { start: at(15), end: at(16) },
+  ]);
+  const absence = await request(
+    'POST',
+    '/events',
+    {
+      ...body,
+      calendarId: 'linh-personal',
+      title: 'Away',
+      kind: 'outOfOffice',
+      busy: false,
+      guests: [],
+      when: { start: at(15), end: at(16), timezone: 'UTC' },
+    },
+    linh,
+  );
+  expect(absence.statusCode, absence.body).toBe(200);
+  expect((await request('POST', '/suggestions', input, minh)).json()).toEqual([
+    { start: at(13), end: at(14) },
+  ]);
 });

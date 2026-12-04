@@ -6,6 +6,9 @@ import type { FastifyInstance, HTTPMethods, FastifyReply } from 'fastify';
 import { almanacDay } from '@vietcalendar/shared/lunar';
 import { access, calendars, error, type DB, type S } from './store.js';
 import { eventRoute, occurrences } from './events.js';
+import { invitation, attendees } from './invitations.js';
+import { availability } from './availability.js';
+import { startMailer } from './mail.js';
 interface Operation {
   parameters?: {
     in: string;
@@ -82,6 +85,10 @@ async function dispatch(
     );
     if (!rows.length) error(401, 'Invalid credentials');
     return login(db, reply, rows[0]);
+  }
+  if (path.startsWith('/invites/')) {
+    reply.header('cache-control', 'no-store');
+    return invitation(db, path, id, input);
   }
   const user = (
     await db.query(
@@ -186,6 +193,24 @@ async function dispatch(
       ).rows[0].id;
     return (await calendars(db, user.id)).find((c) => c.id === id);
   }
+  if (path === '/availability' || path === '/suggestions')
+    return availability(
+      db,
+      user.id,
+      user.org_id,
+      input as S['AvailabilityInput'],
+      path === '/suggestions',
+    );
+  if (path === '/directory/departments')
+    return (
+      await db.query(
+        'SELECT id,name FROM department WHERE org_id=$1 AND strpos(lower(name),lower($2))>0 ORDER BY name,id',
+        [user.org_id, query.search?.trim() ?? ''],
+      )
+    ).rows;
+  if (path.endsWith('/attendees')) return attendees(db, id, user.id);
+  if (path.endsWith('/rsvp') || path.endsWith('/proposal'))
+    return invitation(db, path, id, input, user.email);
   if (path.startsWith('/events'))
     return eventRoute(
       db,
@@ -260,7 +285,11 @@ export function registerApi(app: FastifyInstance) {
       process.env.DATABASE_URL ??
       'postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar',
   });
-  app.addHook('onClose', () => pool.end());
+  const stopMailer = startMailer(pool);
+  app.addHook('onClose', async () => {
+    await stopMailer();
+    await pool.end();
+  });
   app.addSchema({
     $id: 'contract',
     definitions: JSON.parse(
@@ -292,7 +321,7 @@ export function registerApi(app: FastifyInstance) {
     spec.paths as Record<string, Record<string, Operation>>,
   )) {
     if (
-      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\})?|occurrences|almanac|directory\/(people|groups)|adjustments(\/\{id\})?)$/.test(
+      !/^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\}(\/(attendees|rsvp|proposal))?)?|availability|suggestions|invites\/\{token\}(\/(proposal|rsvp))?|occurrences|almanac|directory\/(people|groups|departments)|adjustments(\/\{id\})?)$/.test(
         path,
       )
     )
@@ -314,7 +343,7 @@ export function registerApi(app: FastifyInstance) {
       };
       app.route({
         method: m,
-        url: '/api/v1' + path.replace('{id}', ':id'),
+        url: '/api/v1' + path.replace(/\{(?:id|token)\}/, ':id'),
         schema: JSON.parse(
           JSON.stringify(schema).replaceAll(
             '#/components/schemas/',

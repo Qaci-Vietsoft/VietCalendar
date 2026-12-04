@@ -47,6 +47,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Verify invitation, update and cancellation in Mailpit
+        run: python3 apps/api/scripts/check-mail.py
       - name: Playwright smoke against Compose
         run: |
           pnpm install --frozen-lockfile
