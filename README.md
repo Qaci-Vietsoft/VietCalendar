@@ -10,6 +10,8 @@ docker compose up --build
 
 Open [VietCalendar](http://localhost:3000), [API health](http://localhost:3000/healthz), or [Mailpit](http://localhost:8025). The app waits for PostgreSQL, runs migrations and the repeatable seed, then serves the web build and API on port 3000. PostgreSQL data persists in the `postgres_data` named volume.
 
+Demo accounts use the password `VietCalendarDemo`. Sign in as `admin@vietcalendar.local`, `linh@vietcalendar.local`, or `minh@vietcalendar.local` (New York).
+
 ## Local development
 
 Use Node.js 22.13 or newer and Corepack. Stop the Compose app if it is running before starting the development API on the same port.

@@ -15,7 +15,10 @@
     "gen": "node scripts/gen.mjs"
   },
   "dependencies": {
-    "openapi-fetch": "^0.14.0"
+    "@js-temporal/polyfill": "^0.5.1",
+    "astronomy-engine": "^2.1.19",
+    "openapi-fetch": "^0.14.0",
+    "rrule": "^2.8.1"
   },
   "devDependencies": {
     "openapi-typescript": "^7.9.1",

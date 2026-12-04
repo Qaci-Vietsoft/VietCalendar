@@ -1,8 +1,12 @@
+import { registerApi } from './routes.js';
 import fastifyStatic from '@fastify/static';
 import Fastify from 'fastify';
 
 export function buildApp(webRoot?: string) {
-  const app = Fastify();
+  const app = Fastify({
+    ajv: { customOptions: { removeAdditional: false, coerceTypes: false } },
+  });
+  app.register(async (api) => registerApi(api));
 
   app.get('/healthz', async () => ({ ok: true }));
 

@@ -1,1 +1,162 @@
-export {};
+import { Temporal } from '@js-temporal/polyfill';
+import rrule from 'rrule';
+import type { components } from '../generated/schema.js';
+import { solarToLunar } from '../lunar/index.js';
+type S = components['schemas'];
+const dayMs = 86400000;
+const fail = (message: string): never => {
+  throw new RangeError(message);
+};
+export function bounds(when: S['When']) {
+  if ('start' in when) return [Date.parse(when.start), Date.parse(when.end)];
+  return [when.startDate, when.endDate].map(
+    (date) =>
+      Temporal.PlainDate.from(date).toZonedDateTime(when.timezone)
+        .epochMilliseconds,
+  );
+}
+export function instanceKey(when: S['When']) {
+  return 'start' in when ? new Date(when.start).toISOString() : when.startDate;
+}
+function parseRule(text: string) {
+  const parts: Record<string, string> = Object.fromEntries(
+    text.split(';').map((part) => part.split('=')),
+  );
+  const positive = /^[1-9]\d*$/;
+  const lists = (value: string, pattern: RegExp) =>
+    value.split(',').every((x) => pattern.test(x));
+  if (
+    !/^\w+=[^=;]+(;\w+=[^=;]+)*$/.test(text) ||
+    Object.keys(parts).length !== text.split(';').length ||
+    !['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].includes(parts.FREQ) ||
+    (parts.COUNT && parts.UNTIL)
+  )
+    fail('Invalid RRULE');
+  for (const [key, v] of Object.entries(parts)) {
+    const ok =
+      key === 'FREQ' ||
+      (['COUNT', 'INTERVAL'].includes(key) && positive.test(v)) ||
+      (key === 'UNTIL' && /^\d{8}(T\d{6}Z)?$/.test(v)) ||
+      (key === 'BYDAY' && lists(v, /^([+-]?[1-5])?(MO|TU|WE|TH|FR|SA|SU)$/)) ||
+      (key === 'BYMONTH' && lists(v, /^([1-9]|1[012])$/)) ||
+      (key === 'BYMONTHDAY' && lists(v, /^-?([1-9]|[12]\d|3[01])$/));
+    if (!ok) fail('Unsupported RRULE part');
+  }
+  return rrule.RRule.parseString(text);
+}
+export function validateEvent(e: S['EventInput']) {
+  const zone = e.when.timezone;
+  new Intl.DateTimeFormat('en', { timeZone: zone });
+  const [start, end] = bounds(e.when);
+  if (!(start < end)) fail('End must follow start');
+  if (
+    new Set(e.guests.map((g) => g.email.toLowerCase())).size !==
+      e.guests.length ||
+    e.resourceIds.length
+  )
+    fail('Invalid guest or resource');
+  if (e.repeat) {
+    if ('rrule' in e.repeat) parseRule(e.repeat.rrule);
+    else {
+      if (
+        (e.repeat.frequency === 'yearly') !== (e.repeat.month !== undefined) ||
+        ('start' in e.when && zone !== 'Asia/Ho_Chi_Minh')
+      )
+        fail('Invalid lunar recurrence');
+      solarToLunar(
+        'startDate' in e.when
+          ? e.when.startDate
+          : Temporal.Instant.from(e.when.start)
+              .toZonedDateTimeISO(zone)
+              .toPlainDate()
+              .toString(),
+      );
+    }
+  }
+}
+// Generate original identities through an exclusive instant, preserving elapsed or civil duration.
+export function instances(
+  e: S['EventInput'],
+  end: number,
+  visit: (when: S['When'], index: number) => void | boolean,
+) {
+  const { when, repeat } = e;
+  const [start, finish] = bounds(when);
+  if (start >= end) return;
+  if (!repeat) {
+    visit(when, 0);
+    return;
+  }
+  const timed = 'start' in when,
+    zone = when.timezone;
+  const local = Temporal.Instant.fromEpochMilliseconds(start)
+    .toZonedDateTimeISO(zone)
+    .toPlainDateTime();
+  const float = Date.parse(local.toString() + 'Z');
+  const days = timed
+    ? 0
+    : (Date.parse(when.endDate) - Date.parse(when.startDate)) / dayMs;
+  let index = 0;
+  function candidate(t: number) {
+    if (t > end + 2 * dayMs) return false;
+    const dt = Temporal.PlainDateTime.from(
+      new Date(t).toISOString().slice(0, -1),
+    );
+    const z = dt.toZonedDateTime(zone);
+    if (!dt.equals(z.toPlainDateTime())) return true;
+    const ms = t === float ? start : z.epochMilliseconds;
+    if (ms >= end) return false;
+    const next = timed
+      ? {
+          timezone: zone,
+          start: new Date(ms).toISOString(),
+          end: new Date(ms + finish - start).toISOString(),
+        }
+      : {
+          timezone: zone,
+          startDate: dt.toPlainDate().toString(),
+          endDate: dt.toPlainDate().add({ days }).toString(),
+        };
+    return visit(next, index++) !== false;
+  }
+  if ('rrule' in repeat) {
+    const opts = parseRule(repeat.rrule),
+      { count, until } = opts;
+    const rule = new rrule.RRule(
+      {
+        ...opts,
+        count: null,
+        until: new Date(Math.min(Date.UTC(9999, 11, 31), end + 2 * dayMs)),
+        dtstart: new Date(float),
+      },
+      true,
+    );
+    rule.all((d) => {
+      if (count && index >= count) return false;
+      if (until) {
+        const dt = Temporal.PlainDateTime.from(d.toISOString().slice(0, -1));
+        if (
+          repeat.rrule.match(/UNTIL=\d{8}T/)
+            ? dt.toZonedDateTime(zone).epochMilliseconds > until.getTime()
+            : d.toISOString().slice(0, 10) > until.toISOString().slice(0, 10)
+        )
+          return false;
+      }
+      return candidate(d.getTime());
+    });
+    return;
+  }
+  for (let t = float; t < end + 2 * dayMs; t += dayMs) {
+    const date = new Date(t).toISOString().slice(0, 10);
+    if (date >= '2100' || (repeat.until && date > repeat.until)) break;
+    const lunar = solarToLunar(date);
+    if (
+      lunar.lunarDay === repeat.day &&
+      (repeat.frequency === 'monthly' || repeat.month === lunar.lunarMonth) &&
+      (repeat.leapMonth === 'both' ||
+        lunar.leap === (repeat.leapMonth === 'leap')) &&
+      !candidate(t)
+    )
+      break;
+  }
+}
