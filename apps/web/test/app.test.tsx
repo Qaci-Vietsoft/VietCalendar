@@ -224,3 +224,27 @@ test('shares a calendar with a person', async () => {
     }),
   );
 });
+
+test('a second move before the refetch still saves', async () => {
+  const plain = api.occurrences;
+  let hold = false;
+  api.occurrences = (...args) =>
+    hold ? new Promise(() => {}) : plain(...args);
+  await signIn();
+  const event = await found('Duyệt thiết kế trang chủ');
+  hold = true;
+  const nudge = () => {
+    const node = events('Duyệt thiết kế trang chủ')[0]!;
+    fireEvent.keyDown(node, { key: 'ArrowDown' });
+    fireEvent.keyDown(events('Duyệt thiết kế trang chủ')[0]!, { key: 'Enter' });
+  };
+  expect(event).toBeDefined();
+  nudge();
+  nudge();
+  hold = false;
+  await waitFor(async () =>
+    expect(await occurrences('Duyệt thiết kế trang chủ')).toEqual([
+      '2026-12-01T10:30:00+07:00',
+    ]),
+  );
+});

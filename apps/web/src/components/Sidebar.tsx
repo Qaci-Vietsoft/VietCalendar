@@ -2,7 +2,9 @@ import type { CSSProperties } from 'react';
 import { addMonths, formatDate, parts, weekday } from '../lib/date';
 import { WEEKDAYS_LONG, t } from '../i18n';
 import { canChiYear, lunarLong } from '../lib/lunarText';
-import type { Calendar, Day, User } from '../lib/types';
+import type { Calendar, Day, Resource, User } from '../lib/types';
+import type { Page } from './CalendarApp';
+import { ResourceFilter, describeResource } from './Resources';
 import { Markers } from '../views/DayLabel';
 import { MiniMonth } from '../views/MiniMonth';
 
@@ -56,6 +58,11 @@ export function Sidebar(props: {
   today: string;
   days: Map<string, Day>;
   calendars: Calendar[];
+  resources: Resource[];
+  shownResources: string[];
+  onToggleResource: (calendarId: string) => void;
+  page: Page;
+  onPage: (page: Page) => void;
   hidden: string[];
   onSelectDate: (date: string) => void;
   onToggle: (id: string) => void;
@@ -89,6 +96,19 @@ export function Sidebar(props: {
           </button>
         ))}
       </div>
+      <nav className="quick">
+        {(['contacts', 'schedules'] as const).map((page) => (
+          <button
+            type="button"
+            className="ghost"
+            key={page}
+            aria-current={props.page === page ? 'page' : undefined}
+            onClick={() => props.onPage(page)}
+          >
+            {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
+          </button>
+        ))}
+      </nav>
       <DayCard date={date} today={props.today} day={props.days.get(date)} />
       <div className="mini-nav">
         <button
@@ -159,6 +179,29 @@ export function Sidebar(props: {
           ))}
         </section>
       ))}
+      {props.resources.length > 0 && (
+        <section className="resources">
+          <h3>{t('resource.title')}</h3>
+          <ResourceFilter resources={props.resources}>
+            {(matching) =>
+              matching.map((r) => (
+                <label className="resource" key={r.id}>
+                  <input
+                    type="checkbox"
+                    aria-label={t('resource.show', { name: r.name })}
+                    checked={props.shownResources.includes(r.calendarId)}
+                    onChange={() => props.onToggleResource(r.calendarId)}
+                  />
+                  <span>
+                    {r.name}
+                    <small>{describeResource(r)}</small>
+                  </span>
+                </label>
+              ))
+            }
+          </ResourceFilter>
+        </section>
+      )}
     </>
   );
 }

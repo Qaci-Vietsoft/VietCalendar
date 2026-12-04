@@ -23,6 +23,8 @@ import {
   reply,
   suggestions,
 } from './invites';
+import { RESOURCES, booking, free, slots } from './m3';
+import type { BookingInput } from './m3';
 import { defaultSettings, seed } from './seed';
 import type { Db, Stored } from './seed';
 
@@ -48,6 +50,10 @@ function overlaps(when: When, start: number, end: number) {
   return from < end && to > start;
 }
 
+/** The server's instance key: the original start. */
+const keyOf = (when: When) =>
+  isAllDay(when) ? when.startDate : new Date(when.start).toISOString();
+
 function occurrences(event: Stored, start: number, end: number): Occurrence[] {
   const make = (
     e: EventData,
@@ -63,7 +69,9 @@ function occurrences(event: Stored, start: number, end: number): Occurrence[] {
     busy: e.busy,
   });
   if (!event.repeat)
-    return overlaps(event.when, start, end) ? [make(event, event.id)] : [];
+    return overlaps(event.when, start, end)
+      ? [make(event, keyOf(event.when))]
+      : [];
   const horizon = addDays(new Date(end).toISOString().slice(0, 10), 2);
   const result: Occurrence[] = [];
   for (const date of seriesDates(event.when, event.repeat, horizon)) {
@@ -163,6 +171,36 @@ export function createMockServer(
       return invitation(db, id!);
     }
 
+    const published = (slug: string) =>
+      db.schedules.find((s) => s.slug === slug && s.enabled) ??
+      fail(404, 'Không có trang này.');
+    if (head === 'public') {
+      const schedule = published(id!);
+      if (sub === 'slots')
+        return slots(db, today, q.get('start')!, q.get('end')!);
+      if (sub !== 'bookings')
+        return {
+          title: schedule.title,
+          timezone: schedule.timezone,
+          durationMinutes: schedule.durationMinutes,
+        };
+      const { start } = body as BookingInput;
+      if (!free(db, start)) fail(409, 'Hết chỗ.');
+      const token = nextId('book');
+      return (db.bookings[token] = booking(token, start, schedule));
+    }
+    if (head === 'bookings') {
+      const current = db.bookings[id!] ?? fail(404, 'Không có lịch hẹn.');
+      if (method === 'GET') return current;
+      if (method === 'DELETE') {
+        current.status = 'cancelled';
+        return undefined;
+      }
+      const { start } = body as { start: string };
+      if (!free(db, start)) fail(409, 'Hết chỗ.');
+      return (db.bookings[id!] = booking(id!, start, published(current.slug)));
+    }
+
     const me = db.session ?? fail(401, 'Chưa đăng nhập.');
     const mine = db.calendars.filter(
       (c) => c.ownerId === me || (me === 'u-an' && c.id === 'cal-team'),
@@ -197,6 +235,33 @@ export function createMockServer(
       db.events = db.events.filter((e) => e.calendarId !== id);
       return undefined;
     }
+    if (head === 'resources') return RESOURCES;
+    if (head === 'contacts') {
+      if (method === 'GET') return db.contacts;
+      if (method === 'DELETE') {
+        db.contacts = db.contacts.filter((c) => c.id !== id);
+        return undefined;
+      }
+      const input = body as { name: string; email: string };
+      if (db.contacts.some((c) => c.email === input.email && c.id !== id))
+        fail(409, 'Trùng email.');
+      const saved = { ...input, id: id ?? nextId('c') };
+      db.contacts = [...db.contacts.filter((c) => c.id !== id), saved];
+      return saved;
+    }
+    if (head === 'schedules') {
+      if (method === 'GET') return db.schedules;
+      if (method === 'DELETE') {
+        db.schedules = db.schedules.filter((s) => s.id !== id);
+        return undefined;
+      }
+      const input = body as Db['schedules'][number];
+      if (db.schedules.some((s) => s.slug === input.slug && s.id !== id))
+        fail(409, 'Trùng đường dẫn.');
+      const saved = { ...input, id: id ?? nextId('s') };
+      db.schedules = [...db.schedules.filter((s) => s.id !== id), saved];
+      return saved;
+    }
     if (head === 'directory')
       return id === 'people'
         ? db.users.map((u) => publicUser(u.id))
@@ -206,7 +271,15 @@ export function createMockServer(
     if (head === 'availability') {
       const input = body as AvailabilityInput;
       if (input.userIds.includes('u-chi')) fail(403, 'Chưa chia sẻ.');
-      return availability(db, input);
+      return [
+        ...availability(db, input),
+        ...input.resourceIds.map((subjectId) => ({
+          subjectId,
+          intervals: db.events
+            .filter((e) => e.resourceIds.includes(subjectId))
+            .map((e) => e.when as { start: string; end: string }),
+        })),
+      ];
     }
     if (head === 'suggestions')
       return suggestions(db, body as AvailabilityInput);
@@ -260,6 +333,19 @@ export function createMockServer(
       return undefined;
     }
     if (head === 'events') {
+      if ((method === 'POST' || method === 'PUT') && !sub) {
+        const next = body as EventInput;
+        const when = next.when as { start: string; end: string };
+        const clash = db.events.some(
+          (e) =>
+            e.id !== id &&
+            e.resourceIds.some((r) => next.resourceIds.includes(r)) &&
+            'start' in e.when &&
+            Date.parse(e.when.start) < Date.parse(when.end) &&
+            Date.parse(e.when.end) > Date.parse(when.start),
+        );
+        if (clash) fail(409, 'Đã đặt.');
+      }
       if (!id) {
         const created: Stored = {
           ...(body as EventInput),
@@ -288,6 +374,8 @@ export function createMockServer(
       const key = q.get('instanceKey');
       const scope = q.get('scope') as Scope | null;
       if (method === 'GET') {
+        if (key && !event.repeat && key !== keyOf(event.when))
+          fail(404, 'Không tìm thấy lần lặp.');
         if (!key || !event.repeat) return strip(event);
         return (
           event.exceptions[key] ?? {

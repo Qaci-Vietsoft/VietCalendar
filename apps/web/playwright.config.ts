@@ -6,7 +6,13 @@ const channel = process.env.PLAYWRIGHT_CHANNEL;
 
 export default defineConfig({
   testDir: 'e2e',
-  testMatch: ['smoke.e2e.ts', 'm1.e2e.ts', 'sharing.e2e.ts', 'invites.e2e.ts'],
+  testMatch: [
+    'smoke.e2e.ts',
+    'm1.e2e.ts',
+    'sharing.e2e.ts',
+    'invites.e2e.ts',
+    'booking.e2e.ts',
+  ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   use: {

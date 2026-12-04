@@ -3,6 +3,14 @@ import type { ReactNode } from 'react';
 import { t } from '../i18n';
 import { formatDate, parseDate } from '../lib/date';
 
+/** Signed-out pages follow the device theme. */
+export function useSystemTheme() {
+  useEffect(() => {
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    document.documentElement.dataset.theme = media?.matches ? 'dark' : 'light';
+  }, []);
+}
+
 export function Modal(props: {
   title: string;
   onClose: () => void;

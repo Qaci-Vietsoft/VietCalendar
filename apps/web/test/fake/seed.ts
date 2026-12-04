@@ -11,6 +11,8 @@ import type {
   User,
   When,
 } from '../../src/lib/types';
+import { m3Seed } from './m3';
+import type { M3 } from './m3';
 import { solarToLunar } from '@vietcalendar/shared/lunar';
 
 export const DEMO_EMAIL = 'an@vietcalendar.test';
@@ -21,7 +23,7 @@ export interface Stored extends EventData {
   /** Keyed by original start date; null means cancelled. */
   exceptions: Record<string, EventData | null>;
 }
-export interface Db {
+export interface Db extends M3 {
   session: string | null;
   users: (User & { password: string })[];
   settings: Record<string, Settings>;
@@ -136,6 +138,8 @@ export function seed(today: string): Db {
       calendar('cal-home', 'Gia đình', '#c2410c', 'u-an', 'manage'),
       calendar('cal-me', 'Cá nhân', '#0f766e', 'u-an', 'manage'),
       calendar('cal-team', 'Nhóm Sản phẩm', '#7c3aed', 'u-binh', 'edit'),
+      calendar('cal-sen', 'Phòng Sen', '#8a5a00', 'u-binh', 'busy'),
+      calendar('cal-truc', 'Phòng Trúc', '#5a3d8a', 'u-binh', 'busy'),
     ],
     acl: {
       'cal-home': [
@@ -148,6 +152,7 @@ export function seed(today: string): Db {
     adjustments: [],
     seq: 100,
     replies: {},
+    ...m3Seed(),
     events: [
       event('cal-work', 'Họp giao ban', timed(0, 9, 10), {
         location: 'Phòng Sen, tầng 3',

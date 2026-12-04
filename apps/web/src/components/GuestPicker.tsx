@@ -1,13 +1,15 @@
 import { useId, useState } from 'react';
 import { t } from '../i18n';
 import { fold, isEmail } from '../lib/format';
-import type { Guest } from '../lib/types';
+import type { Guest, User } from '../lib/types';
 import type { Directory } from './useDirectory';
 
 interface Option {
   key: string;
   label: string;
   detail: string;
+  /** Set when the row stands for one address. */
+  email: string;
   guests: Guest[];
 }
 
@@ -40,27 +42,58 @@ export function GuestPicker(props: {
   const options: Option[] = !query
     ? []
     : [
-        ...directory.groups.flatMap((group) => {
+        ...[
+          ...directory.groups.map((g) => ({
+            id: g.id,
+            name: g.name,
+            detail: 'guest.group' as const,
+            has: (p: User) => g.memberIds.includes(p.id),
+          })),
+          ...directory.departments.map((d) => ({
+            id: d.id,
+            name: d.name,
+            detail: 'guest.department' as const,
+            has: (p: User) => p.departmentId === d.id,
+          })),
+        ].flatMap((set) => {
           const members = directory.people.filter(
-            (p) => group.memberIds.includes(p.id) && !taken(p.email),
+            (p) => set.has(p) && !taken(p.email),
           );
-          return members.length && matches(group.name)
+          return members.length && matches(set.name)
             ? [
                 {
-                  key: group.id,
-                  label: group.name,
-                  detail: t('guest.group', { count: members.length }),
+                  key: set.id,
+                  label: set.name,
+                  detail: t(set.detail, { count: members.length }),
+                  email: '',
                   guests: members.map(({ email, name }) => ({ email, name })),
                 },
               ]
             : [];
         }),
+        // Contacts have no calendar, so only address fields offer them.
+        // An address already in the directory is listed once, from there.
+        ...(props.allowEmail ? directory.contacts : [])
+          .filter(
+            (c) =>
+              !taken(c.email) &&
+              matches(c.name, c.email) &&
+              !directory.people.some((p) => same(p.email, c.email)),
+          )
+          .map((c) => ({
+            key: `contact-${c.id}`,
+            label: c.name,
+            detail: t('guest.contact', { email: c.email }),
+            email: c.email,
+            guests: [{ email: c.email, name: c.name }],
+          })),
         ...directory.people
           .filter((p) => !taken(p.email) && matches(p.name, p.email))
           .map((p) => ({
             key: p.id,
             label: p.name,
             detail: p.email,
+            email: p.email,
             guests: [{ email: p.email, name: p.name }],
           })),
       ].slice(0, 7);
@@ -69,12 +102,13 @@ export function GuestPicker(props: {
     props.allowEmail &&
     isEmail(typed) &&
     !taken(typed) &&
-    !options.some((o) => same(o.detail, typed))
+    !options.some((o) => same(o.email, typed))
   )
     options.push({
       key: 'email',
       label: t('guest.useEmail', { email: typed }),
       detail: '',
+      email: typed,
       guests: [{ email: typed }],
     });
   const current = Math.min(active, options.length - 1);
@@ -88,9 +122,7 @@ export function GuestPicker(props: {
   /** Keeps a fully typed address when focus leaves, so Save does not lose it. */
   const commit = () => {
     if (!typed) return;
-    const exact = options.find(
-      (o) => o.key === 'email' || same(o.detail, typed),
-    );
+    const exact = options.find((o) => same(o.email, typed));
     if (exact) pick(exact);
     else if (props.allowEmail && typed.includes('@') && !taken(typed))
       setError(t('guest.badEmail', { text: text.trim() }));

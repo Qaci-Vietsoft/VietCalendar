@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { Api } from './api/client';
 import { CalendarApp } from './components/CalendarApp';
+import { BookingPage } from './components/BookingPage';
 import { InvitePage } from './components/InvitePage';
+import { ManageBookingPage } from './components/ManageBookingPage';
 import { Login } from './components/Login';
 import { t } from './i18n';
 import type { User } from './lib/types';
@@ -11,14 +13,20 @@ type Props = {
   demo?: { email: string; password: string };
 };
 
-/** The private invitation link works without signing in. */
+const PAGES = [
+  [/^\/invites\/([^/]+)\/?$/, InvitePage],
+  [/^\/bookings\/([^/]+)\/?$/, ManageBookingPage],
+  [/^\/book\/([^/]+)\/?$/, BookingPage],
+] as const;
+
+/** Private links and public booking pages work without signing in. */
 export function App(props: Props) {
-  const invite = /^\/invites\/([^/]+)\/?$/.exec(window.location.pathname);
-  return invite ? (
-    <InvitePage api={props.api} token={decodeURIComponent(invite[1]!)} />
-  ) : (
-    <Signed {...props} />
-  );
+  for (const [pattern, Page] of PAGES) {
+    const match = pattern.exec(window.location.pathname);
+    if (match)
+      return <Page api={props.api} token={decodeURIComponent(match[1]!)} />;
+  }
+  return <Signed {...props} />;
 }
 
 function Signed(props: Props) {

@@ -3,6 +3,15 @@ import { t } from '../i18n';
 import type { MessageKey } from '../i18n';
 import type {
   Adjustment,
+  ScheduleInput,
+  Schedule,
+  Resource,
+  PublicSchedule,
+  Department,
+  ContactInput,
+  Contact,
+  BookingInput,
+  Booking,
   Attendee,
   AvailabilityInput,
   Busy,
@@ -70,6 +79,7 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
   });
   const id = (value: string) => ({ params: { path: { id: value } } });
   const token = (value: string) => ({ params: { path: { token: value } } });
+  const slug = (value: string) => ({ params: { path: { slug: value } } });
   return {
     me: () => unwrap<User>(client.GET('/me')),
     login: (email: string, password: string) =>
@@ -162,6 +172,50 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
       unwrap(
         client.PUT('/invites/{token}/proposal', { ...token(value), body }),
       ),
+    departments: () =>
+      unwrap<Department[]>(
+        client.GET('/directory/departments', { params: {} }),
+      ),
+    contacts: () => unwrap<Contact[]>(client.GET('/contacts', { params: {} })),
+    createContact: (body: ContactInput) =>
+      unwrap<Contact>(client.POST('/contacts', { body })),
+    updateContact: (contact: string, body: ContactInput) =>
+      unwrap<Contact>(client.PUT('/contacts/{id}', { ...id(contact), body })),
+    deleteContact: (contact: string) =>
+      unwrap(client.DELETE('/contacts/{id}', id(contact))),
+    resources: () => unwrap<Resource[]>(client.GET('/resources')),
+    schedules: () => unwrap<Schedule[]>(client.GET('/schedules')),
+    createSchedule: (body: ScheduleInput) =>
+      unwrap<Schedule>(client.POST('/schedules', { body })),
+    updateSchedule: (schedule: string, body: ScheduleInput) =>
+      unwrap<Schedule>(
+        client.PUT('/schedules/{id}', { ...id(schedule), body }),
+      ),
+    deleteSchedule: (schedule: string) =>
+      unwrap(client.DELETE('/schedules/{id}', id(schedule))),
+    publicSchedule: (value: string) =>
+      unwrap<PublicSchedule>(client.GET('/public/{slug}', slug(value))),
+    publicSlots: (value: string, start: string, end: string) =>
+      unwrap<Range[]>(
+        client.GET('/public/{slug}/slots', {
+          params: { path: { slug: value }, query: { start, end } },
+        }),
+      ),
+    book: (value: string, body: BookingInput) =>
+      unwrap<Booking>(
+        client.POST('/public/{slug}/bookings', { ...slug(value), body }),
+      ),
+    booking: (value: string) =>
+      unwrap<Booking>(client.GET('/bookings/{token}', token(value))),
+    reschedule: (value: string, start: string) =>
+      unwrap<Booking>(
+        client.PUT('/bookings/{token}', {
+          ...token(value),
+          body: { start },
+        }),
+      ),
+    cancelBooking: (value: string) =>
+      unwrap(client.DELETE('/bookings/{token}', token(value))),
     adjustments: () => unwrap<Adjustment[]>(client.GET('/adjustments')),
     createAdjustment: (body: Omit<Adjustment, 'id'>) =>
       unwrap<Adjustment>(client.POST('/adjustments', { body })),

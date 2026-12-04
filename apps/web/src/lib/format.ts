@@ -33,4 +33,10 @@ export const fold = (text: string) =>
     .toLowerCase()
     .replaceAll('đ', 'd');
 
+/** The browser's zone; some still report Vietnam by its old alias. */
+export function localZone() {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return !zone || zone === 'Asia/Saigon' ? 'Asia/Ho_Chi_Minh' : zone;
+}
+
 export const isEmail = (text: string) => /^[^\s@,;]+@[^\s@,;]+$/.test(text);

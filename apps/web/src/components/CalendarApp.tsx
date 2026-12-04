@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Api } from '../api/client';
 import { ApiError } from '../api/client';
 import { t, WEEKDAYS_LONG } from '../i18n';
@@ -18,12 +18,13 @@ import {
   zoned,
 } from '../lib/date';
 import { canChiYear } from '../lib/lunarText';
-import { canEdit, isLunar } from '../lib/types';
+import { canEdit, isAllDay, isLunar } from '../lib/types';
 import type {
   Calendar,
   Day,
   EventInput,
   Occurrence,
+  Resource,
   Scope,
   Settings,
   User,
@@ -38,14 +39,17 @@ import { YearView } from '../views/YearView';
 import { toItem } from '../views/model';
 import type { Draft, Item, ViewProps } from '../views/model';
 import { CalendarDialog } from './CalendarDialog';
+import { ContactsPage } from './ContactsPage';
 import { EventEditor, toInput } from './EventEditor';
 import { ScopeDialog } from './ScopeDialog';
 import { Scheduler } from './Scheduler';
+import { SchedulesPage } from './SchedulesPage';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
 
 const VIEWS = ['day', 'week', 'month', 'year', 'agenda'] as const;
 export type View = (typeof VIEWS)[number];
+export type Page = 'calendar' | 'contacts' | 'schedules';
 
 interface Change {
   eventId: string;
@@ -53,6 +57,8 @@ interface Change {
   before: When;
   edited: EventInput;
   repeatChanged: boolean;
+  /** Set when the editor made the change, to reopen it on a refusal. */
+  editor?: Editing;
 }
 
 interface Editing {
@@ -62,6 +68,8 @@ interface Editing {
   readOnly: boolean;
   /** The viewer's answer when they are a guest. */
   answer?: Occurrence['answer'];
+  saved?: EventInput;
+  saveError?: string;
 }
 
 function storedView(): View {
@@ -72,6 +80,17 @@ function storedView(): View {
     /* storage can be blocked */
   }
   return window.matchMedia?.('(max-width: 720px)').matches ? 'month' : 'week';
+}
+
+/** Resource calendars are opt-in, remembered per account on this device. */
+function storedResources(userId: string): string[] {
+  try {
+    return JSON.parse(
+      localStorage.getItem(`vietcalendar-resources-${userId}`) ?? '[]',
+    ) as string[];
+  } catch {
+    return [];
+  }
 }
 
 function viewRange(view: View, date: string): [string, string] {
@@ -134,6 +153,11 @@ export function CalendarApp(props: {
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  const [page, setPage] = useState<Page>('calendar');
+  const [resources, setResources] = useState<Resource[]>([]);
+  const [shownResources, setShownResources] = useState(() =>
+    storedResources(user.id),
+  );
 
   const timezone = settings?.timezone ?? 'Asia/Ho_Chi_Minh';
   const today = zoned(Date.now(), timezone).date;
@@ -163,6 +187,28 @@ export function CalendarApp(props: {
     api.calendars().then(setCalendars, fail);
   }, [api, version]);
 
+  useEffect(() => {
+    api.resources().then(setResources, fail);
+  }, [api]);
+
+  const resourceCalendars = new Set(resources.map((r) => r.calendarId));
+  /** Calendars people keep; a room's calendar only mirrors its bookings. */
+  const personal = calendars.filter((c) => !resourceCalendars.has(c.id));
+  const toggleResource = (calendarId: string) => {
+    const next = shownResources.includes(calendarId)
+      ? shownResources.filter((x) => x !== calendarId)
+      : [...shownResources, calendarId];
+    setShownResources(next);
+    try {
+      localStorage.setItem(
+        `vietcalendar-resources-${user.id}`,
+        JSON.stringify(next),
+      );
+    } catch {
+      /* storage can be blocked */
+    }
+  };
+
   const theme = settings?.theme ?? 'system';
   useEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -177,7 +223,11 @@ export function CalendarApp(props: {
 
   const [from, to] = viewRange(view, date);
   const visibleIds = calendars
-    .filter((c) => !settings?.hiddenCalendarIds.includes(c.id))
+    .filter((c) =>
+      resourceCalendars.has(c.id)
+        ? shownResources.includes(c.id)
+        : !settings?.hiddenCalendarIds.includes(c.id),
+    )
     .map((c) => c.id)
     .join(',');
   const almanacKey = `${settings?.showSolarTerms}${settings?.showAuspicious}`;
@@ -233,9 +283,14 @@ export function CalendarApp(props: {
 
   const items = useMemo(() => {
     // A guest who can also see the organizer's calendar gets both copies.
+    const rooms = new Set(resources.map((r) => r.calendarId));
+    const copies = [...occurrences].sort(
+      (a, b) =>
+        Number(rooms.has(b.calendarId)) - Number(rooms.has(a.calendarId)),
+    );
     const unique = [
       ...new Map(
-        occurrences.map((o) => [`${o.eventId}|${o.instanceKey}`, o]),
+        copies.map((o) => [`${o.eventId}|${o.instanceKey}`, o]),
       ).values(),
     ];
     const counts = new Map<string, number>();
@@ -247,11 +302,13 @@ export function CalendarApp(props: {
         calendars.find((c) => c.id === o.calendarId),
         timezone,
       );
+      // Bookings are changed on their event, not on the room's calendar.
+      if (rooms.has(o.calendarId)) item.editable = false;
       // A one-off event gets a new instanceKey when it moves; keying it by
       // event keeps its element, and keyboard focus, in place after saving.
       return counts.get(o.eventId) === 1 ? { ...item, key: o.eventId } : item;
     });
-  }, [occurrences, calendars, timezone]);
+  }, [occurrences, calendars, resources, timezone]);
 
   const saveSettings = (next: Settings) => {
     const previous = settings;
@@ -270,6 +327,24 @@ export function CalendarApp(props: {
     async (d: string) => (await api.almanac(d, addDays(d, 1)))[0],
     [api],
   );
+
+  /** Writes in order, so each gesture reads what the previous one stored. */
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+
+  /**
+   * Moving a one-off event changes its instanceKey, and the grid keeps the old
+   * one until it refetches. Read the event itself in that window.
+   */
+  async function loadEvent(eventId: string, instanceKey: string) {
+    try {
+      return await api.event(eventId, instanceKey);
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 404) throw e;
+      const event = await api.event(eventId);
+      if (event.repeat) throw e;
+      return event;
+    }
+  }
 
   /** Writes a change; `scope` is meaningful only for a series. */
   async function persist(change: Change, scope: Scope, series: boolean) {
@@ -299,16 +374,37 @@ export function CalendarApp(props: {
         body,
         scope === 'all' ? undefined : instanceKey,
       );
+      // A one-off event's key follows its start. Adopt the new one now, so a
+      // gesture made before the refetch asks for the right instance.
+      if (!series) {
+        const { when } = body;
+        const next = isAllDay(when)
+          ? when.startDate
+          : new Date(when.start).toISOString();
+        setOccurrences((list) =>
+          list.map((o) =>
+            o.eventId === eventId ? { ...o, instanceKey: next } : o,
+          ),
+        );
+      }
       setToast(t('event.moved', { title: edited.title }));
     } catch (e) {
-      fail(e);
+      refused(e, change.editor && { ...change.editor, input: edited });
     }
     reload();
   }
 
+  /** Keeps the form when a save is refused, e.g. the room was just taken. */
+  function refused(e: unknown, editor?: Editing) {
+    if (!(e instanceof ApiError) || e.status !== 409) return fail(e);
+    const message = t('resource.conflictSave');
+    if (editor) setEditing({ ...editor, saveError: message });
+    else setError(message);
+  }
+
   /** Asks for a scope when the stored event repeats. */
   function commit(change: Change, series: boolean) {
-    if (!series) return void persist(change, 'all', false);
+    if (!series) return persist(change, 'all', false);
     setScoping({
       action: 'edit',
       change,
@@ -319,16 +415,21 @@ export function CalendarApp(props: {
     });
   }
 
-  async function onChange(item: Item, delta: Delta) {
-    const { eventId, instanceKey, when } = item.occ;
+  function onChange(item: Item, delta: Delta) {
+    const { when } = item.occ;
     const after = applyDelta(when, delta, timezone);
     // Show the new position while the event loads and saves.
     setOccurrences((list) =>
       list.map((o) => (o === item.occ ? { ...o, when: after } : o)),
     );
+    saving.current = saving.current.then(() => change(item, delta));
+  }
+
+  async function change(item: Item, delta: Delta) {
+    const { eventId, instanceKey } = item.occ;
     try {
-      const event = await api.event(eventId, instanceKey);
-      commit(
+      const event = await loadEvent(eventId, instanceKey);
+      await commit(
         {
           eventId,
           instanceKey,
@@ -354,7 +455,8 @@ export function CalendarApp(props: {
     if (calendar?.effectiveRole === 'busy' && !answer)
       return setToast(t('event.hidden'));
     try {
-      const event = await api.event(eventId, instanceKey);
+      await saving.current;
+      const event = await loadEvent(eventId, instanceKey);
       setEditing({
         input: toInput(event),
         target: { eventId, instanceKey, before: event.when },
@@ -370,7 +472,7 @@ export function CalendarApp(props: {
   }
 
   function onCreate(draft: Draft, preset: Partial<EventInput> = {}) {
-    const writable = calendars.filter(canEdit);
+    const writable = personal.filter(canEdit);
     const calendar =
       writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
     if (!calendar) return;
@@ -418,13 +520,21 @@ export function CalendarApp(props: {
     const current = editing!;
     setEditing(null);
     if (!current.target) {
-      api.createEvent(input).then(reload, fail);
+      api
+        .createEvent(input)
+        .then(reload, (e) => refused(e, { ...current, input }));
       return;
     }
-    commit(
-      { ...current.target, edited: input, repeatChanged },
-      !!current.input.repeat,
-    );
+    saving.current =
+      commit(
+        {
+          ...current.target,
+          edited: input,
+          repeatChanged,
+          editor: { ...current, saved: current.saved ?? current.input },
+        },
+        !!(current.saved ?? current.input).repeat,
+      ) ?? saving.current;
   }
 
   function onDelete() {
@@ -447,7 +557,7 @@ export function CalendarApp(props: {
     items,
     days,
     onOpen: (item) => void onOpen(item),
-    onChange: (item, delta) => void onChange(item, delta),
+    onChange,
     onCreate: (draft) => onCreate(draft),
     onSelectDate: (d, next) => {
       setDate(d);
@@ -472,48 +582,71 @@ export function CalendarApp(props: {
           <img src="/icon-192.png" alt="" />
           <span>{t('app.name')}</span>
         </div>
-        <div className="period">
-          <button type="button" className="ghost" onClick={() => setDate('')}>
-            {t('nav.today')}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t('nav.prev')}
-            onClick={() => setDate(step(view, date, -1))}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t('nav.next')}
-            onClick={() => setDate(step(view, date, 1))}
-          >
-            ›
-          </button>
-          <div className="heading">
-            <h1>{heading(view, date)}</h1>
-            {lunarYear && <small>{canChiYear(lunarYear)}</small>}
-          </div>
-        </div>
-        <div
-          className="segmented views"
-          role="tablist"
-          aria-label={t('view.switch')}
-        >
-          {VIEWS.map((v) => (
+        {page === 'calendar' ? (
+          <>
+            <div className="period">
+              <button
+                type="button"
+                className="ghost"
+                onClick={() => setDate('')}
+              >
+                {t('nav.today')}
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t('nav.prev')}
+                onClick={() => setDate(step(view, date, -1))}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t('nav.next')}
+                onClick={() => setDate(step(view, date, 1))}
+              >
+                ›
+              </button>
+              <div className="heading">
+                <h1>{heading(view, date)}</h1>
+                {lunarYear && <small>{canChiYear(lunarYear)}</small>}
+              </div>
+            </div>
+            <div
+              className="segmented views"
+              role="tablist"
+              aria-label={t('view.switch')}
+            >
+              {VIEWS.map((v) => (
+                <button
+                  type="button"
+                  role="tab"
+                  key={v}
+                  aria-selected={v === view}
+                  onClick={() => setView(v)}
+                >
+                  {t(`view.${v}`)}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="period">
             <button
               type="button"
-              role="tab"
-              key={v}
-              aria-selected={v === view}
-              onClick={() => setView(v)}
+              className="ghost"
+              onClick={() => setPage('calendar')}
             >
-              {t(`view.${v}`)}
+              ‹ {t('nav.calendar')}
             </button>
-          ))}
-        </div>
+            <div className="heading">
+              <h1>
+                {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
+              </h1>
+            </div>
+          </div>
+        )}
         <button
           type="button"
           className="icon-btn settings"
@@ -533,9 +666,18 @@ export function CalendarApp(props: {
           date={date}
           today={today}
           days={days}
-          calendars={calendars}
+          calendars={personal}
+          resources={resources}
+          shownResources={shownResources}
+          onToggleResource={toggleResource}
+          page={page}
+          onPage={(next) => {
+            setPage(next);
+            setDrawer(false);
+          }}
           hidden={settings?.hiddenCalendarIds ?? []}
           onSelectDate={(d) => {
+            setPage('calendar');
             setDate(d);
             setDrawer(false);
           }}
@@ -587,29 +729,39 @@ export function CalendarApp(props: {
           </div>
         )}
         {loading && !error && <p className="muted">{t('state.loading')}</p>}
-        {view === 'month' && <MonthView {...viewProps} />}
-        {(view === 'week' || view === 'day') && (
-          <TimeGrid
-            key={view}
-            {...viewProps}
-            timezone={timezone}
-            dates={view === 'day' ? [date] : range(from, 7)}
-          />
+        {page === 'contacts' && <ContactsPage api={api} />}
+        {page === 'schedules' && (
+          <SchedulesPage api={api} calendars={personal} timeZone={timezone} />
         )}
-        {view === 'agenda' && <AgendaView {...viewProps} />}
-        {view === 'year' && <YearView {...viewProps} />}
+        {page === 'calendar' && (
+          <>
+            {view === 'month' && <MonthView {...viewProps} />}
+            {(view === 'week' || view === 'day') && (
+              <TimeGrid
+                key={view}
+                {...viewProps}
+                timezone={timezone}
+                dates={view === 'day' ? [date] : range(from, 7)}
+              />
+            )}
+            {view === 'agenda' && <AgendaView {...viewProps} />}
+            {view === 'year' && <YearView {...viewProps} />}
+          </>
+        )}
         <p id="kbd-hint" className="sr-only">
           {t('event.kbdHint')}
         </p>
       </main>
-      <button
-        type="button"
-        className="fab"
-        aria-label={t('event.new')}
-        onClick={() => createNow()}
-      >
-        ＋
-      </button>
+      {page === 'calendar' && (
+        <button
+          type="button"
+          className="fab"
+          aria-label={t('event.new')}
+          onClick={() => createNow()}
+        >
+          ＋
+        </button>
+      )}
       {toast && (
         <div className="toast" role="status">
           {toast}
@@ -626,7 +778,10 @@ export function CalendarApp(props: {
           readOnly={editing.readOnly}
           answer={editing.answer}
           onReplied={reload}
-          calendars={calendars}
+          calendars={personal}
+          resources={resources}
+          saved={editing.saved}
+          saveError={editing.saveError}
           lunarOf={lunarOf}
           onSave={onSave}
           onDelete={onDelete}
@@ -665,7 +820,7 @@ export function CalendarApp(props: {
           scopes={scoping.scopes}
           onPick={(scope) => {
             setScoping(null);
-            void persist(scoping.change, scope, true);
+            saving.current = persist(scoping.change, scope, true);
           }}
           onClose={() => {
             setScoping(null);

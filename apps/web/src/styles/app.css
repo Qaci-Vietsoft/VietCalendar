@@ -184,6 +184,12 @@ input[type='radio'] {
   box-shadow: 0 1px 3px rgb(0 0 0 / 14%);
 }
 
+:root[data-theme='dark'] .segmented [aria-selected='true'],
+:root[data-theme='dark'] .segmented [aria-checked='true'] {
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
 /* shell */
 .app {
   height: 100dvh;
@@ -969,8 +975,13 @@ input[type='radio'] {
 .pair > .time {
   flex: 0 1 130px;
 }
+/* Wide enough to read a whole zone name; wraps to its own row on phones. */
+.pair > .zone {
+  flex-basis: 220px;
+}
 .pair > button {
   flex: 0;
+  white-space: nowrap;
 }
 .choice {
   display: flex;
@@ -1343,6 +1354,159 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* pages: contacts and appointment schedules */
+.page {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px 32px;
+}
+.page > * {
+  flex: none;
+  max-width: 760px;
+}
+.cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cards li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.cards li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cards h3 {
+  font-size: 15px;
+}
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.link-text {
+  font-size: 12.5px;
+  color: var(--jade);
+}
+a.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  color: inherit;
+}
+a.primary.button {
+  color: var(--jade-ink);
+}
+.wide-button {
+  margin: 0;
+}
+.struck {
+  text-decoration: line-through;
+}
+
+/* public booking */
+.slot-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.slot-days {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px;
+}
+.slot-days button {
+  flex: 0 0 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 52px;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.slot-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 6px;
+}
+.slot-times button {
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-weight: 600;
+}
+.slot-days [aria-checked='true'],
+.slot-times [aria-checked='true'] {
+  background: var(--jade);
+  color: var(--jade-ink);
+}
+
+/* rooms and equipment */
+.resources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.resource {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.resource span {
+  flex: 1;
+  min-width: 0;
+}
+.resource small {
+  display: block;
+  color: var(--muted);
+}
+.resource em {
+  flex: none;
+  font-style: normal;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--jade);
+}
+.resource em.taken {
+  color: var(--red);
+}
+
+/* resource filters */
+.resources h3 {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.filters summary {
+  min-height: 32px;
+  cursor: pointer;
+  color: var(--jade);
+  font-weight: 500;
+}
+.filters > * + * {
+  margin-top: 8px;
+}
+.quick [aria-current='page'] {
+  background: var(--jade-soft);
 }
 
 /* login */

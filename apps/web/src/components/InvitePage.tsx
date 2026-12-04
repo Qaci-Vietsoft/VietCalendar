@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Api, ApiError } from '../api/client';
 import { t } from '../i18n';
-import { formatWhen } from '../lib/format';
+import { formatWhen, localZone } from '../lib/format';
 import { isAllDay } from '../lib/types';
 import type { Invitation } from '../lib/types';
 import { ProposeForm, RsvpForm } from './Reply';
+import { useSystemTheme } from './ui';
 
 /** The page behind the private link in an invitation email. No account. */
 export function InvitePage({ api, token }: { api: Api; token: string }) {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [error, setError] = useState('');
-  const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  // Some browsers still report Vietnam by its old alias.
-  const timeZone =
-    !resolved || resolved === 'Asia/Saigon' ? 'Asia/Ho_Chi_Minh' : resolved;
+  const timeZone = localZone();
   const load = useCallback(() => {
     setError('');
     api.invitation(token).then(setInvitation, (e: ApiError) => {
@@ -22,10 +20,7 @@ export function InvitePage({ api, token }: { api: Api; token: string }) {
     });
   }, [api, token]);
   useEffect(load, [load]);
-  useEffect(() => {
-    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-    document.documentElement.dataset.theme = media?.matches ? 'dark' : 'light';
-  }, []);
+  useSystemTheme();
 
   return (
     <main className="invite">

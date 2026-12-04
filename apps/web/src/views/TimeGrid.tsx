@@ -275,7 +275,6 @@ export function TimeGrid(
                         onPointerDown={(e) =>
                           startChange(e, original(s.item.key), d, true)
                         }
-                        onClick={(e) => e.stopPropagation()}
                       />
                     )}
                   </div>

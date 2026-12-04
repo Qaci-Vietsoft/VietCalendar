@@ -18,6 +18,7 @@ import type {
   EventData,
   EventInput,
   Reminder,
+  Resource,
   Timed,
   User,
 } from '../lib/types';
@@ -28,6 +29,7 @@ import { fromForm, toForm } from './repeat';
 import type { Preset, RepeatForm } from './repeat';
 import { ProposeForm, RsvpForm } from './Reply';
 import { Responses } from './Responses';
+import { RoomPicker } from './RoomPicker';
 import { Scheduler } from './Scheduler';
 import { DateInput, Modal } from './ui';
 import { useDirectory } from './useDirectory';
@@ -96,6 +98,11 @@ export function EventEditor(props: {
   /** Set once the event is saved. */
   eventId?: string;
   calendars: Calendar[];
+  resources: Resource[];
+  /** What the stored event holds, when `initial` is an unsaved retry. */
+  saved?: EventInput;
+  /** Why the last save was refused. */
+  saveError?: string;
   readOnly: boolean;
   /** Present when the viewer is a guest. */
   answer?: Answer;
@@ -126,12 +133,13 @@ export function EventEditor(props: {
     description: initial.description ?? '',
     reminders: initial.reminders,
     guests: initial.guests,
+    resourceIds: initial.resourceIds,
   }));
   const [repeat, setRepeat] = useState<RepeatForm>(() =>
     toForm(initial.repeat),
   );
   const [repeatTouched, setRepeatTouched] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(props.saveError ?? '');
   const set = (patch: Partial<typeof form>) =>
     setForm((f) => ({ ...f, ...patch }));
   const lunar =
@@ -203,6 +211,7 @@ export function EventEditor(props: {
         description: form.description,
         reminders: form.reminders,
         guests: form.guests,
+        resourceIds: form.resourceIds,
         when,
         ...(rule ? { repeat: rule } : {}),
       },
@@ -230,6 +239,33 @@ export function EventEditor(props: {
       // Shown in the zone the event already uses.
       ...fields({ ...initial, when: { ...time, timezone: f.timezone } }),
     }));
+  /** The form's span as instants, once it is complete and ordered. */
+  const span = () => {
+    if (!form.startDate || !form.endDate) return undefined;
+    const from = form.allDay ? '00:00' : normalizeTime(form.startTime);
+    const until = form.allDay ? '00:00' : normalizeTime(form.endTime);
+    if (!from || !until) return undefined;
+    const start = instantAt(form.startDate, parseTime(from), timezone);
+    const end = instantAt(
+      form.allDay ? addDays(form.endDate, 1) : form.endDate,
+      parseTime(until),
+      timezone,
+    );
+    return end > start
+      ? { start: isoInZone(start, timezone), end: isoInZone(end, timezone) }
+      : undefined;
+  };
+  const held = () => {
+    const stored = props.saved ?? initial;
+    if (!existing) return undefined;
+    const { when } = stored;
+    const [start, end] = isAllDay(when)
+      ? [when.startDate, when.endDate].map((d) =>
+          isoInZone(instantAt(d, 0, when.timezone), when.timezone),
+        )
+      : [when.start, when.end];
+    return { ids: stored.resourceIds, start: start!, end: end! };
+  };
   const length = () => {
     const from = normalizeTime(form.startTime);
     const until = normalizeTime(form.endTime);
@@ -363,6 +399,21 @@ export function EventEditor(props: {
               </button>
             )}
 
+            {(props.resources.length > 0 || form.resourceIds.length > 0) && (
+              <RoomPicker
+                api={api}
+                resources={props.resources}
+                value={form.resourceIds}
+                onChange={(resourceIds) => {
+                  setError('');
+                  set({ resourceIds });
+                }}
+                time={span()}
+                held={held()}
+                repeating={repeat.preset !== 'none'}
+                disabled={readOnly}
+              />
+            )}
             <div className="pair">
               {writable.some((c) => c.id === form.calendarId) && (
                 <label className="field">
@@ -379,7 +430,7 @@ export function EventEditor(props: {
                   </select>
                 </label>
               )}
-              <label className="field">
+              <label className="field zone">
                 <span>{t('event.timezone')}</span>
                 <select
                   value={timezone}

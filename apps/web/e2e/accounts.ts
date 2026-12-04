@@ -55,7 +55,11 @@ export async function shareBusy(who: Account, viewer: Account) {
 }
 
 /** The path of the private link mailed to `to`. */
-export async function invitePath(page: Page, to: string) {
+export async function invitePath(
+  page: Page,
+  to: string,
+  kind: 'invites' | 'bookings' = 'invites',
+) {
   let path = '';
   await expect(async () => {
     const found = await page.request.get(
@@ -67,7 +71,7 @@ export async function invitePath(page: Page, to: string) {
       `${MAILPIT}/api/v1/message/${messages[0]!.ID}`,
     );
     const { Text } = (await message.json()) as { Text: string };
-    const link = /https?:\/\/\S+\/invites\/[^\s]+/.exec(Text);
+    const link = new RegExp(`https?://\\S+/${kind}/\\S+`).exec(Text);
     expect(link).not.toBeNull();
     path = new URL(link![0]).pathname;
   }).toPass({ timeout: 20_000 });

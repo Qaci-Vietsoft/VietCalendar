@@ -90,7 +90,6 @@ export function DayChip(
           data-resize={item.title}
           title={t('event.resize')}
           onPointerDown={(e) => start(e, true)}
-          onClick={(e) => e.stopPropagation()}
         />
       )}
       {pending?.key === item.key && (

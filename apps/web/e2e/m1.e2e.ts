@@ -316,10 +316,8 @@ test('month, week and editor on a phone @mobile', async ({ page }, info) => {
   await expect(page.getByLabel('Tiêu đề')).toHaveValue('Trên điện thoại');
 });
 
-// Known bug (qa/m1-report.md, B1): the resize handle swallows the tap. Remove
-// `test.fail` once it is fixed.
+// qa/m1-report.md, B1.
 test('tapping low on a one-hour event opens it @mobile', async ({ page }) => {
-  test.fail();
   await signIn(page, 'Tuần');
   const event = page.locator('[data-event="Demo sprint"]');
   const box = (await event.boundingBox())!;
@@ -327,11 +325,8 @@ test('tapping low on a one-hour event opens it @mobile', async ({ page }) => {
   await expect(page.getByRole('dialog')).toBeVisible({ timeout: 2000 });
 });
 
-// Known bug (qa/m1-report.md, B2): until the refetch after a save lands, the
-// event keeps its old instanceKey, so a second edit gets 404 and is dropped.
-// Remove `test.fail` once it is fixed.
+// qa/m1-report.md, B2.
 test('a second move right after the first is kept', async ({ page }) => {
-  test.fail();
   await signIn(page, 'Tuần');
   // A slow refetch makes the window deterministic.
   await page.route('**/api/v1/occurrences?**', async (route) => {
