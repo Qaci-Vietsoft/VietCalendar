@@ -79,6 +79,7 @@ for (const [name, use] of [
     await context.setOffline(false);
     await expect(banner).toHaveCount(0);
     await meeting.click();
+    await page.getByRole('button', { name: 'Sửa', exact: true }).click();
     await expect(page.getByLabel('Tiêu đề')).toBeEditable();
     await page.getByRole('button', { name: 'Đóng' }).click();
 

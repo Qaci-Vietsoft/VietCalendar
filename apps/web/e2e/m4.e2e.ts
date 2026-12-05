@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { account, week } from './accounts';
+import { newEvent } from './helpers';
 
 const TZ = 'Asia/Ho_Chi_Minh';
 const base = (calendarId: string, title: string, when: object) => ({
@@ -159,7 +160,7 @@ test('the room check covers every date of a series', async ({ browser }) => {
 
   const page = other.page;
   await week(page);
-  await page.getByRole('button', { name: 'Tạo sự kiện', exact: true }).click();
+  await newEvent(page);
   await page.getByLabel('Tiêu đề').fill('Lớp học');
   await page.getByLabel('Bắt đầu', { exact: true }).fill(shown(day(0)));
   await page.getByRole('button', { name: 'Đặt phòng, thiết bị' }).click();

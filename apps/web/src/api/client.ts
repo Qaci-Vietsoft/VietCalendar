@@ -150,6 +150,8 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
     deleteEvent: (eventId: string, scope: Scope, instanceKey?: string) =>
       unwrap(
         client.DELETE('/events/{id}', {
+          // A delete held for undo is flushed as the page closes.
+          keepalive: true,
           params: {
             path: { id: eventId },
             query: { scope, ...(instanceKey ? { instanceKey } : {}) },

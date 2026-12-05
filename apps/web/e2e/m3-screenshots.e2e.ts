@@ -1,3 +1,4 @@
+import { newEvent } from './helpers';
 import { devices, expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -42,11 +43,8 @@ for (const [size, use] of Object.entries(sizes))
     await shot(page, 'resources');
     // A reload closes the drawer on phones.
     await page.reload();
-    await page
-      .getByRole('button', { name: 'Tạo sự kiện' })
-      .filter({ visible: true })
-      .last()
-      .click();
+    await menu();
+    await newEvent(page);
     await page.getByRole('button', { name: 'Đặt phòng, thiết bị' }).click();
     await page
       .getByRole('checkbox', { name: 'Phòng Sen', exact: true })

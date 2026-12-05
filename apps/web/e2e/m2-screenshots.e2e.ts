@@ -74,6 +74,7 @@ for (const [size, use] of Object.entries(sizes))
 
     await week(page);
     await page.locator('[data-event="Chốt kế hoạch quý"]').click();
+    await page.getByRole('button', { name: 'Sửa', exact: true }).click();
     await page.getByRole('combobox', { name: 'Khách mời' }).fill('đồng');
     await page
       .getByRole('combobox', { name: 'Khách mời' })

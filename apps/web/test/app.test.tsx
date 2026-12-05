@@ -166,6 +166,8 @@ test('creates a yearly lunar giỗ from the editor', async () => {
       name: 'Tạo sự kiện ngày 18/12/2026',
     }),
   );
+  // The cell opens the quick popover; the full editor is one step further.
+  fireEvent.click(await screen.findByRole('button', { name: 'Thêm tùy chọn' }));
   const dialog = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
   fireEvent.change(within(dialog).getByLabelText('Tiêu đề'), {
     target: { value: 'Giỗ bà' },
@@ -196,6 +198,7 @@ test('creates a yearly lunar giỗ from the editor', async () => {
 test('editor shows dd/mm/yyyy and rejects a bad range', async () => {
   await signIn();
   fireEvent.click(await found('Duyệt thiết kế trang chủ'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Sửa' }));
   const dialog = await screen.findByRole('dialog', { name: 'Sửa sự kiện' });
   const end = within(dialog).getByLabelText('Kết thúc') as HTMLInputElement;
   expect(end.value).toBe('01/12/2026');
@@ -251,4 +254,41 @@ test('a second move before the refetch still saves', async () => {
       '2026-12-01T10:30:00+07:00',
     ]),
   );
+});
+
+test('quick create saves with Enter on the picked day', async () => {
+  await signIn('Tháng');
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Tạo sự kiện ngày 18/12/2026' }),
+  );
+  const quick = screen.getByRole('dialog', { name: 'Tạo nhanh' });
+  const title = within(quick).getByLabelText('Tiêu đề');
+  expect(document.activeElement).toBe(title);
+  fireEvent.change(title, { target: { value: 'Ăn tối' } });
+  fireEvent.submit(title.closest('form')!);
+  await found('Ăn tối');
+  expect(await occurrences('Ăn tối')).toEqual(['2026-12-18T09:00:00+07:00']);
+});
+
+test('delete can be undone before anything is sent', async () => {
+  const sent = vi.spyOn(api, 'deleteEvent');
+  await signIn();
+  fireEvent.click(await found('Duyệt thiết kế trang chủ'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+  expect(events('Duyệt thiết kế trang chủ')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác' }));
+  await found('Duyệt thiết kế trang chủ');
+  expect(sent).not.toHaveBeenCalled();
+});
+
+test('a move can be undone', async () => {
+  await signIn();
+  const node = await found('Duyệt thiết kế trang chủ');
+  fireEvent.keyDown(node, { key: 'ArrowDown' });
+  fireEvent.keyDown(events('Duyệt thiết kế trang chủ')[0]!, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Hoàn tác' }));
+  await screen.findByText('Đã hoàn tác.');
+  expect(await occurrences('Duyệt thiết kế trang chủ')).toEqual([
+    '2026-12-01T10:00:00+07:00',
+  ]);
 });

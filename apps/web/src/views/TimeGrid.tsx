@@ -197,6 +197,16 @@ export function TimeGrid(
             ))}
           </div>
           {dates.map((d) => {
+            const quick = props.ghost;
+            const ghost =
+              draft?.date === d
+                ? draft
+                : !draft && quick && !quick.allDay && quick.startDate === d
+                  ? {
+                      from: quick.startMinutes,
+                      to: quick.endDate === d ? quick.endMinutes : 1440,
+                    }
+                  : null;
             const segments = onDay(
               shown.filter((i) => !banner(i)),
               d,
@@ -260,7 +270,8 @@ export function TimeGrid(
                   >
                     <strong>{s.item.title}</strong>
                     <time>
-                      {formatTime(s.start)}–{formatTime(s.end)}
+                      {formatTime(s.start)}
+                      <span className="until">–{formatTime(s.end)}</span>
                     </time>
                     {pending?.key === s.item.key && (
                       <span className="sr-only" role="status">
@@ -279,18 +290,18 @@ export function TimeGrid(
                     )}
                   </div>
                 ))}
-                {draft?.date === d && (
+                {ghost && (
                   <div
                     className="block draft"
                     style={{
-                      top: (draft.from / 60) * HOUR,
-                      height: ((draft.to - draft.from) / 60) * HOUR,
+                      top: (ghost.from / 60) * HOUR,
+                      height: ((ghost.to - ghost.from) / 60) * HOUR,
                       left: 2,
                       right: 2,
                     }}
                   >
                     <time>
-                      {formatTime(draft.from)}–{formatTime(draft.to)}
+                      {formatTime(ghost.from)}–{formatTime(ghost.to)}
                     </time>
                   </div>
                 )}

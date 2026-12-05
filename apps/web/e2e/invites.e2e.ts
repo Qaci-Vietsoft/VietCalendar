@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { account, invitePath, pick, shareBusy, week } from './accounts';
+import { editPeeked, newEvent } from './helpers';
 
 test('two accounts propose and agree on a replacement time', async ({
   browser,
@@ -15,7 +16,7 @@ test('two accounts propose and agree on a replacement time', async ({
 
   // The organizer invites a colleague from the directory and an outsider.
   await week(a);
-  await a.getByRole('button', { name: 'Tạo sự kiện', exact: true }).click();
+  await newEvent(a);
   await a.getByLabel('Tiêu đề').fill('Chốt kế hoạch');
   await pick(a, 'Khách mời', guest.email);
   await a.getByRole('combobox', { name: 'Khách mời' }).fill(outsider);
@@ -49,6 +50,7 @@ test('two accounts propose and agree on a replacement time', async ({
 
   // The organizer reads both and applies the proposal.
   await meeting(a).click();
+  await editPeeked(a);
   const responses = a.getByRole('region', { name: 'Phản hồi của khách' });
   await expect(responses).toContainText('Tôi vào trễ 10 phút');
   await responses
@@ -62,7 +64,6 @@ test('two accounts propose and agree on a replacement time', async ({
   await expect(meeting(b)).toHaveAccessibleName(/15:00–16:00/);
   await meeting(b).click();
   await b.getByRole('radio', { name: 'Tham dự', exact: true }).click();
-  await b.getByRole('button', { name: 'Gửi phản hồi' }).click();
   await expect(b.getByText('Đã gửi phản hồi: Tham dự')).toBeVisible();
   await meeting(a).click();
   await expect(a.locator(`[data-attendee="${guest.email}"]`)).toContainText(

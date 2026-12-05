@@ -90,6 +90,7 @@ async function meeting() {
 test('guest editor autocompletes people, groups and outside addresses', async () => {
   await signIn();
   fireEvent.click(await eventNamed('Duyệt thiết kế trang chủ'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Sửa' }));
   const dialog = await screen.findByRole('dialog', { name: 'Sửa sự kiện' });
   const input = within(dialog).getByRole('combobox', { name: 'Khách mời' });
 
@@ -180,21 +181,25 @@ test('a guest proposes from their calendar and the organizer applies it', async 
   fireEvent.click(mine);
   const view = await screen.findByRole('dialog', { name: 'Chi tiết sự kiện' });
   fireEvent.click(
-    within(view).getByRole('button', { name: 'Đề xuất giờ khác' }),
+    await within(view).findByRole('button', { name: 'Đề xuất giờ khác' }),
   );
-  fireEvent.change(within(view).getByLabelText('Từ'), {
+  const propose = await screen.findByRole('dialog', {
+    name: 'Chi tiết sự kiện',
+  });
+  fireEvent.change(within(propose).getByLabelText('Từ'), {
     target: { value: '16:00' },
   });
-  fireEvent.change(within(view).getByLabelText('Đến'), {
+  fireEvent.change(within(propose).getByLabelText('Đến'), {
     target: { value: '17:00' },
   });
-  fireEvent.click(within(view).getByRole('button', { name: 'Gửi đề xuất' }));
-  await within(view).findByText(/Đã gửi đề xuất/);
+  fireEvent.click(within(propose).getByRole('button', { name: 'Gửi đề xuất' }));
+  await within(propose).findByText(/Đã gửi đề xuất/);
   cleanup();
 
   await api.logout();
   await signIn(AN);
   fireEvent.click(await eventNamed('Họp dự án'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Sửa' }));
   const editor = await screen.findByRole('dialog', { name: 'Sửa sự kiện' });
   fireEvent.click(
     await within(editor).findByRole('button', {
@@ -213,6 +218,7 @@ test('a guest proposes from their calendar and the organizer applies it', async 
   await api.logout();
   await signIn(BINH);
   fireEvent.click(await eventNamed('Họp dự án'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
   const again = await screen.findByRole('dialog', {
     name: 'Chi tiết sự kiện',
   });
@@ -230,6 +236,7 @@ test('a guest proposes from their calendar and the organizer applies it', async 
   // The guest reads their own answer and note back.
   fireEvent.click(within(again).getByRole('button', { name: 'Đóng' }));
   fireEvent.click(await eventNamed('Họp dự án'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết' }));
   const later = await screen.findByRole('dialog', {
     name: 'Chi tiết sự kiện',
   });
@@ -264,7 +271,8 @@ test('working hours are validated and saved', async () => {
 
 test('focus and out-of-office blocks open prefilled', async () => {
   await signIn();
-  fireEvent.click(screen.getByRole('button', { name: 'Báo vắng mặt' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Vắng mặt' }));
   const dialog = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
   expect(within(dialog).getByLabelText('Loại')).toHaveProperty(
     'value',

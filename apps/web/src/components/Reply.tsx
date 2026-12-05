@@ -127,9 +127,10 @@ export function ProposeForm(props: {
   when: When;
   timeZone: string;
   onSend: (proposal: Timed) => Promise<unknown>;
+  startOpen?: boolean;
 }) {
   const { when, timeZone } = props;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!props.startOpen);
   const [initial] = useState(() => {
     if (isAllDay(when))
       return { date: when.startDate, from: '09:00', to: '10:00' };

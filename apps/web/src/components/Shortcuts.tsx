@@ -15,13 +15,14 @@ export type Action =
   | 'search'
   | 'tasks'
   | 'notices'
+  | 'undo'
   | 'help';
 
 const KEYS: [Action, string[]][] = [
   ['today', ['t']],
-  ['new', ['n', 'c']],
-  ['prev', ['ArrowLeft', 'k']],
-  ['next', ['ArrowRight', 'j']],
+  ['new', ['c']],
+  ['prev', ['k', 'p', 'ArrowLeft']],
+  ['next', ['j', 'n', 'ArrowRight']],
   ['day', ['d', '1']],
   ['week', ['w', '2']],
   ['month', ['m', '3']],
@@ -30,6 +31,7 @@ const KEYS: [Action, string[]][] = [
   ['search', ['/']],
   ['tasks', ['v']],
   ['notices', ['b']],
+  ['undo', ['z']],
   ['help', ['?']],
 ];
 
@@ -81,6 +83,12 @@ export function ShortcutHelp({ onClose }: { onClose: () => void }) {
             </dd>
           </div>
         ))}
+        <div>
+          <dt>{t('keys.close')}</dt>
+          <dd>
+            <kbd>Esc</kbd>
+          </dd>
+        </div>
       </dl>
       <p className="muted">{t('event.kbdHint')}</p>
     </Modal>

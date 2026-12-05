@@ -31,6 +31,8 @@ export interface ViewProps {
   onChange: (item: Item, delta: Delta) => void;
   onCreate: (draft: Draft) => void;
   onSelectDate: (date: string, view?: 'day') => void;
+  /** The time being typed in the quick-create popover. */
+  ghost?: Draft | null;
 }
 
 export interface Draft {

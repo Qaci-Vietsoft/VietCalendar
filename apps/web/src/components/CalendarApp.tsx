@@ -25,6 +25,7 @@ import { canEdit, isAllDay, isLunar } from '../lib/types';
 import type {
   Calendar,
   Day,
+  EventData,
   EventInput,
   Occurrence,
   Resource,
@@ -56,8 +57,12 @@ import { Scheduler } from './Scheduler';
 import { SchedulesPage } from './SchedulesPage';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
-import { Modal } from './ui';
-import { formatWhen } from '../lib/format';
+import { MiniMonth } from '../views/MiniMonth';
+import type { CreateKind } from './CreateMenu';
+import { EventPopover } from './EventPopover';
+import { Popover } from './Popover';
+import type { Anchor } from './Popover';
+import { QuickCreate } from './QuickCreate';
 
 const VIEWS = ['day', 'week', 'month', 'year', 'agenda'] as const;
 export type View = (typeof VIEWS)[number];
@@ -69,6 +74,8 @@ interface Change {
   before: When;
   edited: EventInput;
   repeatChanged: boolean;
+  /** The stored event before a drag or arrow move, so it can be undone. */
+  previous?: EventInput;
   /** Set when the editor made the change, to reopen it on a refusal. */
   editor?: Editing;
 }
@@ -82,6 +89,31 @@ interface Editing {
   answer?: Occurrence['answer'];
   saved?: EventInput;
   saveError?: string;
+  proposing?: boolean;
+}
+
+interface Peek {
+  occ: Occurrence;
+  anchor: Anchor;
+  color: string;
+  /** Loaded after the popover opens; never offline. */
+  event?: EventData;
+}
+
+/** A delete that waits out the undo window before it is sent. */
+interface Held {
+  id: number;
+  hides: (o: Occurrence) => boolean;
+  timer: ReturnType<typeof setTimeout>;
+  /** `leaving` sends at once: a closing page runs no later tasks. */
+  send: (leaving?: boolean) => void;
+}
+
+const UNDO_MS = 6000;
+
+interface Toast {
+  text: string;
+  undo?: () => void;
 }
 
 function storedView(): View {
@@ -91,7 +123,7 @@ function storedView(): View {
   } catch {
     /* storage can be blocked */
   }
-  return window.matchMedia?.('(max-width: 720px)').matches ? 'month' : 'week';
+  return window.matchMedia?.('(max-width: 720px)').matches ? 'agenda' : 'week';
 }
 
 /** Resource calendars are opt-in, remembered per account on this device. */
@@ -127,6 +159,27 @@ function step(view: View, date: string, direction: number) {
   return addMonths(date, view === 'year' ? 12 * direction : direction);
 }
 
+/** The lunar months a view covers, e.g. "10–11". */
+function lunarMonths(
+  view: View,
+  date: string,
+  days: Map<string, Day>,
+): string | undefined {
+  if (view === 'year') return undefined;
+  const [from, to] =
+    view === 'month'
+      ? [startOfMonth(date), addMonths(startOfMonth(date), 1)]
+      : viewRange(view, date);
+  const names = new Set<string>();
+  for (let d = from; d < to; d = addDays(d, 1)) {
+    const day = days.get(d);
+    if (day) names.add(`${day.lunarMonth}${day.leap ? ' nhuận' : ''}`);
+  }
+  const list = [...names];
+  if (!list.length) return undefined;
+  return list.length > 1 ? `${list[0]}–${list.at(-1)}` : list[0];
+}
+
 function heading(view: View, date: string) {
   const { y, m } = parts(date);
   if (view === 'year') return `Năm ${y}`;
@@ -154,12 +207,35 @@ export function CalendarApp(props: {
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [toast, setToastState] = useState<Toast | null>(null);
+  const setToast = useCallback(
+    (text: string, undo?: () => void) => setToastState({ text, undo }),
+    [],
+  );
+  const [quick, setQuick] = useState<{
+    draft: Draft;
+    input: EventInput;
+    anchor: Anchor;
+  } | null>(null);
+  const [peek, setPeek] = useState<Peek | null>(null);
+  const [jump, setJump] = useState<{ anchor: Anchor; month: string } | null>(
+    null,
+  );
+  const [removed, setRemoved] = useState<Held[]>([]);
+  const held = useRef<Held | null>(null);
+  /** Where the last press landed, for popovers opened by it. */
+  const pointer = useRef({ x: 0, y: 0 });
   const [drawer, setDrawer] = useState(false);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [scoping, setScoping] = useState<
     | { action: 'edit'; change: Change; scopes: Scope[] }
-    | { action: 'delete'; eventId: string; instanceKey: string; date: string }
+    | {
+        action: 'delete';
+        eventId: string;
+        instanceKey: string;
+        date: string;
+        title: string;
+      }
     | null
   >(null);
   const [calendarDialog, setCalendarDialog] = useState<{
@@ -179,8 +255,6 @@ export function CalendarApp(props: {
     const wanted = new URLSearchParams(window.location.search).get('do');
     return wanted === 'tasks' ? 'tasks' : null;
   });
-  /** An occurrence tapped while offline, shown from the saved snapshot. */
-  const [glance, setGlance] = useState<Occurrence | null>(null);
   const inbox = useNotices(api);
   const unread = inbox.notices.filter((n) => !n.read).length;
 
@@ -329,14 +403,34 @@ export function CalendarApp(props: {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 3500);
+    const timer = setTimeout(
+      () => setToastState(null),
+      toast.undo ? UNDO_MS : 3500,
+    );
     return () => clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    const track = (e: PointerEvent) => {
+      pointer.current = { x: e.clientX, y: e.clientY };
+    };
+    // Leaving the page ends the undo window.
+    const leave = () => held.current?.send(true);
+    window.addEventListener('pointerdown', track, true);
+    window.addEventListener('pointerup', track, true);
+    window.addEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('pointerdown', track, true);
+      window.removeEventListener('pointerup', track, true);
+      window.removeEventListener('pagehide', leave);
+    };
+  }, []);
 
   const items = useMemo(() => {
     // A guest who can also see the organizer's calendar gets both copies.
     const rooms = new Set(resources.map((r) => r.calendarId));
-    const copies = [...occurrences].sort(
+    const shown = occurrences.filter((o) => !removed.some((r) => r.hides(o)));
+    const copies = shown.sort(
       (a, b) =>
         Number(rooms.has(b.calendarId)) - Number(rooms.has(a.calendarId)),
     );
@@ -360,7 +454,7 @@ export function CalendarApp(props: {
       // event keeps its element, and keyboard focus, in place after saving.
       return counts.get(o.eventId) === 1 ? { ...item, key: o.eventId } : item;
     });
-  }, [occurrences, calendars, resources, timezone, offline]);
+  }, [occurrences, removed, calendars, resources, timezone, offline]);
 
   const saveSettings = (next: Settings) => {
     const previous = settings;
@@ -401,11 +495,11 @@ export function CalendarApp(props: {
   /** Writes a change; `scope` is meaningful only for a series. */
   async function persist(change: Change, scope: Scope, series: boolean) {
     const { eventId, instanceKey, before, edited, repeatChanged } = change;
+    let master = edited;
     try {
       let body = edited;
       if (series) {
-        const master =
-          scope === 'all' ? toInput(await api.event(eventId)) : edited;
+        if (scope === 'all') master = toInput(await api.event(eventId));
         const newDate = startDateOf(edited.when);
         const newLunarDay =
           isLunar(edited.repeat) && newDate !== startDateOf(before)
@@ -439,11 +533,116 @@ export function CalendarApp(props: {
           ),
         );
       }
-      setToast(t('event.moved', { title: edited.title }));
+      const { previous } = change;
+      // "This and following" splits the series, which no single write undoes.
+      const undo =
+        previous && !(series && scope === 'following')
+          ? () => revert(change, scope, series, master)
+          : undefined;
+      setToast(t('event.moved', { title: edited.title }), undo);
     } catch (e) {
       refused(e, change.editor && { ...change.editor, input: edited });
     }
     reload();
+  }
+
+  /** Writes back what was stored before a move or resize. */
+  function revert(
+    change: Change,
+    scope: Scope,
+    series: boolean,
+    master: EventInput,
+  ) {
+    const { eventId, instanceKey, previous, edited } = change;
+    const body = series && scope === 'all' ? master : previous!;
+    // A moved one-off event now answers to its new start.
+    const { when } = edited;
+    const key = series
+      ? instanceKey
+      : isAllDay(when)
+        ? when.startDate
+        : new Date(when.start).toISOString();
+    setToastState(null);
+    saving.current = saving.current.then(async () => {
+      try {
+        await api.updateEvent(
+          eventId,
+          scope,
+          body,
+          scope === 'all' ? undefined : key,
+        );
+        if (!series) {
+          const back = isAllDay(body.when)
+            ? body.when.startDate
+            : new Date(body.when.start).toISOString();
+          setOccurrences((list) =>
+            list.map((o) =>
+              o.eventId === eventId
+                ? { ...o, instanceKey: back, when: body.when }
+                : o,
+            ),
+          );
+        }
+        setToast(t('event.undone'));
+      } catch (e) {
+        refused(e);
+      }
+      reload();
+    });
+  }
+
+  /** Hides the event at once and deletes it when the undo window closes. */
+  function remove(
+    eventId: string,
+    scope: Scope,
+    instanceKey: string,
+    title: string,
+  ) {
+    held.current?.send();
+    const entry = {
+      id: Date.now() + Math.random(),
+      hides: (o: Occurrence) =>
+        o.eventId === eventId &&
+        (scope === 'all' ||
+          (scope === 'this'
+            ? o.instanceKey === instanceKey
+            : o.instanceKey >= instanceKey)),
+    } as Held;
+    const forget = () => setRemoved((list) => list.filter((x) => x !== entry));
+    entry.send = (leaving) => {
+      clearTimeout(entry.timer);
+      if (held.current === entry) held.current = null;
+      setToastState((now) => (now?.undo === undo ? null : now));
+      const request = () =>
+        api
+          .deleteEvent(
+            eventId,
+            scope,
+            scope === 'all' ? undefined : instanceKey,
+          )
+          .then(
+            () => {
+              setOccurrences((list) => list.filter((o) => !entry.hides(o)));
+              forget();
+              reload();
+            },
+            (e) => {
+              forget();
+              fail(e);
+            },
+          );
+      saving.current = leaving ? request() : saving.current.then(request);
+    };
+    const undo = () => {
+      clearTimeout(entry.timer);
+      held.current = null;
+      forget();
+      setToast(t('event.undone'));
+    };
+    entry.timer = setTimeout(entry.send, UNDO_MS);
+    held.current = entry;
+    setRemoved((list) => [...list, entry]);
+    setToast(t('event.deleted', { title: title || t('event.untitled') }), undo);
   }
 
   /** Keeps the form when a save is refused, e.g. the room was just taken. */
@@ -476,6 +675,7 @@ export function CalendarApp(props: {
       list.map((o) => (o === item.occ ? { ...o, when: after } : o)),
     );
     saving.current = saving.current.then(() => change(item, delta));
+    setPeek(null);
   }
 
   async function change(item: Item, delta: Delta) {
@@ -487,6 +687,7 @@ export function CalendarApp(props: {
           eventId,
           instanceKey,
           before: event.when,
+          previous: toInput(event),
           edited: {
             ...toInput(event),
             when: applyDelta(event.when, delta, timezone),
@@ -501,62 +702,125 @@ export function CalendarApp(props: {
     }
   }
 
+  const pointAnchor = (): Anchor => {
+    const { x, y } = pointer.current;
+    return { left: x, right: x, top: y - 20, bottom: y + 20 };
+  };
+
   async function onOpen(item: Item) {
     const { eventId, instanceKey, calendarId } = item.occ;
-    if (offline) return setGlance(item.occ);
     const calendar = calendars.find((c) => c.id === calendarId);
     const { answer } = item.occ;
-    if (calendar?.effectiveRole === 'busy' && !answer)
+    if (!offline && calendar?.effectiveRole === 'busy' && !answer)
       return setToast(t('event.hidden'));
+    const chip = document.querySelector(`[data-key="${item.key}"]`);
+    const anchor = chip?.getBoundingClientRect() ?? pointAnchor();
+    const opened: Peek = { occ: item.occ, anchor, color: item.color };
+    setQuick(null);
+    setPeek(opened);
+    if (offline) return;
     try {
       await saving.current;
       const event = await loadEvent(eventId, instanceKey);
-      setEditing({
-        input: toInput(event),
-        target: { eventId, instanceKey, before: event.when },
-        // A guest reads the event from a calendar they may not be able to edit.
-        readOnly: !canEdit(
-          answer ? calendars.find((c) => c.id === event.calendarId) : calendar,
-        ),
-        answer,
-      });
+      setPeek((now) => (now === opened ? { ...opened, event } : now));
     } catch (e) {
+      setPeek(null);
       fail(e);
     }
   }
 
-  function onCreate(draft: Draft, preset: Partial<EventInput> = {}) {
-    if (offline) return setToast(t('offline.readOnly'));
+  /** A guest reads the event from a calendar they may not be able to edit. */
+  const writableEvent = (occ: Occurrence, event: EventData) =>
+    canEdit(
+      calendars.find(
+        (c) => c.id === (occ.answer ? event.calendarId : occ.calendarId),
+      ),
+    );
+
+  function openEditor(from: Peek, proposing = false) {
+    const { occ, event } = from;
+    if (!event) return;
+    setPeek(null);
+    setEditing({
+      input: toInput(event),
+      target: {
+        eventId: occ.eventId,
+        instanceKey: occ.instanceKey,
+        before: event.when,
+      },
+      readOnly: !writableEvent(occ, event),
+      answer: occ.answer,
+      proposing,
+    });
+  }
+
+  function deletePeeked({ occ, event }: Peek) {
+    if (!event) return;
+    setPeek(null);
+    if (event.repeat)
+      return setScoping({
+        action: 'delete',
+        eventId: occ.eventId,
+        instanceKey: occ.instanceKey,
+        date: startDateOf(event.when),
+        title: event.title,
+      });
+    remove(occ.eventId, 'all', occ.instanceKey, event.title);
+  }
+
+  /** The event a draft would become on the first calendar one may write. */
+  function drafted(
+    draft: Draft,
+    preset: Partial<EventInput> = {},
+  ): EventInput | undefined {
+    if (offline) {
+      setToast(t('offline.readOnly'));
+      return;
+    }
     const writable = personal.filter(canEdit);
     const calendar =
       writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
     if (!calendar) return;
     const at = (d: string, minutes: number) =>
       isoInZone(instantAt(d, minutes, timezone), timezone);
-    setEditing({
-      readOnly: false,
-      input: {
-        calendarId: calendar.id,
-        title: '',
-        when: draft.allDay
-          ? {
-              startDate: draft.startDate,
-              endDate: addDays(draft.endDate, 1),
-              timezone,
-            }
-          : {
-              start: at(draft.startDate, draft.startMinutes),
-              end: at(draft.endDate, draft.endMinutes),
-              timezone,
-            },
-        kind: 'event',
-        busy: true,
-        guests: [],
-        resourceIds: [],
-        reminders: [],
-        ...preset,
-      },
-    });
+    return {
+      calendarId: calendar.id,
+      title: '',
+      when: draft.allDay
+        ? {
+            startDate: draft.startDate,
+            endDate: addDays(draft.endDate, 1),
+            timezone,
+          }
+        : {
+            start: at(draft.startDate, draft.startMinutes),
+            end: at(draft.endDate, draft.endMinutes),
+            timezone,
+          },
+      kind: 'event',
+      busy: true,
+      guests: [],
+      resourceIds: [],
+      reminders: [],
+      ...preset,
+    };
+  }
+
+  /** The full editor. */
+  function onCreate(draft: Draft, preset?: Partial<EventInput>) {
+    const input = drafted(draft, preset);
+    if (!input) return;
+    setQuick(null);
+    setPeek(null);
+    setEditing({ readOnly: false, input });
+  }
+
+  /** The popover for a slot picked on a grid. */
+  function onQuick(draft: Draft) {
+    const input = drafted(draft);
+    if (!input) return;
+    setPeek(null);
+    setQuick({ draft, input, anchor: pointAnchor() });
   }
 
   const createNow = (preset?: Partial<EventInput>, allDay = false) =>
@@ -594,7 +858,6 @@ export function CalendarApp(props: {
 
   function onDelete() {
     const { target, input } = editing!;
-    if (!input.repeat && !confirm(t('event.confirmDelete'))) return;
     setEditing(null);
     if (input.repeat)
       setScoping({
@@ -602,8 +865,9 @@ export function CalendarApp(props: {
         eventId: target!.eventId,
         instanceKey: target!.instanceKey,
         date: startDateOf(target!.before),
+        title: input.title,
       });
-    else api.deleteEvent(target!.eventId, 'all').then(reload, fail);
+    else remove(target!.eventId, 'all', target!.instanceKey, input.title);
   }
 
   /** Shows an event found by search or named by a notification. */
@@ -638,6 +902,7 @@ export function CalendarApp(props: {
     if (action === 'help') return setPanel('keys');
     if (action === 'search' || action === 'tasks' || action === 'notices')
       return setPanel(action);
+    if (action === 'undo') return toast?.undo?.();
     setPage('calendar');
     if (action === 'today') setDate('');
     else if (action === 'new') createNow();
@@ -646,6 +911,15 @@ export function CalendarApp(props: {
     else setView(action);
   };
   useShortcuts(act);
+
+  const create = (kind: CreateKind) => {
+    setDrawer(false);
+    if (kind === 'task') return setPanel('tasks');
+    if (kind === 'appointment') return setPage('schedules');
+    setPage('calendar');
+    if (kind === 'event') return createNow();
+    createNow({ kind, title: t(`event.kind.${kind}`) }, kind === 'outOfOffice');
+  };
 
   // The manifest's "new event" shortcut.
   const launched = useRef(false);
@@ -706,13 +980,15 @@ export function CalendarApp(props: {
     days,
     onOpen: (item) => void onOpen(item),
     onChange,
-    onCreate: (draft) => onCreate(draft),
+    onCreate: onQuick,
+    ghost: quick?.draft,
     onSelectDate: (d, next) => {
       setDate(d);
       if (next) setView(next);
     },
   };
   const lunarYear = days.get(date)?.lunarYear;
+  const months = lunarMonths(view, date, days);
 
   return (
     <div className="app">
@@ -736,6 +1012,7 @@ export function CalendarApp(props: {
               <button
                 type="button"
                 className="ghost"
+                title={`${t('nav.today')} (T)`}
                 onClick={() => setDate('')}
               >
                 {t('nav.today')}
@@ -744,6 +1021,7 @@ export function CalendarApp(props: {
                 type="button"
                 className="icon-btn"
                 aria-label={t('nav.prev')}
+                title={`${t('nav.prev')} (K)`}
                 onClick={() => setDate(step(view, date, -1))}
               >
                 ‹
@@ -752,13 +1030,36 @@ export function CalendarApp(props: {
                 type="button"
                 className="icon-btn"
                 aria-label={t('nav.next')}
+                title={`${t('nav.next')} (J)`}
                 onClick={() => setDate(step(view, date, 1))}
               >
                 ›
               </button>
               <div className="heading">
                 <h1>{heading(view, date)}</h1>
-                {lunarYear && <small>{canChiYear(lunarYear)}</small>}
+                {lunarYear && (
+                  <small>
+                    {months && t('lunar.month', { months })}
+                    <span className={months ? 'era' : undefined}>
+                      {months && ' · '}
+                      {canChiYear(lunarYear)}
+                    </span>
+                  </small>
+                )}
+                <button
+                  type="button"
+                  className="jump"
+                  aria-label={t('nav.jump')}
+                  title={t('nav.jump')}
+                  onClick={(e) =>
+                    setJump({
+                      anchor: e.currentTarget.getBoundingClientRect(),
+                      month: date,
+                    })
+                  }
+                >
+                  ▾
+                </button>
               </div>
             </div>
             <div
@@ -772,6 +1073,7 @@ export function CalendarApp(props: {
                   role="tab"
                   key={v}
                   aria-selected={v === view}
+                  title={`${t(`view.${v}`)} (${v[0]!.toUpperCase()})`}
                   onClick={() => setView(v)}
                 >
                   {t(`view.${v}`)}
@@ -841,17 +1143,7 @@ export function CalendarApp(props: {
             });
           }}
           onEditCalendar={(calendar) => setCalendarDialog({ calendar })}
-          onCreate={() => {
-            setDrawer(false);
-            createNow();
-          }}
-          onBlockTime={(kind) => {
-            setDrawer(false);
-            createNow(
-              { kind, title: t(`event.kind.${kind}`) },
-              kind === 'outOfOffice',
-            );
-          }}
+          onCreate={create}
           offline={offline}
           onTool={(tool) => {
             setDrawer(false);
@@ -920,15 +1212,108 @@ export function CalendarApp(props: {
           type="button"
           className="fab"
           aria-label={t('event.new')}
-          onClick={() => createNow()}
+          onClick={() =>
+            // A bottom sheet first; the full editor is one tap further.
+            onQuick({
+              startDate: date,
+              endDate: date,
+              allDay: false,
+              startMinutes: 540,
+              endMinutes: 600,
+            })
+          }
         >
           ＋
         </button>
       )}
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          {toast.text}
+          {toast.undo && (
+            <button type="button" onClick={toast.undo}>
+              {t('event.undo')}
+            </button>
+          )}
         </div>
+      )}
+      {quick && (
+        <QuickCreate
+          key={JSON.stringify(quick.draft)}
+          anchor={quick.anchor}
+          initial={quick.input}
+          calendars={personal.filter(canEdit)}
+          timeZone={timezone}
+          day={days.get(quick.draft.startDate)}
+          onSave={(input) => {
+            setQuick(null);
+            api
+              .createEvent(input)
+              .then(reload, (e) => refused(e, { readOnly: false, input }));
+          }}
+          onMore={(input) => {
+            setQuick(null);
+            setEditing({ readOnly: false, input });
+          }}
+          onClose={() => setQuick(null)}
+        />
+      )}
+      {peek && (
+        <EventPopover
+          key={`${peek.occ.eventId}|${peek.occ.instanceKey}`}
+          api={api}
+          anchor={peek.anchor}
+          occurrence={peek.occ}
+          event={peek.event}
+          color={peek.color}
+          calendarName={
+            calendars.find((c) => c.id === peek.occ.calendarId)?.name
+          }
+          timeZone={timezone}
+          day={days.get(startDateOf(peek.occ.when))}
+          resources={resources}
+          canEdit={!!peek.event && writableEvent(peek.occ, peek.event)}
+          offline={offline}
+          onReplied={reload}
+          onEdit={() => openEditor(peek)}
+          onPropose={() => openEditor(peek, true)}
+          onDelete={() => deletePeeked(peek)}
+          onClose={() => setPeek(null)}
+        />
+      )}
+      {jump && (
+        <Popover
+          label={t('nav.jump')}
+          anchor={{ ...jump.anchor, left: 0, right: 0, top: 56 }}
+          onClose={() => setJump(null)}
+          className="date-jump"
+        >
+          <div className="mini-nav">
+            {([-1, 1] as const).map((by) => (
+              <button
+                type="button"
+                className="icon-btn"
+                key={by}
+                aria-label={`${t(by < 0 ? 'nav.prev' : 'nav.next')} – tháng`}
+                onClick={() =>
+                  setJump({ ...jump, month: addMonths(jump.month, by) })
+                }
+              >
+                {by < 0 ? '‹' : '›'}
+              </button>
+            ))}
+          </div>
+          <MiniMonth
+            title={`Tháng ${parts(jump.month).m}/${parts(jump.month).y}`}
+            month={jump.month}
+            selected={date}
+            today={today}
+            days={days}
+            onSelect={(d) => {
+              setDate(d);
+              setJump(null);
+            }}
+          />
+        </Popover>
       )}
 
       {/* A panel shows the same items; the cards would only cover it. */}
@@ -1005,16 +1390,6 @@ export function CalendarApp(props: {
         />
       )}
       {panel === 'keys' && <ShortcutHelp onClose={() => setPanel(null)} />}
-      {glance && (
-        <Modal title={t('event.view')} onClose={() => setGlance(null)}>
-          <h3>{glance.title || t('event.untitled')}</h3>
-          <p>{formatWhen(glance.when, timezone)}</p>
-          <p className="muted">
-            {calendars.find((c) => c.id === glance.calendarId)?.name}
-          </p>
-          <p className="notice">{t('offline.readOnly')}</p>
-        </Modal>
-      )}
       {editing && (
         <EventEditor
           api={api}
@@ -1024,6 +1399,7 @@ export function CalendarApp(props: {
           eventId={editing.target?.eventId}
           readOnly={editing.readOnly}
           answer={editing.answer}
+          proposing={editing.proposing}
           onReplied={reload}
           calendars={personal}
           resources={resources}
@@ -1081,13 +1457,8 @@ export function CalendarApp(props: {
           date={scoping.date}
           onPick={(scope) => {
             setScoping(null);
-            api
-              .deleteEvent(
-                scoping.eventId,
-                scope,
-                scope === 'all' ? undefined : scoping.instanceKey,
-              )
-              .then(reload, fail);
+            const { eventId, instanceKey, title } = scoping;
+            remove(eventId, scope, instanceKey, title);
           }}
           onClose={() => setScoping(null)}
         />
@@ -1111,7 +1482,13 @@ export function CalendarApp(props: {
           settings={settings}
           onChange={saveSettings}
           onAdjusted={reload}
-          onLogout={() => void api.logout().then(props.onLogout, fail)}
+          onLogout={() => {
+            // Anything still waiting for undo is sent while signed in.
+            held.current?.send();
+            void saving.current.then(() =>
+              api.logout().then(props.onLogout, fail),
+            );
+          }}
           onClose={() => setSettingsOpen(false)}
         />
       )}

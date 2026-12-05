@@ -122,3 +122,17 @@ export async function refetch(page: Page) {
   // The page's clock is faked, so wait from the test side for React to render.
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
+
+/** The full editor, from the "+ Tạo" menu. */
+export async function newEvent(page: Page) {
+  await page.getByRole('button', { name: 'Tạo', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Sự kiện' }).click();
+}
+
+/** From the quick popover on to the full editor. */
+export const moreOptions = (page: Page) =>
+  page.getByRole('button', { name: 'Thêm tùy chọn' }).click();
+
+/** From the event popover on to the editor. */
+export const editPeeked = (page: Page) =>
+  page.getByRole('button', { name: 'Sửa', exact: true }).click();

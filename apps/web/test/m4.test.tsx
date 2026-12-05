@@ -66,6 +66,9 @@ test('keyboard shortcuts move around and stay out of text fields', async () => {
   expect(title()).toBe('Tháng 12, 2026');
   fireEvent.click(within(help).getByRole('button', { name: 'Đóng' }));
   key('n');
+  expect(title()).toBe('Tháng 1, 2027');
+  key('p');
+  key('c');
   const editor = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
   fireEvent.keyDown(within(editor).getByLabelText('Tiêu đề'), { key: 'd' });
   expect(title()).toBe('Tháng 12, 2026');
@@ -137,7 +140,7 @@ test('offline shows the saved calendar read-only', async () => {
     expect(node).not.toBeNull();
     return node!;
   });
-  expect(screen.queryByRole('button', { name: 'Tạo sự kiện' })).toHaveProperty(
+  expect(screen.queryByRole('button', { name: 'Tạo' })).toHaveProperty(
     'disabled',
     true,
   );

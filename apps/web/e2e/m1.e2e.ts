@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
-import { NOW, signIn } from './helpers';
+import { NOW, editPeeked, moreOptions, signIn } from './helpers';
 
 const password = 'VietCalendarDemo';
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -16,11 +16,13 @@ test('New York series displays in Vietnam time across both DST changes', async (
   await page
     .getByRole('button', { name: 'Tạo sự kiện ngày 15/12/2026' })
     .click();
+  await moreOptions(page);
   await page.getByLabel('Tiêu đề').fill('DST New York');
   await page.getByLabel('Bắt đầu', { exact: true }).fill('07/03/2026');
   await page.getByLabel('Kết thúc', { exact: true }).fill('07/03/2026');
   await page.getByLabel('Giờ Bắt đầu').fill('09:00');
   await page.getByLabel('Giờ Kết thúc').fill('10:00');
+  await page.getByRole('button', { name: 'Đổi múi giờ' }).click();
   await page
     .getByRole('combobox', { name: 'Múi giờ', exact: true })
     .selectOption('America/New_York');
@@ -43,6 +45,7 @@ test('New York series displays in Vietnam time across both DST changes', async (
 
   // The editor keeps the wall time in the event's own zone.
   await on(page, '2026-03-08', 'DST New York').click();
+  await editPeeked(page);
   await expect(page.getByLabel('Giờ Bắt đầu')).toHaveValue('09:00');
   await expect(
     page.getByRole('combobox', { name: 'Múi giờ', exact: true }),
@@ -107,6 +110,7 @@ test('Monday-first weeks and dd/mm/yyyy dates', async ({ page }) => {
   await page
     .getByRole('button', { name: 'Tạo sự kiện ngày 15/12/2026' })
     .click();
+  await moreOptions(page);
   const start = page.getByLabel('Bắt đầu', { exact: true });
   await expect(start).toHaveValue('15/12/2026');
   // A month-first date is rejected rather than silently swapped.
@@ -268,7 +272,10 @@ async function fits(page: Page, selector: string) {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(width);
-  for (const element of await page.locator(selector).all()) {
+  for (const element of await page
+    .locator(selector)
+    .filter({ visible: true })
+    .all()) {
     const box = (await element.boundingBox())!;
     expect(box.x, selector).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width, selector).toBeLessThanOrEqual(width + 0.5);
@@ -292,6 +299,8 @@ test('month, week and editor on a phone @mobile', async ({ page }, info) => {
   await shot('week');
 
   await page.locator('.fab').tap();
+  await shot('quick');
+  await page.getByRole('button', { name: 'Thêm tùy chọn' }).tap();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByLabel('Bắt đầu', { exact: true })).toHaveValue(
@@ -313,6 +322,7 @@ test('month, week and editor on a phone @mobile', async ({ page }, info) => {
   await expect(event).toHaveAccessibleName(/04\/12\/2026, 19:00–20:00/);
   // The lower part of the block is covered by the bug below.
   await event.tap({ position: { x: 20, y: 8 } });
+  await page.getByRole('button', { name: 'Sửa', exact: true }).tap();
   await expect(page.getByLabel('Tiêu đề')).toHaveValue('Trên điện thoại');
 });
 

@@ -28,6 +28,7 @@ for (const [size, use] of Object.entries(sizes))
           animations: 'disabled',
         });
       await signIn(page, 'Tuần');
+      await page.locator('[data-event="Demo sprint"]').first().waitFor();
       await shot('week');
       for (const [tab, name] of [
         ['Tháng', 'month'],
@@ -46,9 +47,38 @@ for (const [size, use] of Object.entries(sizes))
         .filter({ visible: true })
         .last()
         .click();
+      await page.getByRole('button', { name: 'Thêm tùy chọn' }).click();
       await page.getByLabel('Tiêu đề').fill('Giỗ bà ngoại');
       await page.getByLabel('Lặp lại').selectOption('lunarYearly');
       await page.waitForTimeout(250);
       await shot('editor');
+      await page.keyboard.press('Escape');
+
+      // The new interactions, on the week view.
+      await page.getByRole('tab', { name: 'Tuần' }).click();
+      if (size === 'mobile') {
+        await page.getByRole('button', { name: 'Mở bảng lịch' }).click();
+      }
+      await page.getByRole('button', { name: 'Tạo', exact: true }).click();
+      await page.waitForTimeout(300);
+      await shot('create-menu');
+      await page.keyboard.press('Escape');
+      if (size === 'mobile') await page.keyboard.press('Escape');
+      await page.getByRole('tab', { name: 'Ngày' }).click();
+      if (size === 'mobile') await page.locator('.fab').click();
+      else {
+        const box = (await page.locator('.day-col').boundingBox())!;
+        await page.mouse.click(box.x + box.width / 3, box.y + 8 * 48 + 2);
+      }
+      await page.getByLabel('Tiêu đề').fill('Cà phê với Chi');
+      await shot('quick-create');
+      await page.keyboard.press('Escape');
+      await page.locator('[data-event="Demo sprint"]').click();
+      const peek = page.getByRole('dialog', { name: 'Chi tiết sự kiện' });
+      await peek.getByRole('button', { name: 'Sửa' }).waitFor();
+      await shot('popover');
+      await peek.getByRole('button', { name: 'Xóa' }).click();
+      await page.getByRole('button', { name: 'Hoàn tác' }).waitFor();
+      await shot('undo');
       await context.close();
     });

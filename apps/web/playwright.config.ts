@@ -14,6 +14,7 @@ export default defineConfig({
     'booking.e2e.ts',
     'offline.e2e.ts',
     'm4.e2e.ts',
+    'ux.e2e.ts',
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

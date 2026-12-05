@@ -106,6 +106,8 @@ export function EventEditor(props: {
   readOnly: boolean;
   /** Present when the viewer is a guest. */
   answer?: Answer;
+  /** Opened to suggest another time. */
+  proposing?: boolean;
   onReplied: () => void;
   /** Lunar date of a civil date, from the almanac. */
   lunarOf: (date: string) => Promise<Day | undefined>;
@@ -140,6 +142,13 @@ export function EventEditor(props: {
   );
   const [repeatTouched, setRepeatTouched] = useState(false);
   const [error, setError] = useState(props.saveError ?? '');
+  // Optional rows stay folded until they hold something or are asked for.
+  const [rows, setRows] = useState(() => ({
+    zone: initial.when.timezone !== props.timeZone,
+    location: !!initial.location,
+    description: !!initial.description,
+    kind: initial.kind !== 'event' || !initial.busy,
+  }));
   const set = (patch: Partial<typeof form>) =>
     setForm((f) => ({ ...f, ...patch }));
   const lunar =
@@ -289,6 +298,7 @@ export function EventEditor(props: {
           readOnly ? 'event.view' : existing ? 'event.edit' : 'event.new',
         )}
         onClose={props.onClose}
+        className="editor"
       >
         {invited && props.eventId && (
           <section className="field invitee">
@@ -302,13 +312,23 @@ export function EventEditor(props: {
               onReplied={props.onReplied}
             />
             <ProposeForm
+              startOpen={props.proposing}
               when={initial.when}
               timeZone={props.timeZone}
               onSend={(proposal) => api.propose(props.eventId!, proposal)}
             />
           </section>
         )}
-        <form onSubmit={submit} noValidate>
+        <form
+          onSubmit={submit}
+          noValidate
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              e.currentTarget.requestSubmit();
+            }
+          }}
+        >
           {readOnly && !invited && (
             <p className="notice">{t('event.readOnly')}</p>
           )}
@@ -382,59 +402,7 @@ export function EventEditor(props: {
                 </label>
               )}
             </div>
-            <GuestPicker
-              label={t('guest.title')}
-              placeholder={t('guest.placeholder')}
-              value={form.guests}
-              onChange={(guests) => set({ guests })}
-              directory={directory}
-              ownEmail={user.email}
-              allowEmail
-              disabled={readOnly}
-            />
-            {!readOnly && (
-              <button
-                type="button"
-                className="ghost small start"
-                onClick={() => setScheduling(true)}
-              >
-                {t('schedule.title')}
-              </button>
-            )}
-
-            {(props.resources.length > 0 || form.resourceIds.length > 0) && (
-              <RoomPicker
-                api={api}
-                resources={props.resources}
-                value={form.resourceIds}
-                onChange={(resourceIds) => {
-                  setError('');
-                  set({ resourceIds });
-                }}
-                when={span()}
-                repeat={
-                  repeatTouched ? fromForm(repeat, form.allDay) : initial.repeat
-                }
-                held={held}
-                disabled={readOnly}
-              />
-            )}
-            <div className="pair">
-              {writable.some((c) => c.id === form.calendarId) && (
-                <label className="field">
-                  <span>{t('event.calendar')}</span>
-                  <select
-                    value={form.calendarId}
-                    onChange={(e) => set({ calendarId: e.target.value })}
-                  >
-                    {writable.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
+            {rows.zone && (
               <label className="field zone">
                 <span>{t('event.timezone')}</span>
                 <select
@@ -447,8 +415,7 @@ export function EventEditor(props: {
                   ))}
                 </select>
               </label>
-            </div>
-
+            )}
             <label className="field">
               <span>{t('repeat.title')}</span>
               <select
@@ -546,102 +513,191 @@ export function EventEditor(props: {
               </div>
             )}
 
-            <div className="field">
-              <span>{t('reminder.title')}</span>
-              {form.reminders.map((r, i) => (
-                <div className="reminder" key={i}>
-                  <input
-                    type="number"
-                    min={0}
-                    aria-label={t('reminder.minutes')}
-                    value={r.minutesBefore}
-                    onChange={(e) =>
-                      setReminder(i, { minutesBefore: Number(e.target.value) })
-                    }
-                  />
-                  <em>{t('reminder.before')}</em>
-                  <select
-                    aria-label={t('reminder.channel')}
-                    value={r.channel}
-                    onChange={(e) =>
-                      setReminder(i, {
-                        channel: e.target.value as Reminder['channel'],
-                      })
-                    }
-                  >
-                    <option value="inApp">{t('reminder.inApp')}</option>
-                    <option value="email">{t('reminder.email')}</option>
-                  </select>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t('reminder.remove')}
-                    onClick={() =>
-                      set({
-                        reminders: form.reminders.filter((_, j) => j !== i),
-                      })
-                    }
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-              <button
-                type="button"
-                className="ghost small"
-                onClick={() =>
-                  set({
-                    reminders: [
-                      ...form.reminders,
-                      { channel: 'inApp', minutesBefore: 10 },
-                    ],
-                  })
-                }
-              >
-                + {t('reminder.add')}
-              </button>
-            </div>
+            <div className="group">
+              <GuestPicker
+                label={t('guest.title')}
+                placeholder={t('guest.placeholder')}
+                value={form.guests}
+                onChange={(guests) => set({ guests })}
+                directory={directory}
+                ownEmail={user.email}
+                allowEmail
+                disabled={readOnly}
+              />
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="ghost small start"
+                  onClick={() => setScheduling(true)}
+                >
+                  {t('schedule.title')}
+                </button>
+              )}
 
-            <label className="field">
-              <span>{t('event.location')}</span>
-              <input
-                value={form.location}
-                onChange={(e) => set({ location: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              <span>{t('event.description')}</span>
-              <textarea
-                rows={3}
-                value={form.description}
-                onChange={(e) => set({ description: e.target.value })}
-              />
-            </label>
-            <div className="pair">
-              <label className="field">
-                <span>{t('event.kind')}</span>
-                <select
-                  value={form.kind}
-                  onChange={(e) =>
-                    set({ kind: e.target.value as EventInput['kind'] })
+              {(props.resources.length > 0 || form.resourceIds.length > 0) && (
+                <RoomPicker
+                  api={api}
+                  resources={props.resources}
+                  value={form.resourceIds}
+                  onChange={(resourceIds) => {
+                    setError('');
+                    set({ resourceIds });
+                  }}
+                  when={span()}
+                  repeat={
+                    repeatTouched
+                      ? fromForm(repeat, form.allDay)
+                      : initial.repeat
+                  }
+                  held={held}
+                  disabled={readOnly}
+                />
+              )}
+            </div>
+            <div className="group">
+              {rows.location && (
+                <label className="field">
+                  <span>{t('event.location')}</span>
+                  <input
+                    value={form.location}
+                    onChange={(e) => set({ location: e.target.value })}
+                  />
+                </label>
+              )}
+              {rows.description && (
+                <label className="field">
+                  <span>{t('event.description')}</span>
+                  <textarea
+                    rows={3}
+                    value={form.description}
+                    onChange={(e) => set({ description: e.target.value })}
+                  />
+                </label>
+              )}
+              {writable.some((c) => c.id === form.calendarId) && (
+                <label className="field">
+                  <span>{t('event.calendar')}</span>
+                  <select
+                    value={form.calendarId}
+                    onChange={(e) => set({ calendarId: e.target.value })}
+                  >
+                    {writable.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <div className="field">
+                <span>{t('reminder.title')}</span>
+                {form.reminders.map((r, i) => (
+                  <div className="reminder" key={i}>
+                    <input
+                      type="number"
+                      min={0}
+                      aria-label={t('reminder.minutes')}
+                      value={r.minutesBefore}
+                      onChange={(e) =>
+                        setReminder(i, {
+                          minutesBefore: Number(e.target.value),
+                        })
+                      }
+                    />
+                    <em>{t('reminder.before')}</em>
+                    <select
+                      aria-label={t('reminder.channel')}
+                      value={r.channel}
+                      onChange={(e) =>
+                        setReminder(i, {
+                          channel: e.target.value as Reminder['channel'],
+                        })
+                      }
+                    >
+                      <option value="inApp">{t('reminder.inApp')}</option>
+                      <option value="email">{t('reminder.email')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t('reminder.remove')}
+                      onClick={() =>
+                        set({
+                          reminders: form.reminders.filter((_, j) => j !== i),
+                        })
+                      }
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="ghost small"
+                  onClick={() =>
+                    set({
+                      reminders: [
+                        ...form.reminders,
+                        { channel: 'inApp', minutesBefore: 10 },
+                      ],
+                    })
                   }
                 >
-                  {(['event', 'focus', 'outOfOffice'] as const).map((k) => (
-                    <option key={k} value={k}>
-                      {t(`event.kind.${k}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="choice">
-                <input
-                  type="checkbox"
-                  checked={form.busy || form.kind === 'outOfOffice'}
-                  disabled={form.kind === 'outOfOffice'}
-                  onChange={(e) => set({ busy: e.target.checked })}
-                />
-                {t('event.busy')}
-              </label>
+                  + {t('reminder.add')}
+                </button>
+              </div>
+
+              {rows.kind && (
+                <div className="pair">
+                  <label className="field">
+                    <span>{t('event.kind')}</span>
+                    <select
+                      value={form.kind}
+                      onChange={(e) =>
+                        set({ kind: e.target.value as EventInput['kind'] })
+                      }
+                    >
+                      {(['event', 'focus', 'outOfOffice'] as const).map((k) => (
+                        <option key={k} value={k}>
+                          {t(`event.kind.${k}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="choice">
+                    <input
+                      type="checkbox"
+                      checked={form.busy || form.kind === 'outOfOffice'}
+                      disabled={form.kind === 'outOfOffice'}
+                      onChange={(e) => set({ busy: e.target.checked })}
+                    />
+                    {t('event.busy')}
+                  </label>
+                </div>
+              )}
+              {!readOnly && (
+                <div className="add-rows">
+                  {(
+                    [
+                      ['location', 'event.addLocation'],
+                      ['description', 'event.addDescription'],
+                      ['zone', 'event.addZone'],
+                      ['kind', 'event.addKind'],
+                    ] as const
+                  )
+                    .filter(([key]) => !rows[key])
+                    .map(([key, label]) => (
+                      <button
+                        type="button"
+                        className="ghost small"
+                        key={key}
+                        onClick={() => setRows({ ...rows, [key]: true })}
+                      >
+                        + {t(label)}
+                      </button>
+                    ))}
+                </div>
+              )}
             </div>
           </fieldset>
           {applied && (

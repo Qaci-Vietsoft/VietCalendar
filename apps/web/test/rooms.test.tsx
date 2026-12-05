@@ -52,7 +52,8 @@ async function signIn() {
   );
 }
 const newEvent = async () => {
-  fireEvent.click(screen.getAllByRole('button', { name: 'Tạo sự kiện' })[0]!);
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Sự kiện' }));
   return screen.findByRole('dialog', { name: 'Tạo sự kiện' });
 };
 

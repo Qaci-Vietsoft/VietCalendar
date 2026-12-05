@@ -1,6 +1,6 @@
 # Frontend handoff (apps/web)
 
-State of `main` after M4 (#13). Product rules: `docs/spec.md`, `docs/architecture.md`. Wire types: `docs/api-contract.yaml`. PR #14 (open when this was written) holds a UI/UX gap study against Google Calendar, the input to the overhaul.
+State of `apps/web` after the UI/UX overhaul (on top of M4, #13). Product rules: `docs/spec.md`, `docs/architecture.md`. Wire types: `docs/api-contract.yaml`. `docs/gap-google-calendar.md` (#14) is the study the overhaul followed.
 
 ## Stack and layout
 
@@ -23,7 +23,7 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 
 ## State and data flow
 
-- `CalendarApp.tsx` (~1100 lines) owns almost all signed-in state: settings, calendars, resources, view, date, occurrences, almanac days, dialogs, panels. It is the first thing to split in an overhaul.
+- `CalendarApp.tsx` (~1500 lines) owns almost all signed-in state: settings, calendars, resources, view, date, occurrences, almanac days, dialogs, panels. It is still the first thing to split (the overhaul did not).
 - Reads are `useEffect`s keyed on range, visible calendar ids and a `version` counter. After a write call `reload()` (bumps `version`).
 - `Sidebar` and views are mostly presentational; dialogs and panels fetch their own data through the `api` prop.
 - Writes from calendar gestures are queued on the `saving` ref so each gesture reads what the previous one stored.
@@ -37,6 +37,10 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 | --- | --- |
 | `EventEditor` | Create, edit, view. Hosts `GuestPicker`, `RoomPicker`, `Responses` (organizer), `MyReply` and `ProposeForm` (guest), `Scheduler` |
 | `ScopeDialog` | this / following / all |
+| `CreateMenu` | The sidebar "+ Tạo" button and its five kinds |
+| `QuickCreate` | Popover for a slot picked on a grid or with the phone "+" |
+| `EventPopover` | Details, one-click RSVP, edit and delete for a clicked event; also the offline view |
+| `Popover` | Anchored non-modal dialog; a bottom sheet at ≤720px |
 | `ui.tsx` | `Modal` (focus trap, Escape; `wide`, `className="panel"` for side sheets), `DateInput` (dd/mm/yyyy) |
 | `useDrag` | Mouse drag; touch needs a long press so swipes still scroll |
 | `GuestPicker` + `useDirectory` | Combobox over groups, departments, contacts, people; one entry per address |
@@ -59,7 +63,25 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Phone (≤720px): search, tasks and inbox are a bottom tab bar; panels are bottom sheets; sidebar is a drawer (≤1100px).
 - Invited events show in the guest's own calendar with `answer`; guests answer, they do not move them.
 
+## Overhaul behaviour worth knowing
+
+- Grids call `onCreate` which opens `QuickCreate`; the menu and `c` open the full editor.
+- Delete is **deferred**: the event is hidden and `DELETE` is sent after 6 s, on the next delete, at logout or on `pagehide` (`keepalive`). No API change, and undo loses no guests or replies. A crash or lost network inside the window keeps the event.
+- Move/resize undo writes the old values back with a second `PUT` (guests are notified twice). There is no undo for "this and following", which splits the series.
+- Keys: `n`/`j` next, `p`/`k` previous, `c` new (`n` used to mean new).
+- Phones default to the agenda; a stored view wins.
+- Editor rows (time zone, location, description, kind) stay folded while empty or default.
+- Tests open the editor through the popover ("Sửa" or "Xem chi tiết") or "Thêm tùy chọn".
+
+## Deferred from the gap study
+
+- RSVP buttons on notification items (P0 #9, second half; the popover half is done).
+- P1: settings sections, rooms inside the guest picker, "Gửi lời mời" toggle, dirty-state warning, walking the public booking page, latency budget.
+- All P2.
+
 ## Known limits and open bugs
+
+- The first load can report ready (`aria-busy=false`) before calendars arrive, showing an empty grid for a moment (older than the overhaul). Tests that screenshot should wait for an event.
 
 - Offline shows only ranges viewed online; offline event details are title, time, calendar.
 - Notifications only while the app is open (no push). Install and notifications never tried on a physical phone.
@@ -71,6 +93,9 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - No loading skeletons; error text is a generic per-status message except ICS import.
 - QA M1 B4 and B6 (contract lacks login 401 and almanac 422; no `info.license`) are open and outside apps/web. `qa/m1-report.md` has the rest, fixed.
 - QA of M2 to M4 had no report in the repo when this was written.
+
+- Seen once each under parallel e2e load, passing on rerun: `smoke` "drag to create" got 08:00–08:30 for a one-hour drag; `booking` "a guest books, reschedules and cancels" found no slot radio in time.
+
 
 ## Test commands
 
@@ -92,15 +117,16 @@ CI's `compose` job runs `docker compose up --build`, the mail check, then Playwr
 | 5173 | Vite dev; proxy target is hard-coded to 3000 in `vite.config.ts` |
 | 5432 / 1025 / 8025 | PostgreSQL / SMTP / Mailpit UI |
 
-Agent workers must not use 3000. This machine has no Docker. What worked: a small script that starts `embedded-postgres` (an `apps/api` dev dependency) and a Mailpit 1.27 release binary, runs `apps/api/dist/db/{migrate,seed}.js`, then `dist/server.js` with `NODE_ENV=production` (serves `apps/web/dist`), using `PORT=3317 SMTP_PORT=1317 PUBLIC_URL=http://127.0.0.1:3317`, Mailpit UI on 8317. Then:
+Agent workers must not use 3000. The API is the Rust server (`docs/handoff/backend.md`). Run a private stack from the root with a project name and port overrides:
 
 ```sh
-pnpm build
-E2E_BASE_URL=http://127.0.0.1:3317 MAILPIT_URL=http://127.0.0.1:8317 PLAYWRIGHT_CHANNEL=chrome \
-  pnpm --filter @vietcalendar/web e2e
+export APP_PORT=3031 POSTGRES_PORT=5431 SMTP_PORT=1031 MAILPIT_PORT=8031 PUBLIC_URL=http://127.0.0.1:3031
+docker compose -p <name> up --build -d --wait
+E2E_BASE_URL=$PUBLIC_URL MAILPIT_URL=http://127.0.0.1:8031 pnpm --filter @vietcalendar/web e2e
+docker compose -p <name> down -v
 ```
 
-Check with `ss -ltn` first: a health check on a busy port answers from someone else's server and the tests write into their database.
+If Docker answers permission denied, wrap the command in `sg docker -c "…"` and set the variables inside it. Check the ports with `ss -ltn` first: a health check on a busy port answers from someone else's server and the tests write into their database.
 
 ## E2E gotchas
 

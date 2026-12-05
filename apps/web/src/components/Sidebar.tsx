@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { addMonths, formatDate, parts, weekday } from '../lib/date';
 import { WEEKDAYS_LONG, t } from '../i18n';
@@ -7,6 +8,8 @@ import type { Page } from './CalendarApp';
 import { ResourceFilter, describeResource } from './Resources';
 import { Markers } from '../views/DayLabel';
 import { MiniMonth } from '../views/MiniMonth';
+import { CreateMenu } from './CreateMenu';
+import type { CreateKind } from './CreateMenu';
 
 /** A page of the tear-off "lịch bloc" for the selected day. */
 function DayCard({
@@ -28,18 +31,18 @@ function DayCard({
           : t('almanac.selected', { date: formatDate(date) })
       }
     >
-      <header>
-        Tháng {p.m} · {p.y}
-      </header>
       <strong>{p.d}</strong>
-      <span>{WEEKDAYS_LONG[weekday(date) - 1]}</span>
-      {day && (
-        <p>
-          {lunarLong(day)}
-          <br />
-          {t('almanac.year', { name: canChiYear(day.lunarYear) })}
-        </p>
-      )}
+      <div>
+        <span>
+          {WEEKDAYS_LONG[weekday(date) - 1]}, tháng {p.m}
+        </span>
+        {day && (
+          <p>
+            {lunarLong(day)} ·{' '}
+            {t('almanac.year', { name: canChiYear(day.lunarYear) })}
+          </p>
+        )}
+      </div>
       <div className="markers">
         <Markers day={day} />
       </div>
@@ -67,56 +70,20 @@ export function Sidebar(props: {
   onSelectDate: (date: string) => void;
   onToggle: (id: string) => void;
   onEditCalendar: (calendar: Calendar | null) => void;
-  onCreate: () => void;
-  onBlockTime: (kind: 'focus' | 'outOfOffice') => void;
+  onCreate: (kind: CreateKind) => void;
   onSchedule: () => void;
   offline: boolean;
   onTool: (tool: 'ics' | 'keys') => void;
 }) {
   const { calendars, user, date } = props;
+  const [folded, setFolded] = useState<string[]>([]);
   const groups = [
     ['cal.mine', calendars.filter((c) => c.ownerId === user.id)],
     ['cal.others', calendars.filter((c) => c.ownerId !== user.id)],
   ] as const;
   return (
     <>
-      <button
-        type="button"
-        className="primary create"
-        disabled={props.offline}
-        onClick={props.onCreate}
-      >
-        <span aria-hidden="true">＋</span> {t('event.new')}
-      </button>
-      <div className="quick">
-        <button type="button" className="ghost" onClick={props.onSchedule}>
-          {t('schedule.title')}
-        </button>
-        {(['focus', 'outOfOffice'] as const).map((kind) => (
-          <button
-            type="button"
-            className="ghost"
-            key={kind}
-            onClick={() => props.onBlockTime(kind)}
-          >
-            {t(`block.${kind}`)}
-          </button>
-        ))}
-      </div>
-      <nav className="quick">
-        {(['contacts', 'schedules'] as const).map((page) => (
-          <button
-            type="button"
-            className="ghost"
-            key={page}
-            aria-current={props.page === page ? 'page' : undefined}
-            onClick={() => props.onPage(page)}
-          >
-            {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
-          </button>
-        ))}
-      </nav>
-      <DayCard date={date} today={props.today} day={props.days.get(date)} />
+      <CreateMenu disabled={props.offline} onPick={props.onCreate} />
       <div className="mini-nav">
         <button
           type="button"
@@ -143,10 +110,24 @@ export function Sidebar(props: {
         days={props.days}
         onSelect={props.onSelectDate}
       />
+      <DayCard date={date} today={props.today} day={props.days.get(date)} />
       {groups.map(([title, list]) => (
         <section className="calendars" key={title}>
           <h3>
-            {t(title)}
+            <button
+              type="button"
+              className="fold"
+              aria-expanded={!folded.includes(title)}
+              onClick={() =>
+                setFolded(
+                  folded.includes(title)
+                    ? folded.filter((x) => x !== title)
+                    : [...folded, title],
+                )
+              }
+            >
+              {t(title)}
+            </button>
             {title === 'cal.mine' && (
               <button
                 type="button"
@@ -158,7 +139,7 @@ export function Sidebar(props: {
               </button>
             )}
           </h3>
-          {list.map((c) => (
+          {(folded.includes(title) ? [] : list).map((c) => (
             <div
               className="calendar-row"
               key={c.id}
@@ -209,10 +190,22 @@ export function Sidebar(props: {
           </ResourceFilter>
         </section>
       )}
-      <div className="quick">
+      <nav className="links" aria-label={t('nav.more')}>
+        <button type="button" onClick={props.onSchedule}>
+          {t('schedule.title')}
+        </button>
+        {(['contacts', 'schedules'] as const).map((page) => (
+          <button
+            type="button"
+            key={page}
+            aria-current={props.page === page ? 'page' : undefined}
+            onClick={() => props.onPage(page)}
+          >
+            {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
+          </button>
+        ))}
         <button
           type="button"
-          className="ghost"
           disabled={props.offline}
           onClick={() => props.onTool('ics')}
         >
@@ -220,12 +213,12 @@ export function Sidebar(props: {
         </button>
         <button
           type="button"
-          className="ghost keys-button"
+          className="keys-button"
           onClick={() => props.onTool('keys')}
         >
           {t('keys.title')}
         </button>
-      </div>
+      </nav>
     </>
   );
 }

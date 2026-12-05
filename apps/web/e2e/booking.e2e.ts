@@ -1,3 +1,4 @@
+import { newEvent } from './helpers';
 import { devices, expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
@@ -119,7 +120,7 @@ test('a taken room is flagged and the refused event keeps its form', async ({
 
   const page = other.page;
   await week(page);
-  await page.getByRole('button', { name: 'Tạo sự kiện', exact: true }).click();
+  await newEvent(page);
   await page.getByLabel('Tiêu đề').fill('Phỏng vấn');
   await page.getByLabel('Bắt đầu', { exact: true }).fill(shown);
   await page.getByRole('button', { name: 'Đặt phòng, thiết bị' }).click();

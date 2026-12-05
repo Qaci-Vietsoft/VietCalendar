@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { center, drag, refetch, signIn } from './helpers';
+import { center, drag, moreOptions, refetch, signIn } from './helpers';
 
 const HOUR = 48;
 
@@ -59,6 +59,7 @@ test('month view drag, resize and keyboard move across days', async ({
   await page
     .getByRole('button', { name: 'Tạo sự kiện ngày 15/12/2026' })
     .click();
+  await moreOptions(page);
   await page.getByLabel('Tiêu đề').fill('Du lịch');
   await page.getByRole('checkbox', { name: 'Cả ngày' }).check();
   await page.getByRole('button', { name: 'Lưu' }).click();
@@ -110,6 +111,7 @@ test('create a lunar yearly event and see it next year', async ({ page }) => {
     .getByRole('gridcell')
     .filter({ has: page.getByLabel('Thứ Sáu 18/12/2026') })
     .click({ position: { x: 60, y: 90 } });
+  await moreOptions(page);
   await page.getByLabel('Tiêu đề').fill('Giỗ bà');
   await page.getByLabel('Lặp lại').selectOption('lunarYearly');
   await expect(page.getByLabel('Ngày âm', { exact: true })).toHaveValue('10');
