@@ -36,6 +36,7 @@ services:
     environment:
       DATABASE_URL: postgresql://vietcalendar:vietcalendar@postgres:5432/vietcalendar
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      SEED_DEMO: ${SEED_DEMO:-1}
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
     depends_on:

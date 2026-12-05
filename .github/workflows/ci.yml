@@ -62,6 +62,8 @@ jobs:
           cache: pnpm
       - name: Verify invitation, update and cancellation in Mailpit
         run: python3 apps/api-rs/scripts/check-mail.py
+      - name: Verify backend review regressions
+        run: python3 apps/api-rs/scripts/check-review.py
       - name: Contract and Playwright against Compose
         run: |
           pnpm install --frozen-lockfile

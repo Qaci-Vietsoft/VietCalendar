@@ -24,6 +24,9 @@ pub struct Rule {
 
 impl Rule {
     pub fn parse(source: &str) -> Result<Self> {
+        if source.len() > 1024 {
+            return Err(error(422, "RRULE is too long"));
+        }
         static POSITIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9][0-9]*$").unwrap());
         static UNTIL: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^[0-9]{8}(T[0-9]{6}Z)?$").unwrap());

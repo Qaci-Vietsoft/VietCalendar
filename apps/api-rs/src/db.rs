@@ -93,10 +93,10 @@ impl Rows {
     }
 }
 
-pub fn iso(ms: i64) -> String {
+pub fn iso(ms: i64) -> Result<String> {
     DateTime::from_timestamp_millis(ms)
-        .unwrap()
-        .to_rfc3339_opts(SecondsFormat::Millis, true)
+        .map(|d| d.to_rfc3339_opts(SecondsFormat::Millis, true))
+        .ok_or_else(|| error(422, "Date-time out of range"))
 }
 
 pub fn token() -> String {
@@ -186,6 +186,7 @@ pub async fn query(db: &mut Db, sql: &str, values: Value) -> Result<Rows> {
                 "TIMESTAMPTZ" => json!(
                     row.try_get::<Option<DateTime<Utc>>, _>(i)?
                         .map(|v| iso(v.timestamp_millis()))
+                        .transpose()?
                 ),
                 "UUID" => json!(
                     row.try_get::<Option<uuid::Uuid>, _>(i)?
@@ -232,7 +233,8 @@ pub async fn migrate(pool: &PgPool, seed: bool) -> anyhow::Result<()> {
         "003_group_name.sql",
         "004_invitations.sql",
         "005_resources_schedules.sql",
-        "006_tasks_alarms_import.sql"
+        "006_tasks_alarms_import.sql",
+        "007_review_fixes.sql"
     ) {
         if applied.iter().any(|n| n == name) {
             continue;

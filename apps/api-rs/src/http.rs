@@ -208,12 +208,21 @@ async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Respon
         })
         .unwrap_or("");
 
+    if matches!(op.path.as_str(), "/auth/register" | "/auth/login") {
+        let (user, cookie) = routes::auth(&pool, op.path.ends_with("register"), &input).await?;
+        let mut response = Json(user).into_response();
+        response.headers_mut().insert(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).map_err(internal)?,
+        );
+        return Ok(response);
+    }
     let mut tx = pool.begin().await?;
     if read {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
-    } else {
+    } else if !op.calendar && op.path != "/auth/logout" {
         sqlx::query("SELECT pg_advisory_xact_lock(1341614676)")
             .execute(&mut *tx)
             .await?;

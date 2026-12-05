@@ -11,6 +11,7 @@ export async function account(
   browser: Browser,
   name: string,
   use: Parameters<Browser['newContext']>[0] = {},
+  directoryEmail?: string,
 ) {
   const context = await browser.newContext({
     locale: 'vi-VN',
@@ -20,13 +21,21 @@ export async function account(
   const page = await context.newPage();
   await page.clock.setFixedTime(NOW);
   const tag = randomUUID().slice(0, 8);
-  const email = `e2e-${tag}@vietcalendar.local`;
+  const email = directoryEmail ?? `e2e-${tag}@vietcalendar.local`;
   const unique = `${name} ${tag}`;
-  const response = await page.request.post('/api/v1/auth/register', {
-    data: { name: unique, email, password: PASSWORD },
-  });
+  const response = await page.request.post(
+    directoryEmail ? '/api/v1/auth/login' : '/api/v1/auth/register',
+    {
+      data: directoryEmail
+        ? { email, password: PASSWORD }
+        : { name: unique, email, password: PASSWORD },
+    },
+  );
   expect(response.ok(), await response.text()).toBe(true);
-  const { id } = (await response.json()) as { id: string };
+  const { id, name: accountName } = (await response.json()) as {
+    id: string;
+    name: string;
+  };
   const calendars = (await (
     await page.request.get('/api/v1/calendars')
   ).json()) as {
@@ -37,7 +46,7 @@ export async function account(
   }[];
   // The list also holds colleagues' calendars shared with everyone.
   const primary = calendars.find((c) => c.ownerId === id)!;
-  return { context, page, id, email, name: unique, primary };
+  return { context, page, id, email, name: accountName, primary };
 }
 
 type Account = Awaited<ReturnType<typeof account>>;

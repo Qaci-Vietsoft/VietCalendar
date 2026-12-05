@@ -8,11 +8,59 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 pub const MINUTE: i64 = 60_000;
 pub const DAY: i64 = 86_400_000;
-pub const FAR_END: i64 = 253_402_214_400_000;
+// 2100-01-01 UTC is the exclusive upper limit for recurrence queries.
+pub const FAR_END: i64 = 4_102_444_800_000;
+const FIRST_START: i64 = -2_208_988_800_000; // 1900-01-01 UTC
+
+pub fn validate_window(start: i64, end: i64) -> Result<()> {
+    if start < FIRST_START || end > FAR_END {
+        return Err(error(422, "Supported recurrence years are 1900–2099"));
+    }
+    Ok(())
+}
+
+pub struct ExpansionBudget {
+    days: usize,
+    instances: usize,
+}
+
+impl Default for ExpansionBudget {
+    fn default() -> Self {
+        Self {
+            days: 250_000,
+            instances: 100_000,
+        }
+    }
+}
+
+impl ExpansionBudget {
+    fn scan(&mut self) -> Result<()> {
+        self.days = self
+            .days
+            .checked_sub(1)
+            .ok_or_else(|| error(422, "Recurrence scan limit exceeded"))?;
+        Ok(())
+    }
+
+    pub fn instance(&mut self) -> Result<()> {
+        self.instances = self
+            .instances
+            .checked_sub(1)
+            .ok_or_else(|| error(422, "Occurrence limit exceeded"))?;
+        Ok(())
+    }
+}
+pub const MAX_REMINDER_MINUTES: i64 = 28 * 24 * 60;
+
+pub fn reminder_minutes(value: &Value) -> Option<i64> {
+    value
+        .as_i64()
+        .filter(|minutes| (0..=MAX_REMINDER_MINUTES).contains(minutes))
+}
 
 pub fn zone(s: &str) -> Result<Tz> {
     s.parse().or_else(|_| {
@@ -76,7 +124,7 @@ pub fn bounds(w: &Value) -> Result<(i64, i64)> {
 
 pub fn key(w: &Value) -> Result<String> {
     if w.get("start").is_some() {
-        Ok(iso(instant(text(&w["start"]))?))
+        iso(instant(text(&w["start"]))?)
     } else {
         Ok(text(&w["startDate"]).to_owned())
     }
@@ -88,6 +136,15 @@ pub fn validate(body: &Value) -> Result<()> {
     let (a, b) = bounds(w)?;
     if a >= b {
         return Err(error(422, "End must follow start"));
+    }
+    if items(&body["reminders"])
+        .iter()
+        .any(|r| reminder_minutes(&r["minutesBefore"]).is_none())
+    {
+        return Err(error(
+            422,
+            "Reminder must be a whole number of minutes from 0 to 40320",
+        ));
     }
     for field in ["guests", "resourceIds"] {
         let values = items(&body[field]);
@@ -106,6 +163,9 @@ pub fn validate(body: &Value) -> Result<()> {
         }
     }
     let repeat = &body["repeat"];
+    if !repeat.is_null() {
+        validate_window(a, b)?;
+    }
     if let Some(rrule) = repeat["rrule"].as_str() {
         Rule::parse(rrule)?;
     } else if !repeat.is_null() {
@@ -124,21 +184,35 @@ pub fn validate(body: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn instances(
+pub fn instances(body: &Value, end: i64, visit: impl FnMut(Value, usize) -> bool) -> Result<()> {
+    instances_in(body, i64::MIN..end, &mut ExpansionBudget::default(), visit)
+}
+
+pub fn instances_in(
     body: &Value,
-    end: i64,
+    window: Range<i64>,
+    budget: &mut ExpansionBudget,
     mut visit: impl FnMut(Value, usize) -> bool,
 ) -> Result<()> {
     let w = &body["when"];
     let repeat = &body["repeat"];
     let (start, finish) = bounds(w)?;
-    if start >= end {
+    if start >= window.end {
         return Ok(());
     }
     if repeat.is_null() {
-        visit(w.clone(), 0);
+        if finish > window.start {
+            budget.instance()?;
+            visit(w.clone(), 0);
+        }
         return Ok(());
     }
+    let end = window.end.min(FAR_END);
+    let search_start = window
+        .start
+        .saturating_sub(finish - start)
+        .saturating_sub(2 * DAY);
+    let near_start = start.max(search_start);
     let tz = zone(text(&w["timezone"]))?;
     let timed = w.get("start").is_some();
     let first = local(start, tz);
@@ -148,32 +222,45 @@ pub fn instances(
         Days::new((date(text(&w["endDate"]))? - date(text(&w["startDate"]))?).num_days() as u64)
     };
     let mut index = 0;
-    let mut candidate = |dt: NaiveDateTime| {
+    let mut candidate = |dt: NaiveDateTime, budget: &mut ExpansionBudget| -> Result<bool> {
         let ms = if dt == first { start } else { wall(dt, tz) };
         if local(ms, tz) != dt {
-            return true;
+            return Ok(true);
         }
         if ms >= end {
-            return false;
+            return Ok(false);
         }
+        let ordinal = index;
+        index += 1;
+        if ms < near_start {
+            return Ok(true);
+        }
+        budget.instance()?;
         let next = if timed {
-            json!({"start": iso(ms), "end": iso(ms + finish - start), "timezone": w["timezone"]})
+            json!({"start": iso(ms)?, "end": iso(ms + finish - start)?, "timezone": w["timezone"]})
         } else {
             let Some(finish) = dt.date().checked_add_days(civil_days) else {
-                return false;
+                return Ok(false);
             };
             json!({"startDate": dt.date().to_string(), "endDate": finish.to_string(), "timezone": w["timezone"]})
         };
-        let go = visit(next, index);
-        index += 1;
-        go
+        Ok(visit(next, ordinal))
     };
+    let near_first = local(near_start, tz)
+        .date()
+        .and_time(first.time())
+        .max(first);
     if let Some(rrule) = repeat["rrule"].as_str() {
         let rule = Rule::parse(rrule)?;
-        let mut dt = first;
+        let mut dt = if rule.count.is_some() {
+            first
+        } else {
+            near_first
+        };
         let mut accepted = 0;
         let limit = end.min(FAR_END).saturating_add(2 * DAY);
         while dt.and_utc().timestamp_millis() <= limit && dt.year() <= 9999 {
+            budget.scan()?;
             if rule.count.is_some_and(|n| accepted >= n) {
                 break;
             }
@@ -188,15 +275,16 @@ pub fn instances(
                 if local(ms, tz) == dt {
                     accepted += 1;
                 }
-                if !candidate(dt) {
+                if !candidate(dt, budget)? {
                     break;
                 }
             }
             dt += Duration::days(1);
         }
     } else {
-        let mut dt = first;
+        let mut dt = near_first;
         while dt.and_utc().timestamp_millis() < end.saturating_add(2 * DAY) && dt.year() < 2100 {
+            budget.scan()?;
             let civil = dt.date();
             if repeat["until"]
                 .as_str()
@@ -208,7 +296,7 @@ pub fn instances(
             if i64::from(l.day) == int(&repeat["day"])
                 && (repeat["frequency"] == "monthly" || i64::from(l.month) == int(&repeat["month"]))
                 && (repeat["leapMonth"] == "both" || l.leap == (repeat["leapMonth"] == "leap"))
-                && !candidate(dt)
+                && !candidate(dt, budget)?
             {
                 break;
             }
@@ -267,4 +355,45 @@ pub fn working_windows(
         date = date.succ_opt().unwrap();
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_unlimited_series_skips_to_query_but_counted_series_keeps_its_count() {
+        let mut body = json!({"when":{"start":"1900-01-01T09:00:00Z",
+            "end":"1900-01-01T10:00:00Z","timezone":"UTC"},"repeat":{"rrule":"FREQ=DAILY"}});
+        let start = instant("2099-01-01T00:00:00Z").unwrap();
+        let window = start..start + 2 * DAY;
+        let mut keys = Vec::new();
+        let mut budget = ExpansionBudget {
+            days: 10,
+            instances: 10,
+        };
+        instances_in(&body, window.clone(), &mut budget, |when, _| {
+            keys.push(key(&when).unwrap());
+            true
+        })
+        .unwrap();
+        assert!(keys.contains(&"2099-01-01T09:00:00.000Z".to_owned()));
+
+        body["repeat"]["rrule"] = json!("FREQ=DAILY;COUNT=2");
+        instances_in(&body, window.clone(), &mut budget, |_, _| {
+            panic!("An exhausted counted rule cannot have future occurrences")
+        })
+        .unwrap();
+        body["repeat"]["rrule"] = json!("FREQ=DAILY;COUNT=100");
+        let mut budget = ExpansionBudget {
+            days: 10,
+            instances: 10,
+        };
+        assert_eq!(
+            instances_in(&body, window, &mut budget, |_, _| true)
+                .unwrap_err()
+                .0,
+            422
+        );
+    }
 }

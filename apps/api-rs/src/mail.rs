@@ -1,4 +1,4 @@
-use crate::{db::*, ics, time};
+use crate::{db::*, ics};
 use chrono::Utc;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
@@ -21,56 +21,63 @@ pub fn public_url(path: &str) -> Result<String> {
 
 fn calendar(m: &Value, recipient: &str) -> Result<String> {
     let body = &m["body"];
-    let w = &body["when"];
     let method = text(&m["method"]);
-    let mut out = vec![
-        "BEGIN:VCALENDAR".into(),
-        "VERSION:2.0".into(),
-        "PRODID:-//VietCalendar//EN".into(),
-        format!("METHOD:{method}"),
+    let head = [
         "BEGIN:VEVENT".into(),
-        format!("UID:{}", text(&m["uid"])),
+        format!("UID:{}", ics::escape(text(&m["uid"]))),
         format!("SEQUENCE:{}", int(&m["sequence"])),
         format!("DTSTAMP:{}", ics::utc_stamp(Utc::now().timestamp_millis())),
         format!("ORGANIZER:mailto:{}", text(&m["organizer"])),
         format!("ATTENDEE:mailto:{recipient}"),
     ];
-    if let Some(start) = w["start"].as_str() {
-        out.push(format!("DTSTART:{}", ics::utc_stamp(time::instant(start)?)));
-        out.push(format!(
-            "DTEND:{}",
-            ics::utc_stamp(time::instant(text(&w["end"]))?)
-        ));
-    } else {
-        out.push(format!(
-            "DTSTART;VALUE=DATE:{}",
-            text(&w["startDate"]).replace('-', "")
-        ));
-        out.push(format!(
-            "DTEND;VALUE=DATE:{}",
-            text(&w["endDate"]).replace('-', "")
-        ));
-    }
+    let mut out = vec![
+        "BEGIN:VCALENDAR".into(),
+        "VERSION:2.0".into(),
+        "PRODID:-//VietCalendar//EN".into(),
+        format!("METHOD:{method}"),
+    ];
+    out.extend(head.clone());
+    ics::describe(body, &mut out)?;
+    let zone = m["zone"]
+        .as_str()
+        .unwrap_or_else(|| text(&body["when"]["timezone"]));
+    let stop = m["stop"].as_str();
+    let exceptions: Vec<_> = m["exceptions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| stop.is_none_or(|s| key.as_str() < s))
+        .collect();
     if let Some(key) = m["key"].as_str() {
         let scope = if flag(&m["following"]) {
             ";RANGE=THISANDFUTURE"
         } else {
             ""
         };
-        let value = if key.contains('T') {
-            format!(":{}", ics::utc_stamp(time::instant(key)?))
-        } else {
-            format!(";VALUE=DATE:{}", key.replace('-', ""))
-        };
-        out.push(format!("RECURRENCE-ID{scope}{value}"));
-    } else if let Some(rule) = body["repeat"]["rrule"].as_str() {
-        out.push(format!("RRULE:{rule}"));
+        out.push(ics::time_prop(&format!("RECURRENCE-ID{scope}"), key, zone)?);
+    } else if method == "REQUEST" {
+        ics::recurrence(body, stop, &mut out)?;
+        for (key, replacement) in &exceptions {
+            if replacement.is_null() {
+                out.push(ics::time_prop("EXDATE", key, zone)?);
+            }
+        }
     }
     if method == "CANCEL" {
         out.push("STATUS:CANCELLED".into());
     }
-    ics::details(body, &mut out);
-    out.extend(["END:VEVENT".into(), "END:VCALENDAR".into()]);
+    out.push("END:VEVENT".into());
+    if method == "REQUEST" && m["key"].is_null() {
+        for (key, replacement) in exceptions {
+            if !replacement.is_null() {
+                out.extend(head.clone());
+                out.push(ics::time_prop("RECURRENCE-ID", key, zone)?);
+                ics::describe(replacement, &mut out)?;
+                out.push("END:VEVENT".into());
+            }
+        }
+    }
+    out.push("END:VCALENDAR".into());
     Ok(ics::lines(out))
 }
 
@@ -92,6 +99,9 @@ fn message(m: &Value, recipient: &str) -> Result<Message> {
     let method = text(&m["method"]);
     let calendar = calendar(m, recipient)?;
     let mut content = format!("{method}\n{title}");
+    if method == "REQUEST" && m["key"].is_null() && m["body"]["repeat"]["frequency"].is_string() {
+        content.push_str("\nSự kiện lặp lại theo âm lịch. / This event repeats on the Vietnamese lunar calendar.");
+    }
     let link = m["token"]
         .as_str()
         .map(|t| format!("/invites/{t}"))
@@ -114,31 +124,42 @@ fn message(m: &Value, recipient: &str) -> Result<Message> {
         .map_err(internal)
 }
 
-async fn deliver(pool: &PgPool, smtp: &Smtp) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    let db = &mut *tx;
-    if let Some(row) = q!(
-        db,
-        "SELECT id,recipient,payload FROM invitation_outbox WHERE next_attempt<=now()
-        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
+async fn claim(pool: &PgPool) -> Result<Option<Value>> {
+    let mut conn = pool.acquire().await?;
+    Ok(q!(
+        &mut *conn,
+        "WITH pending AS (
+        SELECT id FROM invitation_outbox WHERE next_attempt<=now()
+        ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
+    ) UPDATE invitation_outbox o SET attempts=attempts+1,next_attempt=now()+interval '30 seconds'
+        FROM pending WHERE o.id=pending.id RETURNING o.id,o.recipient,o.payload,o.attempts"
     )
-    .first()
-    {
+    .first())
+}
+
+async fn deliver(pool: &PgPool, smtp: &Smtp) -> Result<()> {
+    for _ in 0..8 {
+        let Some(row) = claim(pool).await? else { break };
         let delivered = match message(&row["payload"], text(&row["recipient"])) {
-            Ok(message) => smtp.send(message).await.map_err(internal).is_ok(),
+            Ok(message) => tokio::time::timeout(Duration::from_secs(12), smtp.send(message))
+                .await
+                .is_ok_and(|result| result.is_ok()),
             Err(_) => false,
         };
+        let mut conn = pool.acquire().await?;
+        let db = &mut *conn;
         if delivered {
-            q!(db, "DELETE FROM invitation_outbox WHERE id=$1", row["id"]);
-        } else {
             q!(
                 db,
-                "UPDATE invitation_outbox SET attempts=attempts+1,next_attempt=now()+interval '5 seconds'*least(attempts+1,60) WHERE id=$1",
-                row["id"]
+                "DELETE FROM invitation_outbox WHERE id=$1 AND attempts=$2",
+                row["id"],
+                row["attempts"]
             );
+        } else {
+            q!(db, "UPDATE invitation_outbox SET next_attempt=now()+interval '5 seconds'*least(attempts,60)
+                WHERE id=$1 AND attempts=$2", row["id"], row["attempts"]);
         }
     }
-    tx.commit().await?;
     Ok(())
 }
 

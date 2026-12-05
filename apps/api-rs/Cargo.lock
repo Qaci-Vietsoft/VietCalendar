@@ -2255,6 +2255,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower-http",
+ "unicode-normalization",
  "url",
  "uuid",
 ]

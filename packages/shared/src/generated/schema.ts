@@ -671,7 +671,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Respond using invitation link */
+        /**
+         * Respond using invitation link
+         * @description A signed-in recipient with the matching address also links the invitation to their account when submitting a reply.
+         */
         put: operations["putInvitesTokenRsvp"];
         post?: never;
         delete?: never;
@@ -688,7 +691,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Propose time using invitation link */
+        /**
+         * Propose time using invitation link
+         * @description A signed-in recipient with the matching address also links the invitation to their account when proposing a time.
+         */
         put: operations["putInvitesTokenProposal"];
         post?: never;
         delete?: never;
@@ -1142,6 +1148,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error400"];
+            401: components["responses"]["Error401"];
             404: components["responses"]["Error404"];
             409: components["responses"]["Error409"];
             422: components["responses"]["Error422"];
@@ -1609,6 +1616,7 @@ export interface operations {
             401: components["responses"]["Error401"];
             403: components["responses"]["Error403"];
             404: components["responses"]["Error404"];
+            422: components["responses"]["Error422"];
             default: components["responses"]["Error"];
         };
     };

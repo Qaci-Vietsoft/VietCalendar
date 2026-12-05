@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 
+[profile.release]
+overflow-checks = true
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -22,5 +25,6 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "json", "uuid"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
+unicode-normalization = "0.1"
 url = "2"
 uuid = "1"

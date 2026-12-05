@@ -12,8 +12,8 @@ use std::collections::{HashMap, HashSet};
 pub const GRID: i64 = 15 * MINUTE;
 pub type Interval = (i64, i64);
 
-pub fn range(a: i64, b: i64) -> Value {
-    json!({"start":iso(a),"end":iso(b)})
+pub fn range(a: i64, b: i64) -> Result<Value> {
+    Ok(json!({"start":iso(a)?,"end":iso(b)?}))
 }
 
 pub async fn day_type(db: &mut Db) -> Result<impl Fn(NaiveDate) -> Result<Option<String>> + use<>> {
@@ -36,16 +36,16 @@ pub async fn day_type(db: &mut Db) -> Result<impl Fn(NaiveDate) -> Result<Option
 pub async fn busy_of(
     db: &mut Db,
     id: &str,
-    email: &str,
     start: i64,
     end: i64,
     skip: Option<&str>,
+    budget: &mut time::ExpansionBudget,
 ) -> Result<Vec<Interval>> {
     let mut intervals = Vec::new();
     for row in q!(db, "SELECT e.id,e.body,e.stop_key FROM event e JOIN calendar c ON c.id=e.calendar_id WHERE
-        (c.owner_id=$1 OR EXISTS(SELECT FROM attendee WHERE event_id=e.id AND email=$2 AND answer='yes')) AND e.id IS DISTINCT FROM $3",
-        id,email,skip).rows {
-        expand(db, &row, end, |e,_| {
+        (c.owner_id=$1 OR EXISTS(SELECT FROM attendee WHERE event_id=e.id AND user_id=$1 AND answer='yes')) AND e.id IS DISTINCT FROM $2",
+        id,skip).rows {
+        expand(db, &row, start..end, budget, |e,_| {
             let (a,b) = time::bounds(&e["when"])?;
             if busy(e) && a < end && b > start { intervals.push((a.max(start),b.min(end))); }
             Ok(())
@@ -56,7 +56,7 @@ pub async fn busy_of(
 
 async fn reserved(db: &mut Db, id: &str, start: i64, end: i64) -> Result<Vec<Interval>> {
     let rows = q!(db, "SELECT greatest(lower(during),$2::timestamptz) AS a,least(upper(during),$3::timestamptz) AS b
-        FROM reservation WHERE resource_id=$1 AND during && tstzrange($2,$3) ORDER BY 1", id, iso(start), iso(end)).rows;
+        FROM reservation WHERE resource_id=$1 AND during && tstzrange($2,$3) ORDER BY 1", id, iso(start)?, iso(end)?).rows;
     let intervals = rows
         .into_iter()
         .map(|r| Ok((time::instant(text(&r["a"]))?, time::instant(text(&r["b"]))?)))
@@ -77,6 +77,18 @@ pub async fn route(
     input: &Value,
     suggest: bool,
 ) -> Result<Value> {
+    let duration = if suggest {
+        let value = int(&input["durationMinutes"]);
+        if !(1..=1440).contains(&value) {
+            return Err(error(
+                422,
+                "Duration must be a whole number of minutes from 1 to 1440",
+            ));
+        }
+        value * MINUTE
+    } else {
+        0
+    };
     let start = time::instant(text(&input["range"]["start"]))?;
     let end = time::instant(text(&input["range"]["end"]))?;
     if end <= start
@@ -85,6 +97,8 @@ pub async fn route(
     {
         return Err(error(422, "Invalid availability request"));
     }
+    time::validate_window(start, end)?;
+    let mut budget = time::ExpansionBudget::default();
     let kind = day_type(db).await?;
     let mut subjects = Vec::new();
     let mut seen = HashSet::new();
@@ -96,7 +110,7 @@ pub async fn route(
         let person = required(
             q!(
                 db,
-                "SELECT c.id,u.email,u.settings FROM calendar c JOIN app_user u ON u.id=c.owner_id
+                "SELECT c.id,u.settings FROM calendar c JOIN app_user u ON u.id=c.owner_id
             WHERE u.org_id=$1 AND u.id=$2 AND c.is_primary",
                 org,
                 id
@@ -119,7 +133,7 @@ pub async fn route(
         };
         subjects.push(Subject {
             id,
-            busy: busy_of(db, id, text(&person["email"]), start, end, None).await?,
+            busy: busy_of(db, id, start, end, None, &mut budget).await?,
             windows,
         });
     }
@@ -146,9 +160,19 @@ pub async fn route(
         });
     }
     if !suggest {
-        return Ok(json!(subjects.into_iter().map(|s| json!({"subjectId":s.id,"intervals":s.busy.into_iter().map(|(a,b)| range(a,b)).collect::<Vec<_>>()})).collect::<Vec<_>>()));
+        let answer = subjects
+            .into_iter()
+            .map(|s| {
+                let intervals = s
+                    .busy
+                    .into_iter()
+                    .map(|(a, b)| range(a, b))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(json!({"subjectId":s.id,"intervals":intervals}))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        return Ok(json!(answer));
     }
-    let duration = int(&input["durationMinutes"]) * MINUTE;
     let mut slots = Vec::new();
     let mut t = start + (-start).rem_euclid(GRID);
     while t + duration <= end {
@@ -158,7 +182,7 @@ pub async fn route(
                 .is_none_or(|w| w.iter().any(|(a, b)| *a <= t && t + duration <= *b))
                 && !s.busy.iter().any(|(a, b)| *a < t + duration && *b > t)
         }) {
-            slots.push(range(t, t + duration));
+            slots.push(range(t, t + duration)?);
         }
         t += GRID;
     }

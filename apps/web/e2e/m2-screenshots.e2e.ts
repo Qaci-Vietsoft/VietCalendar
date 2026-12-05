@@ -47,16 +47,22 @@ for (const [size, use] of Object.entries(sizes))
     });
     expect(create.ok(), await create.text()).toBe(true);
     const { id } = (await create.json()) as { id: string };
-    await guest.page.request.put(`/api/v1/events/${id}/rsvp`, {
+    const guestLink = await invitePath(guest.page, guest.email);
+    const reply = await guest.page.request.put(`/api/v1${guestLink}/rsvp`, {
       data: { answer: 'maybe', note: 'Mình bận đầu giờ chiều' },
     });
-    await guest.page.request.put(`/api/v1/events/${id}/proposal`, {
-      data: {
-        start: '2026-12-04T16:00:00+07:00',
-        end: '2026-12-04T17:00:00+07:00',
-        timezone: 'Asia/Ho_Chi_Minh',
+    expect(reply.ok(), await reply.text()).toBe(true);
+    const proposal = await guest.page.request.put(
+      `/api/v1/events/${id}/proposal`,
+      {
+        data: {
+          start: '2026-12-04T16:00:00+07:00',
+          end: '2026-12-04T17:00:00+07:00',
+          timezone: 'Asia/Ho_Chi_Minh',
+        },
       },
-    });
+    );
+    expect(proposal.ok(), await proposal.text()).toBe(true);
 
     await week(guest.page);
     await guest.page.locator('[data-event="Chốt kế hoạch quý"]').click();

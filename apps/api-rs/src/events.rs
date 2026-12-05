@@ -3,6 +3,7 @@ use crate::{
     db::*,
     invitations,
     routes::{access, calendars, rank},
+    schedules,
     time::{self, DAY, FAR_END},
 };
 use regex::Regex;
@@ -12,10 +13,11 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::LazyLock,
 };
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 type Overrides = BTreeMap<String, Value>;
 
-async fn overrides(db: &mut Db, id: &str) -> Result<Overrides> {
+pub async fn overrides(db: &mut Db, id: &str) -> Result<Overrides> {
     Ok(q!(
         db,
         "SELECT instance_key,replacement FROM event_exception WHERE event_id=$1",
@@ -32,7 +34,11 @@ async fn overrides(db: &mut Db, id: &str) -> Result<Overrides> {
     .collect())
 }
 
-fn original(row: &Value, key: &str) -> Result<Option<(Value, usize)>> {
+fn original(
+    row: &Value,
+    key: &str,
+    budget: &mut time::ExpansionBudget,
+) -> Result<Option<(Value, usize)>> {
     let stop = row["stop_key"].as_str();
     if stop.is_some_and(|s| key >= s) {
         return Ok(None);
@@ -46,7 +52,7 @@ fn original(row: &Value, key: &str) -> Result<Option<(Value, usize)>> {
         return Ok(None);
     };
     let mut selected = None;
-    time::instances(&row["body"], end + DAY, |when, index| {
+    time::instances_in(&row["body"], i64::MIN..end + DAY, budget, |when, index| {
         if time::key(&when).as_deref().ok() == Some(key) {
             selected = Some((when, index));
             return false;
@@ -105,7 +111,19 @@ pub async fn route(
         time::validate(body)?;
         access(db, user, text(&body["calendarId"]), 3).await?;
     }
-    let result = write(db, user, method, id, body, query).await?;
+    change(db, user, method, id, body, query, None).await
+}
+
+pub async fn change(
+    db: &mut Db,
+    user: &str,
+    method: &str,
+    id: &str,
+    body: &mut Value,
+    query: &Value,
+    manage_token: Option<&str>,
+) -> Result<Value> {
+    let result = write(db, user, method, id, body, query, manage_token).await?;
     if method != "GET" {
         let next = text(&result["id"]);
         for key in [id, if next != id { next } else { "" }]
@@ -126,6 +144,7 @@ async fn write(
     id: &str,
     body: &mut Value,
     query: &Value,
+    manage_token: Option<&str>,
 ) -> Result<Value> {
     let scope = text(&query["scope"]);
     let key = query["instanceKey"].as_str();
@@ -147,7 +166,15 @@ async fn write(
         q!(db, "SELECT id,body,stop_key FROM event WHERE id=$1", id).first(),
         "Event unavailable",
     )?;
-    let invited = m == "GET" && q!(db, "SELECT 1::text AS found FROM attendee a JOIN app_user u USING(email) WHERE a.event_id=$1 AND u.id=$2", id, user).count > 0;
+    let invited = m == "GET"
+        && q!(
+            db,
+            "SELECT 1::text AS found FROM attendee a WHERE a.event_id=$1 AND a.user_id=$2",
+            id,
+            user
+        )
+        .count
+            > 0;
     if !invited {
         access(
             db,
@@ -160,8 +187,14 @@ async fn write(
     if m != "GET" && ((scope == "all") != key.is_none()) {
         return Err(error(422, "Invalid edit scope and instance key"));
     }
+    if m != "GET" {
+        schedules::sync_event(db, id, m, body, scope, manage_token).await?;
+    }
+    let mut budget = time::ExpansionBudget::default();
     let selected = match key {
-        Some(k) => Some(original(&row, k)?.ok_or_else(|| error(404, "Occurrence unavailable"))?),
+        Some(k) => Some(
+            original(&row, k, &mut budget)?.ok_or_else(|| error(404, "Occurrence unavailable"))?,
+        ),
         None => None,
     };
     let exceptions = overrides(db, id).await?;
@@ -178,6 +211,9 @@ async fn write(
     }
     if let (Some(key), Some((when, index))) = (key, selected) {
         if scope == "this" {
+            if exceptions.len() >= 500 && !exceptions.contains_key(key) {
+                return Err(error(422, "A series can have at most 500 exceptions"));
+            }
             let replacement = if m == "DELETE" {
                 let previous = exceptions
                     .get(key)
@@ -212,10 +248,17 @@ async fn write(
             });
         }
         if scope == "following" {
-            let mut old = row["body"].clone();
-            old["when"] = when;
-            invitations::notify(db, id, &old, true, Some(key), true).await?;
-            q!(db, "UPDATE event SET stop_key=$2 WHERE id=$1", id, key);
+            if m == "PUT" {
+                check_stop(&row, body)?;
+            }
+            if index == 0 {
+                invitations::notify(db, id, &row["body"], true, None, false).await?;
+            } else {
+                let mut old = row["body"].clone();
+                old["when"] = when;
+                invitations::notify(db, id, &old, true, Some(key), true).await?;
+                q!(db, "UPDATE event SET stop_key=$2 WHERE id=$1", id, key);
+            }
             q!(
                 db,
                 "DELETE FROM event_exception WHERE event_id=$1 AND instance_key >= $2",
@@ -223,6 +266,9 @@ async fn write(
                 key
             );
             if m == "DELETE" {
+                if index == 0 {
+                    q!(db, "DELETE FROM event WHERE id=$1", id);
+                }
                 return Ok(Value::Null);
             }
             if let Some(rule) = body["repeat"]["rrule"].as_str()
@@ -248,10 +294,11 @@ async fn write(
             let mut pending = BTreeMap::new();
             for (old_key, mut replacement) in exceptions {
                 if old_key.as_str() >= key
-                    && let Some((_, old_index)) = original(&row, &old_key)?
+                    && let Some((_, old_index)) = original(&row, &old_key, &mut budget)?
                 {
                     if !replacement.is_null() {
                         replacement["calendarId"] = body["calendarId"].clone();
+                        replacement["guests"] = body["guests"].clone();
                     }
                     pending.insert(old_index - index, replacement);
                 }
@@ -278,26 +325,21 @@ async fn write(
                     );
                 }
             }
+            if index == 0 {
+                q!(db, "DELETE FROM event WHERE id=$1", id);
+            }
             invitations::notify(db, next, body, false, None, false).await?;
             return Ok(with_id(body.clone(), next));
         }
     }
     if m == "DELETE" {
-        invitations::notify(db, id, &row["body"], true, None, false).await?;
-        q!(db, "DELETE FROM event WHERE id=$1", id);
+        delete(db, id, &row["body"]).await?;
         return Ok(Value::Null);
     }
-    invitations::notify(db, id, body, false, None, false).await?;
-    q!(
-        db,
-        "UPDATE event SET calendar_id=$2,body=$3 WHERE id=$1",
-        id,
-        body["calendarId"],
-        body
-    );
+    check_stop(&row, body)?;
     let updated = json!({"body":body,"stop_key":row["stop_key"]});
     for key in exceptions.keys() {
-        if original(&updated, key)?.is_none() {
+        if original(&updated, key, &mut budget)?.is_none() {
             q!(
                 db,
                 "DELETE FROM event_exception WHERE event_id=$1 AND instance_key=$2",
@@ -307,14 +349,42 @@ async fn write(
         } else {
             q!(
                 db,
-                "UPDATE event_exception SET replacement=jsonb_set(replacement,'{calendarId}',to_jsonb($3::text)) WHERE event_id=$1 AND instance_key=$2",
+                "UPDATE event_exception SET replacement=replacement || jsonb_build_object('calendarId',$3::text,'guests',$4::jsonb)
+                 WHERE event_id=$1 AND instance_key=$2 AND jsonb_typeof(replacement)='object'",
                 id,
                 key,
-                body["calendarId"]
+                body["calendarId"],
+                body["guests"]
             );
         }
     }
+    invitations::notify(db, id, body, false, None, false).await?;
+    q!(
+        db,
+        "UPDATE event SET calendar_id=$2,body=$3 WHERE id=$1",
+        id,
+        body["calendarId"],
+        body
+    );
     Ok(with_id(body.clone(), id))
+}
+
+fn check_stop(row: &Value, body: &Value) -> Result<()> {
+    let Some(stop) = row["stop_key"].as_str() else {
+        return Ok(());
+    };
+    if stop.contains('T') != body["when"]["start"].is_string() {
+        return Err(error(422, "A truncated series must keep its time type"));
+    }
+    let mut has_occurrence = false;
+    time::instances(body, FAR_END, |when, _| {
+        has_occurrence = !past_stop(row, &time::key(&when).unwrap());
+        false
+    })?;
+    if !has_occurrence {
+        return Err(error(422, "The series must start before its last cut"));
+    }
+    Ok(())
 }
 
 fn past_stop(row: &Value, key: &str) -> bool {
@@ -324,13 +394,14 @@ fn past_stop(row: &Value, key: &str) -> bool {
 pub async fn expand(
     db: &mut Db,
     row: &Value,
-    end: i64,
+    window: std::ops::Range<i64>,
+    budget: &mut time::ExpansionBudget,
     mut add: impl FnMut(&Value, &str) -> Result<()>,
 ) -> Result<()> {
     let exceptions = overrides(db, text(&row["id"])).await?;
     let mut event = row["body"].clone();
     let mut result = Ok(());
-    time::instances(&row["body"], end, |when, _| {
+    time::instances_in(&row["body"], window.clone(), budget, |when, _| {
         let key = time::key(&when).unwrap();
         if past_stop(row, &key) {
             return false;
@@ -343,8 +414,12 @@ pub async fn expand(
     })?;
     result?;
     for (key, e) in exceptions {
-        if !e.is_null() {
-            add(&e, &key)?;
+        if !e.is_null() && !past_stop(row, &key) {
+            let (start, end) = time::bounds(&e["when"])?;
+            if start < window.end && end > window.start {
+                budget.instance()?;
+                add(&e, &key)?;
+            }
         }
     }
     Ok(())
@@ -376,13 +451,19 @@ async fn reserve(db: &mut Db, id: &str) -> Result<()> {
         return Err(error(422, "Resource series must end within 366 days"));
     }
     let mut rows = Vec::new();
-    expand(db, &row, first + 367 * DAY, |e, _| {
-        let (a, b) = time::bounds(&e["when"])?;
-        for id in items(&e["resourceIds"]) {
-            rows.push((id.clone(), iso(a), iso(b)));
-        }
-        Ok(())
-    })
+    expand(
+        db,
+        &row,
+        i64::MIN..i64::MAX,
+        &mut time::ExpansionBudget::default(),
+        |e, _| {
+            let (a, b) = time::bounds(&e["when"])?;
+            for id in items(&e["resourceIds"]) {
+                rows.push((id.clone(), iso(a)?, iso(b)?));
+            }
+            Ok(())
+        },
+    )
     .await?;
     for (resource, a, b) in rows {
         q!(
@@ -416,19 +497,34 @@ pub fn merge(mut intervals: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
     merged
 }
 
+fn fold_search(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .map(|c| match c {
+            'đ' | 'Đ' => 'd',
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value> {
     let start = time::instant(text(&query["start"]))?;
     let end = time::instant(text(&query["end"]))?;
     if end <= start || end - start > 366 * DAY {
         return Err(error(400, "Invalid range"));
     }
-    let search = text(&query["search"]).to_lowercase();
+    time::validate_window(start, end)?;
+    let mut budget = time::ExpansionBudget::default();
+    let search = fold_search(text(&query["search"]));
     let roles: HashMap<_, _> = calendars(db, user)
         .await?
         .into_iter()
         .map(|c| (text(&c["id"]).to_owned(), rank(&c["effectiveRole"])))
         .collect();
     let mut out = Vec::new();
+    let mut response_bytes = 0;
     let mut seen = HashSet::new();
     for id in items(&query["calendarIds"])
         .iter()
@@ -444,18 +540,22 @@ pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value
         let resource = resource.as_ref().map(|r| text(&r["id"]));
         let mut intervals = Vec::new();
         for row in q!(db, "SELECT e.id,e.body,e.stop_key,e.calendar_id,a.answer FROM event e LEFT JOIN attendee a ON a.event_id=e.id
-            AND a.email=(SELECT email FROM app_user WHERE id=$2) WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)
+            AND a.user_id=$2 WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)
             OR e.id IN (SELECT r.event_id FROM reservation r JOIN resource s ON s.id=r.resource_id WHERE s.calendar_id=$1)",
             id,user,flag(&cal["primary"]) && cal["ownerId"] == user).rows {
             let projected = resource.is_some() && row["calendar_id"] != id;
             let busy_only = role == 1 || (projected && roles.get(text(&row["calendar_id"])).copied().unwrap_or_default() < 2);
             if busy_only && !search.is_empty() { continue; }
-            expand(db, &row, end, |e,key| {
+            expand(db, &row, start..end, &mut budget, |e,key| {
                 let (a,b) = time::bounds(&e["when"])?;
                 if a >= end || b <= start || (projected && !items(&e["resourceIds"]).iter().any(|r| r.as_str() == resource)) { return Ok(()); }
                 if busy_only {
                     if busy(e) { intervals.push((a.max(start),b.min(end))); }
-                } else if search.is_empty() || ["title","description","location"].iter().any(|k| text(&e[k]).to_lowercase().contains(&search)) {
+                } else if search.is_empty() || ["title","description","location"].iter().any(|k| fold_search(text(&e[k])).contains(&search)) {
+                    response_bytes += text(&e["title"]).len() + 512;
+                    if response_bytes > 8 * 1024 * 1024 {
+                        return Err(error(422, "Occurrence response limit exceeded"));
+                    }
                     out.push((a, key.to_owned(), clean(json!({"answer":row["answer"],"eventId":row["id"],"instanceKey":key,
                         "calendarId":id,"title":e["title"],"kind":e["kind"],"busy":e["busy"],"when":e["when"]}), &["answer"])));
                 }
@@ -463,13 +563,33 @@ pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value
             }).await?;
         }
         for (a, b) in merge(intervals) {
+            response_bytes += 512;
+            if response_bytes > 8 * 1024 * 1024 {
+                return Err(error(422, "Occurrence response limit exceeded"));
+            }
             let key = hex::encode(Sha256::digest(json!([id, a, b]).to_string()));
             out.push((a, key.clone(), json!({"eventId":key,"instanceKey":key,"calendarId":id,"title":"Bận","kind":"event","busy":true,
-                "when":{"start":iso(a),"end":iso(b),"timezone":"UTC"}})));
+                "when":{"start":iso(a)?,"end":iso(b)?,"timezone":"UTC"}})));
         }
     }
     out.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     Ok(json!(
         out.into_iter().map(|(_, _, v)| v).collect::<Vec<_>>()
     ))
+}
+
+pub async fn delete(db: &mut Db, id: &str, body: &Value) -> Result<()> {
+    invitations::notify(db, id, body, true, None, false).await?;
+    alarms::invalidate(db, id).await?;
+    q!(db, "DELETE FROM event WHERE id=$1", id);
+    Ok(())
+}
+
+pub async fn delete_booking(db: &mut Db, id: &str) -> Result<()> {
+    let row = required(
+        q!(db, "SELECT body FROM event WHERE id=$1", id).first(),
+        "Booking unavailable",
+    )?;
+    schedules::sync_event(db, id, "DELETE", &row["body"], "all", None).await?;
+    delete(db, id, &row["body"]).await
 }

@@ -43,7 +43,7 @@ BEGIN
   'guests','[{"email":"linh@vietcalendar.local"},{"email":"minh@vietcalendar.local"}]'::jsonb,'reminders','[]'::jsonb,'resourceIds','["room-sen","projector"]'::jsonb,
   'when',jsonb_build_object('start',to_char((d+1+time '10:00') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'end',to_char((d+1+time '11:00') AT TIME ZONE 'Asia/Ho_Chi_Minh' AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),'timezone','Asia/Ho_Chi_Minh'))
  FROM (SELECT (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS d) anchor WHERE EXISTS(SELECT FROM calendar WHERE id='team');
- INSERT INTO attendee(event_id,email) SELECT 'room-review',email FROM app_user WHERE id IN ('minh','linh') AND EXISTS(SELECT FROM event WHERE id='room-review');
+ INSERT INTO attendee(event_id,email,user_id) SELECT 'room-review',email,id FROM app_user WHERE id IN ('minh','linh') AND EXISTS(SELECT FROM event WHERE id='room-review');
  INSERT INTO reservation SELECT r,'room-review',tstzrange((body->'when'->>'start')::timestamptz,(body->'when'->>'end')::timestamptz) FROM event CROSS JOIN unnest(ARRAY['room-sen','projector']) r WHERE id='room-review';
 END $$;
 DO $$

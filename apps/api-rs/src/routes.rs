@@ -39,20 +39,47 @@ pub async fn access(db: &mut Db, user: &str, id: &str, needed: usize) -> Result<
     Ok(calendar)
 }
 
-async fn auth(db: &mut Db, register: bool, input: &Value) -> Result<(Value, String)> {
+pub async fn auth(pool: &sqlx::PgPool, register: bool, input: &Value) -> Result<(Value, String)> {
+    // Keep password work from consuming the connections needed by other routes.
+    static PASSWORD_WORK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let email = text(&input["email"]).trim().to_lowercase();
     let password = text(&input["password"]);
     if email.is_empty() || password.is_empty() {
         return Err(error(422, "Email and password required"));
     }
-    let digest = "encode(digest($2::text,'sha256'),'hex')";
-    let user = if register {
+    let permit = PASSWORD_WORK.acquire().await.map_err(internal)?;
+    let user_or_hash = if register {
         let name = text(&input["name"]);
         if name.trim().is_empty() {
             return Err(error(422, "Name required"));
         }
-        let user = q!(db, format!("INSERT INTO app_user(email,password_hash,name) VALUES($1,crypt({digest},gen_salt('bf',10)),$3) RETURNING {USER}"),
-            email, password, name).first().unwrap();
+        let hash: String = sqlx::query_scalar(
+            "SELECT crypt(encode(digest($1::text,'sha256'),'hex'),gen_salt('bf',10))",
+        )
+        .bind(password)
+        .fetch_one(pool)
+        .await?;
+        json!(hash)
+    } else {
+        let mut conn = pool.acquire().await?;
+        q!(&mut *conn, format!("SELECT {USER} FROM app_user WHERE email=$1 AND password_hash=crypt(encode(digest($2::text,'sha256'),'hex'),password_hash)"), email, password)
+            .first().ok_or_else(|| error(401, "Invalid credentials"))?
+    };
+    drop(permit);
+    let mut tx = pool.begin().await?;
+    let db = &mut *tx;
+    let user = if register {
+        let user = q!(
+            db,
+            format!(
+                "INSERT INTO app_user(email,password_hash,name) VALUES($1,$2,$3) RETURNING {USER}"
+            ),
+            email,
+            user_or_hash,
+            input["name"]
+        )
+        .first()
+        .unwrap();
         q!(
             db,
             "INSERT INTO calendar(owner_id,name,color,org_default,is_primary) VALUES($1,'Lịch cá nhân','#226844','busy',true)",
@@ -60,8 +87,7 @@ async fn auth(db: &mut Db, register: bool, input: &Value) -> Result<(Value, Stri
         );
         user
     } else {
-        q!(db, format!("SELECT {USER} FROM app_user WHERE email=$1 AND password_hash=crypt({digest},password_hash)"), email, password)
-            .first().ok_or_else(|| error(401, "Invalid credentials"))?
+        user_or_hash
     };
     let token = token();
     q!(
@@ -70,6 +96,7 @@ async fn auth(db: &mut Db, register: bool, input: &Value) -> Result<(Value, Stri
         token,
         user["id"]
     );
+    tx.commit().await?;
     Ok((
         clean(user, &["departmentId"]),
         format!("vc_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600"),
@@ -88,18 +115,20 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
     } = req;
     let (path, m, id) = (*path, *m, *id);
     match path {
-        "/auth/register" | "/auth/login" => {
-            let (user, cookie) = auth(db, path.ends_with("register"), input).await?;
-            req.cookie = Some(cookie);
-            return Ok(user);
-        }
         "/public/{slug}/bookings" => return schedules::book(db, id, input).await,
         "/public/{slug}" | "/public/{slug}/slots" => {
             return schedules::public(db, id, path.ends_with("/slots").then_some(*query)).await;
         }
         "/bookings/{token}" => return schedules::manage(db, m, id, input).await,
         _ if path.starts_with("/invites/") => {
-            return invitations::invitation(db, path, id, input, None).await;
+            return invitations::invitation(
+                db,
+                path,
+                id,
+                input,
+                (!input.is_null() && !token.is_empty()).then_some(*token),
+            )
+            .await;
         }
         _ => {}
     }
@@ -138,7 +167,7 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
         }
         "/calendars/{id}/import" => {
             access(db, uid, id, 3).await?;
-            ics::import(db, uid, id, text(input), text(&user["settings"]["timezone"])).await
+            ics::import(db, uid, id, text(input).to_owned(), text(&user["settings"]["timezone"]).to_owned()).await
         }
         "/calendars" | "/calendars/{id}" | "/calendars/{id}/acl" => calendar_route(db, uid, path, m, id, input).await,
         "/contacts" | "/contacts/{id}" => contacts(db, uid, m, id, input, search).await,
@@ -149,7 +178,7 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
         "/schedules" | "/schedules/{id}" => schedules::route(db, uid, m, id, input).await,
         "/availability" | "/suggestions" => availability::route(db, uid, org, input, path == "/suggestions").await,
         "/events/{id}/attendees" => invitations::attendees(db, id, uid).await,
-        "/events/{id}/rsvp" | "/events/{id}/proposal" => invitations::invitation(db, path, id, input, user["email"].as_str()).await,
+        "/events/{id}/rsvp" | "/events/{id}/proposal" => invitations::invitation(db, path, id, input, Some(uid)).await,
         "/events" | "/events/{id}" => events::route(db, uid, org, m, id, input, query).await,
         "/occurrences" => events::occurrences(db, uid, query).await,
         "/almanac" => almanac(db, query, &user["settings"]).await,
@@ -201,8 +230,15 @@ async fn calendar_route(
         return Ok(Value::Null);
     }
     if m == "DELETE" {
-        if c["ownerId"] != user || flag(&c["primary"]) {
+        if c["ownerId"] != user
+            || flag(&c["primary"])
+            || q!(db, "SELECT id FROM resource WHERE calendar_id=$1", id).count > 0
+        {
             return Err(error(403, "Calendar protected"));
+        }
+        schedules::cancel_calendar(db, id).await?;
+        for event in q!(db, "SELECT id,body FROM event WHERE calendar_id=$1", id).rows {
+            events::delete(db, text(&event["id"]), &event["body"]).await?;
         }
         q!(db, "DELETE FROM calendar WHERE id=$1", id);
         return Ok(Value::Null);

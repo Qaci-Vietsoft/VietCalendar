@@ -2,6 +2,9 @@ openapi: 3.1.0
 info:
   title: VietCalendar local API
   version: 1.0.0
+  license:
+    name: All rights reserved
+    identifier: LicenseRef-All-Rights-Reserved
   description: Same-origin JSON API. Ranges use inclusive starts and exclusive ends.
     IDs and instance keys are opaque strings. See architecture.md for recurrence and
     access semantics.
@@ -94,6 +97,8 @@ paths:
           $ref: '#/components/responses/Error'
         '400':
           $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
         '404':
           $ref: '#/components/responses/Error404'
         '409':
@@ -635,6 +640,8 @@ paths:
           $ref: '#/components/responses/Error401'
         '403':
           $ref: '#/components/responses/Error403'
+        '422':
+          $ref: '#/components/responses/Error422'
       parameters:
       - name: start
         in: query
@@ -1816,6 +1823,8 @@ paths:
       tags:
       - invites
       summary: Respond using invitation link
+      description: A signed-in recipient with the matching address also links
+        the invitation to their account when submitting a reply.
       responses:
         '200':
           description: Success
@@ -1851,6 +1860,8 @@ paths:
       operationId: putInvitesTokenProposal
       tags:
       - invites
+      description: A signed-in recipient with the matching address also links
+        the invitation to their account when proposing a time.
       summary: Propose time using invitation link
       responses:
         '204':
@@ -2175,6 +2186,7 @@ components:
         minutesBefore:
           type: integer
           minimum: 0
+          maximum: 40320
       additionalProperties: false
       required:
       - channel
@@ -2431,6 +2443,7 @@ components:
         durationMinutes:
           type: integer
           minimum: 1
+          maximum: 1440
       additionalProperties: false
       required:
       - userIds

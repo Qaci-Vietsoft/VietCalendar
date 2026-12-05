@@ -7,7 +7,12 @@ test('two accounts propose and agree on a replacement time', async ({
   browser,
 }) => {
   const organizer = await account(browser, 'Tổ Chức');
-  const guest = await account(browser, 'Khách Mời');
+  const guest = await account(
+    browser,
+    'Khách Mời',
+    {},
+    'linh@vietcalendar.local',
+  );
   const outsider = `khach-${randomUUID().slice(0, 8)}@example.com`;
   const a = organizer.page;
   const b = guest.page;

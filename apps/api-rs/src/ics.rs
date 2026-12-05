@@ -53,7 +53,7 @@ pub fn utc_stamp(ms: i64) -> String {
         .to_string()
 }
 
-fn time_prop(name: &str, value: &str, zone: &str) -> Result<String> {
+pub fn time_prop(name: &str, value: &str, zone: &str) -> Result<String> {
     if !value.contains('T') {
         return Ok(format!("{name};VALUE=DATE:{}", value.replace('-', "")));
     }
@@ -67,7 +67,7 @@ fn time_prop(name: &str, value: &str, zone: &str) -> Result<String> {
     ))
 }
 
-fn describe(body: &Value, out: &mut Vec<String>) -> Result<()> {
+pub fn describe(body: &Value, out: &mut Vec<String>) -> Result<()> {
     let w = &body["when"];
     let zone = text(&w["timezone"]);
     if let Some(start) = w["start"].as_str() {
@@ -123,10 +123,10 @@ fn alarms(body: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn recurrence(body: &Value, stop: Option<&str>, out: &mut Vec<String>) -> Result<()> {
+pub fn recurrence(body: &Value, stop: Option<&str>, out: &mut Vec<String>) -> Result<bool> {
     let repeat = &body["repeat"];
     if repeat.is_null() {
-        return Ok(());
+        return Ok(stop.is_none_or(|s| time::key(&body["when"]).is_ok_and(|key| key.as_str() < s)));
     }
     if let Some(rule) = repeat["rrule"].as_str() {
         if let Some(stop) = stop {
@@ -138,6 +138,9 @@ fn recurrence(body: &Value, stop: Option<&str>, out: &mut Vec<String>) -> Result
                 count += 1;
                 true
             })?;
+            if count == 0 {
+                return Ok(false);
+            }
             let rule = rule
                 .split(';')
                 .filter(|p| !p.starts_with("COUNT=") && !p.starts_with("UNTIL="))
@@ -169,7 +172,7 @@ fn recurrence(body: &Value, stop: Option<&str>, out: &mut Vec<String>) -> Result
         }
         out.push(format!("{LUNAR};X-VERSION=1:{}", escape(&rule.to_string())));
     }
-    Ok(())
+    Ok(true)
 }
 
 pub async fn export(db: &mut Db, calendar: &str) -> Result<String> {
@@ -201,9 +204,13 @@ pub async fn export(db: &mut Db, calendar: &str) -> Result<String> {
             format!("DTSTAMP:{now}"),
             format!("SEQUENCE:{}", int(&row["sequence"])),
         ];
+        let mut rule = Vec::new();
+        if !recurrence(body, stop, &mut rule)? {
+            continue;
+        }
         out.extend(head.clone());
         describe(body, &mut out)?;
-        recurrence(body, stop, &mut out)?;
+        out.extend(rule);
         for e in &exceptions {
             if e["replacement"].is_null() {
                 out.push(time_prop("EXDATE", text(&e["instance_key"]), zone)?);
@@ -354,9 +361,9 @@ enum IcalTime {
 }
 
 impl IcalTime {
-    fn key(self) -> String {
+    fn key(self) -> Result<String> {
         match self {
-            Self::Date(d) => d.to_string(),
+            Self::Date(d) => Ok(d.to_string()),
             Self::Instant(t) => iso(t),
         }
     }
@@ -437,8 +444,8 @@ fn build(c: &Component, calendar: &str, fallback: &str, base: Option<&Value>) ->
             let finish = match end {
                 Some(IcalTime::Date(d)) => d,
                 Some(_) => return Err(error(422, "DTEND must be a date")),
-                None => start
-                    .checked_add_signed(chrono::Duration::days(dur.unwrap_or(DAY).div_euclid(DAY)))
+                None => chrono::Duration::try_days(dur.unwrap_or(DAY).div_euclid(DAY))
+                    .and_then(|duration| start.checked_add_signed(duration))
                     .ok_or_else(|| error(422, "Invalid duration"))?,
             };
             json!({"startDate":start.to_string(),"endDate":finish.to_string(),"timezone":zone})
@@ -452,7 +459,7 @@ fn build(c: &Component, calendar: &str, fallback: &str, base: Option<&Value>) ->
                     .filter(|t| chrono::DateTime::from_timestamp_millis(*t).is_some())
                     .ok_or_else(|| error(422, "Invalid duration"))?,
             };
-            json!({"start":iso(start),"end":iso(finish),"timezone":zone})
+            json!({"start":iso(start)?,"end":iso(finish)?,"timezone":zone})
         }
     };
     let mut reminders = Vec::new();
@@ -556,13 +563,14 @@ fn build_group(
     other: Vec<Component>,
     calendar: &str,
     fallback: &str,
+    budget: &mut time::ExpansionBudget,
 ) -> Result<(Value, BTreeMap<String, Value>)> {
     let body = build(master, calendar, fallback, None)?;
     let zone = text(&body["when"]["timezone"]);
     let mut exceptions = BTreeMap::new();
     for p in master.props.iter().filter(|p| p.name == "EXDATE") {
         for v in p.value.split(',') {
-            exceptions.insert(read_time(p, zone, v)?.0.key(), Value::Null);
+            exceptions.insert(read_time(p, zone, v)?.0.key()?, Value::Null);
         }
     }
     for component in other {
@@ -581,7 +589,10 @@ fn build_group(
         } else {
             build(&component, calendar, zone, Some(&body))?
         };
-        exceptions.insert(read_time(rid, zone, &rid.value)?.0.key(), replacement);
+        exceptions.insert(read_time(rid, zone, &rid.value)?.0.key()?, replacement);
+    }
+    if exceptions.len() > 500 {
+        return Err(error(422, "A series can have at most 500 exceptions"));
     }
     if let Some((last, _)) = exceptions.last_key_value() {
         let limit = if last.contains('T') {
@@ -590,8 +601,11 @@ fn build_group(
             time::midnight(time::date(last)?, time::zone(zone)?)
         };
         let mut keys = HashSet::new();
-        time::instances(&body, limit + 2 * DAY, |when, _| {
-            keys.insert(time::key(&when).unwrap());
+        time::instances_in(&body, i64::MIN..limit + 2 * DAY, budget, |when, _| {
+            let key = time::key(&when).unwrap();
+            if exceptions.contains_key(&key) {
+                keys.insert(key);
+            }
             true
         })?;
         if let Some(k) = exceptions.keys().find(|k| !keys.contains(*k)) {
@@ -604,15 +618,18 @@ fn build_group(
     Ok((body, exceptions))
 }
 
-pub async fn import(
-    db: &mut Db,
-    user: &str,
-    calendar: &str,
-    source: &str,
-    fallback: &str,
-) -> Result<Value> {
+type ImportEvent = (String, Value, BTreeMap<String, Value>);
+
+fn prepare_import(source: &str, calendar: &str, fallback: &str) -> Result<Vec<ImportEvent>> {
+    let components = parse(source)?;
+    if components.len() > 500 {
+        return Err(error(
+            422,
+            "Calendar import is limited to 500 event components",
+        ));
+    }
     let mut groups = BTreeMap::<String, Group>::new();
-    for c in parse(source)? {
+    for c in components {
         for name in ["RDATE", "EXRULE"] {
             if c.get(name).is_some() {
                 return Err(error(
@@ -635,55 +652,69 @@ pub async fn import(
             return Err(error(422, format!("Duplicate UID {uid}")));
         }
     }
-    let mut created = 0;
-    let mut skipped = 0;
+    let mut prepared = Vec::with_capacity(groups.len());
+    let mut budget = time::ExpansionBudget::default();
     for (uid, group) in groups {
-        if q!(
-            db,
-            "SELECT id FROM event WHERE calendar_id=$1 AND uid=$2",
-            calendar,
-            uid
-        )
-        .count
-            > 0
-        {
-            skipped += 1;
-            continue;
-        }
         let master = group.master.ok_or_else(|| {
             error(
                 422,
                 format!("Recurrence override without its series: {uid}"),
             )
         })?;
-        let (body, exceptions) = build_group(&master, group.overrides, calendar, fallback)
-            .map_err(|e| {
-                if e.0 == 422 {
-                    error(422, format!("{uid}: {}", e.1))
-                } else {
-                    e
-                }
-            })?;
-        let row = q!(
-            db,
-            "INSERT INTO event(calendar_id,organizer_id,body,uid) VALUES($1,$2,$3,$4) RETURNING id",
-            calendar,
-            user,
-            body,
-            uid
-        )
-        .first()
-        .unwrap();
-        for (key, replacement) in exceptions {
-            q!(
-                db,
-                "INSERT INTO event_exception VALUES($1,$2,$3)",
-                row["id"],
-                key,
-                replacement
-            );
-        }
-        created += 1;
+        let (body, exceptions) =
+            build_group(&master, group.overrides, calendar, fallback, &mut budget).map_err(
+                |e| {
+                    if e.0 == 422 {
+                        error(422, format!("{uid}: {}", e.1))
+                    } else {
+                        e
+                    }
+                },
+            )?;
+        prepared.push((uid, body, exceptions));
     }
-    Ok(json!({"created":created,"skipped":skipped}))
+    Ok(prepared)
+}
+
+pub async fn import(
+    db: &mut Db,
+    user: &str,
+    calendar: &str,
+    source: String,
+    fallback: String,
+) -> Result<Value> {
+    let target = calendar.to_owned();
+    let prepared = tokio::task::spawn_blocking(move || prepare_import(&source, &target, &fallback))
+        .await
+        .map_err(internal)??;
+    q!(db, "SELECT pg_advisory_xact_lock(1341614676)::text AS lock");
+    crate::routes::access(db, user, calendar, 3).await?;
+    let total = prepared.len();
+    let input = json!(
+        prepared
+            .into_iter()
+            .map(|(uid, body, exceptions)| json!({"uid":uid,"body":body,"exceptions":exceptions}))
+            .collect::<Vec<_>>()
+    );
+    let inserted = q!(
+        db,
+        "WITH input AS (
+        SELECT * FROM jsonb_to_recordset($3::jsonb) AS e(uid text,body jsonb,exceptions jsonb)
+    ), inserted AS (
+        INSERT INTO event(calendar_id,organizer_id,uid,body)
+        SELECT $1,$2,uid,body FROM input
+        ON CONFLICT (calendar_id,uid) DO NOTHING RETURNING id,uid
+    ), exceptions AS (
+        INSERT INTO event_exception(event_id,instance_key,replacement)
+        SELECT inserted.id,entry.key,nullif(entry.value,'null'::jsonb)
+        FROM inserted JOIN input USING(uid) CROSS JOIN LATERAL jsonb_each(input.exceptions) entry
+    ) SELECT count(*) AS created FROM inserted",
+        calendar,
+        user,
+        input
+    )
+    .first()
+    .unwrap();
+    let created = int(&inserted["created"]);
+    Ok(json!({"created":created,"skipped":total as i64 - created}))
 }
