@@ -2,7 +2,10 @@ import { isKeyDay, lunarLong, lunarShort } from '../lib/lunarText';
 import { t } from '../i18n';
 import type { Day } from '../lib/types';
 
-/** Lunar date under or beside a solar day number. */
+/**
+ * Lunar date under or beside a solar day number. The stylesheet picks the
+ * form: `.lm` is the month on ordinary days, `.long` names it on mùng 1.
+ */
 export function Lunar({ day }: { day: Day | undefined }) {
   if (!day)
     return (
@@ -15,7 +18,26 @@ export function Lunar({ day }: { day: Day | undefined }) {
       className={`lunar${isKeyDay(day) ? ' key' : ''}`}
       title={lunarLong(day)}
     >
-      {lunarShort(day)}
+      {day.lunarDay === 1 ? (
+        <>
+          <span className="short">{lunarShort(day)}</span>
+          <span className="long">
+            {t('lunar.month', {
+              months: `${day.lunarMonth}${day.leap ? ' nhuận' : ''}`,
+            })}
+          </span>
+        </>
+      ) : (
+        <>
+          {lunarShort(day)}
+          {!isKeyDay(day) && (
+            <span className="lm">
+              /{day.lunarMonth}
+              {day.leap ? 'N' : ''}
+            </span>
+          )}
+        </>
+      )}
     </span>
   );
 }

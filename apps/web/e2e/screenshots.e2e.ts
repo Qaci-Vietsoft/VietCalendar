@@ -40,6 +40,21 @@ for (const [size, use] of Object.entries(sizes))
         await page.waitForTimeout(250);
         await shot(name);
       }
+      // Every day's lunar date, then back to the default.
+      const lunar = page.getByRole('button', { name: 'Hiện lịch âm' });
+      await lunar.click();
+      for (const [tab, name] of [
+        ['Tuần', 'lunar-week'],
+        ['Tháng', 'lunar-month'],
+        ['Lịch biểu', 'lunar-agenda'],
+      ] as const) {
+        await pickView(page, tab);
+        await page.mouse.move(0, 400);
+        await page.waitForTimeout(250);
+        await shot(name);
+      }
+      await lunar.click();
+
       await pickView(page, 'Tháng');
       await page
         .getByRole('button', { name: 'Tạo sự kiện ngày 18/12/2026' })

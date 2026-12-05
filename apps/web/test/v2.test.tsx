@@ -164,6 +164,25 @@ test('the lunar choice is kept on the device', async () => {
   expect(app()).toBe('off');
 });
 
+test('the header button and L flip the lunar choice', async () => {
+  const first = await signIn();
+  const app = () => document.querySelector('.app')!.getAttribute('data-lunar');
+  const button = () => screen.getByRole('button', { name: 'Hiện lịch âm' });
+  expect(button().getAttribute('aria-pressed')).toBe('false');
+  expect(button().title).toBe('Hiện lịch âm (L)');
+  fireEvent.click(button());
+  expect(app()).toBe('all');
+  expect(button().getAttribute('aria-pressed')).toBe('true');
+  expect(button().title).toBe('Ẩn bớt lịch âm (L)');
+  first.unmount();
+  await signIn();
+  expect(app()).toBe('all');
+  fireEvent.keyDown(window, { key: 'l' });
+  expect(app()).toBe('key');
+  fireEvent.keyDown(window, { key: 'l' });
+  expect(app()).toBe('all');
+});
+
 /** The quick popover, from the shortcut-free phone and month "+" path. */
 async function quickCreate() {
   fireEvent.click(screen.getByRole('button', { name: 'Tạo sự kiện' }));

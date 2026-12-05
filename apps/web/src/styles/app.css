@@ -529,6 +529,48 @@ input[type='radio'] {
 [data-lunar='off'] .agenda .lunar-only {
   display: none;
 }
+.lunar .lm,
+.lunar .long {
+  display: none;
+}
+/* Every day on: headers read "26/10", month cells name the month on mùng 1. */
+[data-lunar='all'] .head-day .lunar .lm {
+  display: inline;
+}
+[data-lunar='all'] .head-day .lunar::before {
+  content: '';
+}
+@media (min-width: 721px) {
+  [data-lunar='all'] .month .lunar .short {
+    display: none;
+  }
+  [data-lunar='all'] .month .lunar .long {
+    display: inline;
+  }
+}
+.topbar .lunar-toggle {
+  margin-left: 8px;
+}
+.topbar .lunar-toggle[aria-pressed='true'] {
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+/* The full date of a tapped day; touch has no hover. */
+.lunar-tip {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  translate: -50% 0;
+  z-index: 11;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
 .markers {
   display: flex;
   flex-wrap: wrap;
@@ -2159,6 +2201,10 @@ button:disabled {
   }
   .topbar .account-menu {
     order: 4;
+  }
+  .topbar .lunar-toggle {
+    order: 2;
+    margin: 0;
   }
   .period .today-button {
     order: 3;

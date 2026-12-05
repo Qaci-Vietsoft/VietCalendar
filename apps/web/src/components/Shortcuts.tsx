@@ -12,6 +12,7 @@ export type Action =
   | 'month'
   | 'year'
   | 'agenda'
+  | 'lunar'
   | 'search'
   | 'tasks'
   | 'notices'
@@ -28,6 +29,7 @@ const KEYS: [Action, string[]][] = [
   ['month', ['m', '3']],
   ['year', ['y', '4']],
   ['agenda', ['a', '5']],
+  ['lunar', ['l']],
   ['search', ['/']],
   ['tasks', ['v']],
   ['notices', ['b']],

@@ -10,6 +10,7 @@ Mục đích: dùng bàn phím để chuyển chế độ xem và tạo sự ki�
 | Kỳ sau                     | `J`, `N` hoặc mũi tên phải |
 | Xem ngày, tuần, tháng, năm | `D`, `W`, `M`, `Y`         |
 | Lịch biểu                  | `A`                        |
+| Hiện hoặc ẩn bớt lịch âm   | `L`                        |
 | Tìm sự kiện                | `/`                        |
 | Việc cần làm               | `V`                        |
 | Thông báo                  | `B`                        |

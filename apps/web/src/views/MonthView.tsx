@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { formatDate, monthGrid, parts, weekday } from '../lib/date';
 import { dateAt, useDrag } from '../components/useDrag';
 import { dismissed } from '../components/Popover';
-import { lunarLong } from '../lib/lunarText';
+import { lunarLong, lunarSpoken } from '../lib/lunarText';
 import { WEEKDAYS, WEEKDAYS_LONG, t } from '../i18n';
 import { DayChip } from './DayChip';
 import { usePending } from './usePending';
@@ -13,12 +13,25 @@ import type { ViewProps } from './model';
 
 const VISIBLE = 3;
 const narrow = () => window.matchMedia?.('(max-width: 720px)').matches ?? false;
+const touch = () => window.matchMedia?.('(hover: none)').matches ?? false;
 
 export function MonthView(props: ViewProps) {
   const { date, today, items, days, onCreate, onSelectDate } = props;
   const [pending, setPending] = usePending();
   const [selection, setSelection] = useState<[string, string] | null>(null);
   const drag = useDrag();
+  // The day whose number was tapped; any press elsewhere puts the tip away.
+  const [tip, setTip] = useState<string | null>(null);
+  useEffect(() => {
+    if (!tip) return;
+    const away = (e: Event) => {
+      if (!(e.target as Element).closest?.(`[data-date="${tip}"] .num`))
+        setTip(null);
+    };
+    window.addEventListener('pointerdown', away, true);
+    return () => window.removeEventListener('pointerdown', away, true);
+  }, [tip]);
+  const tapped = tip ? days.get(tip) : undefined;
   const shown = items.map((i) => preview(i, pending));
   const selected = onDay(shown, date);
 
@@ -86,9 +99,17 @@ export function MonthView(props: ViewProps) {
                   className="num"
                   aria-label={`${WEEKDAYS_LONG[weekday(d) - 1]} ${formatDate(d)}`}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onClick={() =>
-                    onSelectDate(d, narrow() && d !== date ? undefined : 'day')
-                  }
+                  onClick={() => {
+                    // Touch: the first tap tells the lunar date, the next opens.
+                    if (touch() && tip !== d) {
+                      setTip(d);
+                      onSelectDate(d);
+                    } else
+                      onSelectDate(
+                        d,
+                        narrow() && d !== date ? undefined : 'day',
+                      );
+                  }}
                 >
                   {parts(d).d === 1 ? `1 thg ${parts(d).m}` : parts(d).d}
                 </button>
@@ -148,6 +169,11 @@ export function MonthView(props: ViewProps) {
           );
         })}
       </div>
+      {tip && tapped && (
+        <div className="lunar-tip" role="status">
+          {formatDate(tip)} · {lunarSpoken(tapped)}
+        </div>
+      )}
       <section className="day-list" aria-label={formatDate(date)}>
         <h3>
           {WEEKDAYS_LONG[weekday(date) - 1]}, {formatDate(date)}

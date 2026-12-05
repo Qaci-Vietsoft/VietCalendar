@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { account, week } from './accounts';
-import { center, signIn } from './helpers';
+import { center, pickView, signIn } from './helpers';
 
 const HOUR = 48;
 const draft = (page: Page) => page.locator('.block.draft');
@@ -367,6 +367,62 @@ test('the agenda shows lunar dates on mùng 1 and rằm only @mobile', async ({
   await expect(shown.first()).toBeVisible();
   for (const text of await shown.allInnerTexts())
     expect(text.trim()).toMatch(/^(ÂL 1\/\d+N?|15\/\d+N?)$/);
+});
+
+const lunarButton = (page: Page) =>
+  page.getByRole('button', { name: 'Hiện lịch âm' });
+
+test('the lunar button and L show every day, kept over a reload', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  const head = page.locator('.head-day .lunar:visible');
+  // 30/11–06/12 holds neither mùng 1 nor rằm.
+  await expect(head).toHaveCount(0);
+  await lunarButton(page).click();
+  await expect(head).toHaveCount(7);
+  // 04/12/2026 is the 26th of lunar month 10.
+  await expect(head.nth(4)).toHaveText('26/10', { useInnerText: true });
+  await page.reload();
+  await expect(lunarButton(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(head).toHaveCount(7);
+
+  await pickView(page, 'Tháng');
+  const cell = (d: string) => page.locator(`.cell[data-date="${d}"] .lunar`);
+  await expect(cell('2026-12-04')).toHaveText('26', { useInnerText: true });
+  await expect(cell('2026-12-09')).toHaveText('Tháng 11 âm', {
+    useInnerText: true,
+  });
+  await page.keyboard.press('l');
+  await expect(lunarButton(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(cell('2026-12-04')).toBeHidden();
+  await expect(cell('2026-12-09')).toHaveText('1/11', { useInnerText: true });
+
+  await pickView(page, 'Lịch biểu');
+  const agenda = page.locator('.agenda h3 .lunar:not(.key):visible');
+  await expect(agenda).toHaveCount(0);
+  await page.keyboard.press('l');
+  await expect(agenda.first()).toHaveText(/^\s*\d+\/\d+N?$/);
+});
+
+test('a tap on a day number tells the full lunar date @touch', async ({
+  page,
+}) => {
+  await signIn(page, 'Tháng');
+  await lunarButton(page).tap();
+  await expect(
+    page.locator('.cell[data-date="2026-12-05"] .lunar'),
+  ).toBeVisible();
+  const number = page.getByRole('button', { name: 'Thứ Bảy 05/12/2026' });
+  await number.tap();
+  const tip = page.locator('.lunar-tip');
+  await expect(tip).toHaveText('05/12/2026 · 27 tháng 10 âm lịch');
+  await expect(tip).toBeInViewport({ ratio: 1 });
+  await page.locator('.day-list h3').tap();
+  await expect(tip).toHaveCount(0);
+  await number.tap();
+  await number.tap();
+  await expect(page.locator('.time-view.cols-1')).toBeVisible();
 });
 
 test('the manual is a clean page with a back button', async ({ page }) => {

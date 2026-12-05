@@ -122,7 +122,7 @@ interface Peek {
 }
 
 /** Bumped with each entry added to `help/co-gi-moi.md`. */
-const NEWS = '2026-12';
+const NEWS = '2026-12-05';
 
 /** Calendars of other people stay off until chosen, per account and device. */
 function storedOthers(userId: string): string[] {
@@ -310,6 +310,8 @@ export function CalendarApp(props: {
     setLunarState(mode);
     save('vietcalendar-lunar', mode);
   };
+  /** The header button and L; "Ẩn" is only picked in settings. */
+  const toggleLunar = () => setLunar(lunar === 'all' ? 'key' : 'all');
   const [holidays, setHolidays] = useState(() =>
     load('vietcalendar-holidays', true),
   );
@@ -1227,6 +1229,7 @@ export function CalendarApp(props: {
     }
     if (action === 'undo')
       return (toast?.undo ?? held.current.at(-1)?.undo)?.();
+    if (action === 'lunar') return toggleLunar();
     setPage('calendar');
     if (action === 'today') goToday();
     else if (action === 'new') createNow();
@@ -1487,6 +1490,19 @@ export function CalendarApp(props: {
             <Icon name="gear" />
           </Menu>
         </nav>
+        {page === 'calendar' && (
+          <button
+            type="button"
+            className="tool lunar-toggle"
+            // The name stays put; aria-pressed says whether it is on.
+            aria-label={t('lunar.show')}
+            aria-pressed={lunar === 'all'}
+            title={`${t(lunar === 'all' ? 'lunar.less' : 'lunar.show')} (L)`}
+            onClick={toggleLunar}
+          >
+            <Icon name="moon" />
+          </button>
+        )}
         {page === 'calendar' && (
           <Menu
             label={t('view.label', { view: t(`view.${view}`) })}
