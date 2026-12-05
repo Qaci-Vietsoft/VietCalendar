@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Danh sách mockup · VietCalendar v2</title><style>
+:root{--surface:#fff;--ink:#1f2124;--muted:#5f6368;--faint:#6f747a;--line:#e2e4e7;--hover:#f1f3f4;--field:#f1f3f4;
+--accent:#0f6e5c;--accent-ink:#fff;--accent-soft:#e0f0ec;--now:#c5372c;--shadow:0 1px 3px rgb(0 0 0/.2),0 4px 10px rgb(0 0 0/.08);
+--c-me:#0f6e5c;--c-team:#4b55b8;--c-home:#a8501f;--c-p1:#8e3f8c;--c-p2:#1d6a96;--c-hol:#5d6b1c}
+.dark{--surface:#121314;--ink:#e6e7e9;--muted:#a5a9ae;--faint:#8b9096;--line:#2f3235;--hover:#222426;--field:#222426;
+--accent:#6cc9b0;--accent-ink:#06231c;--accent-soft:#173b33;--now:#ff8a7e;--shadow:0 4px 16px rgb(0 0 0/.6);
+--c-me:#277c68;--c-team:#6069c4;--c-home:#a95a2c;--c-p1:#9f559d;--c-p2:#2e7299;--c-hol:#6e7d2a;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/20px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);background:var(--surface);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{height:100vh;min-height:760px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+header{height:64px;flex:none;display:flex;align-items:center;gap:4px;padding:0 12px 0 8px}
+.brand{display:flex;align-items:center;gap:8px;width:196px;font-size:20px;color:var(--muted)}
+.mark{width:32px;height:32px;border-radius:8px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;font-size:16px}
+.ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--muted);position:relative;flex:none}
+.ib:hover,.row:hover{background:var(--hover)}
+.btn{height:36px;border:1px solid var(--line);border-radius:18px;padding:0 16px;display:inline-flex;align-items:center;gap:6px;font-weight:500;background:var(--surface);white-space:nowrap}
+.btn.fill{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.text{border:0;color:var(--accent)}
+.title{font-size:22px;margin-left:8px;white-space:nowrap}
+.grow{flex:1}
+.av{width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-weight:600;font-size:13px;flex:none;margin-left:8px}
+.dot{position:absolute;top:8px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--now)}
+.main{flex:1;display:flex;min-height:0}
+aside{width:256px;flex:none;padding:4px 12px 12px 16px;overflow:hidden}
+.create{height:48px;border-radius:14px;box-shadow:var(--shadow);display:inline-flex;align-items:center;gap:10px;padding:0 18px 0 14px;font-weight:500;margin-bottom:16px;background:var(--surface)}
+.dark .create{background:#222426}
+.mini-h{display:flex;align-items:center;font-weight:500;padding-left:6px}.mini-h span{flex:1}
+.mini-h .ib{width:28px;height:28px}
+.mini{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;font-size:11px;margin:2px 0 12px}
+.mini div{height:24px;display:grid;place-items:center}
+.mini b{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:400}
+.mini .dow{color:var(--muted)}.mini .out{color:var(--faint)}
+.mini .today b{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.mini .lm b{text-decoration:underline dotted var(--faint);text-underline-offset:3px}
+.search{height:36px;border-radius:6px;background:var(--field);display:flex;align-items:center;gap:10px;padding:0 10px;color:var(--muted)}
+.search.on{background:var(--surface);box-shadow:inset 0 -2px var(--accent),var(--shadow);color:var(--ink)}
+.caret{width:1px;height:18px;background:var(--accent);margin-left:-8px}
+.sec{display:flex;align-items:center;height:32px;margin-top:12px;font-weight:500;padding-left:6px;gap:4px}.sec span{flex:1}
+.sec svg{width:18px;height:18px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;height:28px;padding-left:6px;border-radius:4px;white-space:nowrap}
+.cb{width:16px;height:16px;border-radius:3px;background:var(--c);border:2px solid var(--c);display:grid;place-items:center;flex:none}
+.cb svg{width:12px;height:12px;stroke:#fff;stroke-width:3}.cb.off{background:transparent;border-color:var(--faint)}.cb.off svg{display:none}
+.row small{color:var(--faint);font-size:11px;margin-left:auto;padding-right:6px}
+.row .x{width:16px;height:16px;color:var(--muted);margin-right:4px}.row small+.x{margin-left:4px}
+/* time grid */
+.grid{flex:1;display:flex;flex-direction:column;min-width:0;border-top:1px solid transparent}
+.days{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));flex:none}
+.days .gmt{font-size:10px;color:var(--faint);align-self:end;text-align:right;padding:0 8px 2px 0}
+.dh{height:84px;text-align:center;border-left:1px solid var(--line);padding-top:6px}
+.dh .w{font-size:11px;font-weight:500;color:var(--muted)}
+.dh .n{font-size:24px;line-height:40px;width:40px;height:40px;margin:2px auto 0;border-radius:50%}
+.dh.today .w{color:var(--accent)}.dh.today .n{background:var(--accent);color:var(--accent-ink)}
+.lun{font-size:10px;line-height:12px;color:var(--faint)}
+.allday{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--line);flex:none}
+.allday>div{min-height:28px;border-left:1px solid var(--line);padding:2px 6px 4px 0}.allday>div:first-child{border:0}
+.body{flex:1;display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));overflow:hidden}
+.hours{position:relative}.hours span{position:absolute;right:8px;font-size:10px;line-height:12px;color:var(--faint)}
+.col{border-left:1px solid var(--line);position:relative;background:repeating-linear-gradient(transparent 0 47px,var(--line) 47px 48px)}
+.chip{border-radius:4px;background:var(--c);color:#fff;font-size:12px;line-height:15px;padding:2px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ev{position:absolute;border:1px solid var(--surface);white-space:normal;padding:2px 5px}
+.ev b{font-weight:500;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ev i{font-style:normal;font-size:11px;display:block;white-space:nowrap}
+.ev.short{display:flex;gap:4px;padding-top:0;white-space:nowrap}.ev.short b{flex:0 1 auto}
+.busy{background:color-mix(in srgb,var(--c) 12%,var(--surface));color:var(--ink);box-shadow:inset 0 0 0 1px var(--c)}
+.draft{box-shadow:var(--shadow)}
+.now{position:absolute;left:0;right:0;height:2px;background:var(--now);z-index:3}
+.now:before{content:'';position:absolute;left:-6px;top:-5px;width:12px;height:12px;border-radius:50%;background:var(--now)}
+/* month */
+.month{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(5,1fr);border-top:1px solid var(--line);min-width:0}
+.cell{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px 6px 0 0;min-width:0;overflow:hidden}
+.cell .top{text-align:center;font-size:12px;height:24px;position:relative;padding-left:6px}
+.cell .top b{font-weight:500;display:inline-block;min-width:24px;line-height:24px;border-radius:12px}
+.cell .top .lun{position:absolute;right:0;top:6px}
+.cell.out .top b{color:var(--faint)}.cell.today .top b{background:var(--accent);color:var(--accent-ink)}
+.cell .chip{margin:0 0 2px 4px;height:20px;line-height:20px;padding:0 6px}
+.line{display:flex;gap:6px;align-items:center;font-size:12px;height:20px;padding-left:10px;white-space:nowrap;overflow:hidden}
+.line s{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none;text-decoration:none}
+.more{font-size:12px;font-weight:500;color:var(--muted);padding-left:10px}
+/* floating */
+.pop{position:absolute;z-index:10;background:var(--surface);border-radius:10px;box-shadow:0 8px 32px rgb(0 0 0/.24),0 0 0 1px var(--line);padding:8px 16px 16px;width:400px}
+.pop .tools{display:flex;justify-content:flex-end;margin:0 -8px}
+.pop .tools .ib{width:36px;height:36px}
+.f{display:flex;gap:14px;margin-top:12px;align-items:flex-start}.f>svg,.f>.sq{color:var(--muted);margin-top:0}
+.sq{width:14px;height:14px;border-radius:4px;background:var(--c);margin:3px;flex:none}
+.pop h2{font-size:20px;font-weight:400;line-height:26px}
+.muted{color:var(--muted)}.sm{font-size:12px;line-height:16px}
+.input{font-size:20px;color:var(--faint);border-bottom:2px solid var(--accent);padding:2px 0 4px}
+.tabs{display:flex;gap:4px;margin-top:10px}.tabs span{padding:4px 10px;border-radius:6px;font-weight:500;color:var(--muted)}.tabs .on{background:var(--accent-soft);color:var(--accent)}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;align-items:center}
+.menu{position:absolute;z-index:10;background:var(--surface);border-radius:8px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:6px 0;width:240px}
+.menu div{height:36px;display:flex;align-items:center;padding:0 16px;gap:12px}.menu div.on{background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu kbd{margin-left:auto}
+kbd{font:12px/18px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:0 6px;background:var(--field);color:var(--ink)}
+.tour{position:absolute;z-index:11;width:300px;background:var(--accent);color:var(--accent-ink);border-radius:10px;padding:16px;box-shadow:var(--shadow)}
+.tour:before{content:'';position:absolute;left:-7px;top:22px;border:7px solid transparent;border-left:0;border-right-color:var(--accent)}
+.tour h3{font-size:16px;margin-bottom:4px}.tour .foot{justify-content:space-between;margin-top:12px}
+.tour .btn{background:var(--surface);color:var(--accent);border:0;height:32px}
+.note{position:fixed;right:12px;bottom:12px;z-index:20;background:#1f2124;color:#fff;font-size:12px;padding:6px 12px;border-radius:16px;opacity:.9;display:flex;gap:12px}
+</style></head>
+<body>
+<main style="max-width:640px;margin:0 auto;padding:32px 16px"><h1 style="font-weight:500;margin-bottom:4px">VietCalendar: giao diện v2</h1>
+<p class="muted">Bản phác thảo để duyệt trước khi làm. Màn hình máy tính vẽ cho cỡ 1440 × 900. Mọi tên và sự kiện đều là giả; các nút không hoạt động. “Hôm nay” trong mockup là Thứ Tư 09/12/2026 (mùng 1 tháng 11 âm lịch).</p>
+<ol style="padding:16px 0 16px 20px;line-height:32px;color:var(--accent)"><li><a href="week.html">Tuần, máy tính</a></li><li><a href="week-dark.html">Tuần, nền tối</a></li><li><a href="month.html">Tháng</a></li><li><a href="people.html">Tìm người: đang chồng lịch 2 người</a></li><li><a href="people-search.html">Tìm người: đang gõ</a></li><li><a href="popover.html">Chi tiết sự kiện</a></li><li><a href="quick-create.html">Tạo nhanh</a></li><li><a href="help.html">Menu trợ giúp “?”</a></li><li><a href="tour.html">Giới thiệu lần đầu (bước 3/4)</a></li><li><a href="manual.html">Trang hướng dẫn</a></li><li><a href="phone.html">Điện thoại 390 px</a></li></ol><p>Phân tích, quy tắc thiết kế và luồng thao tác: <a style="color:var(--accent)" href="../ui-v2-spec.md">ui-v2-spec.md</a></p></main>
+
+</body></html>

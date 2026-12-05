@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tìm người · VietCalendar v2</title><style>
+:root{--surface:#fff;--ink:#1f2124;--muted:#5f6368;--faint:#6f747a;--line:#e2e4e7;--hover:#f1f3f4;--field:#f1f3f4;
+--accent:#0f6e5c;--accent-ink:#fff;--accent-soft:#e0f0ec;--now:#c5372c;--shadow:0 1px 3px rgb(0 0 0/.2),0 4px 10px rgb(0 0 0/.08);
+--c-me:#0f6e5c;--c-team:#4b55b8;--c-home:#a8501f;--c-p1:#8e3f8c;--c-p2:#1d6a96;--c-hol:#5d6b1c}
+.dark{--surface:#121314;--ink:#e6e7e9;--muted:#a5a9ae;--faint:#8b9096;--line:#2f3235;--hover:#222426;--field:#222426;
+--accent:#6cc9b0;--accent-ink:#06231c;--accent-soft:#173b33;--now:#ff8a7e;--shadow:0 4px 16px rgb(0 0 0/.6);
+--c-me:#277c68;--c-team:#6069c4;--c-home:#a95a2c;--c-p1:#9f559d;--c-p2:#2e7299;--c-hol:#6e7d2a;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/20px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);background:var(--surface);-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app{height:100vh;min-height:760px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+header{height:64px;flex:none;display:flex;align-items:center;gap:4px;padding:0 12px 0 8px}
+.brand{display:flex;align-items:center;gap:8px;width:196px;font-size:20px;color:var(--muted)}
+.mark{width:32px;height:32px;border-radius:8px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;font-weight:700;font-size:16px}
+.ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;color:var(--muted);position:relative;flex:none}
+.ib:hover,.row:hover{background:var(--hover)}
+.btn{height:36px;border:1px solid var(--line);border-radius:18px;padding:0 16px;display:inline-flex;align-items:center;gap:6px;font-weight:500;background:var(--surface);white-space:nowrap}
+.btn.fill{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.text{border:0;color:var(--accent)}
+.title{font-size:22px;margin-left:8px;white-space:nowrap}
+.grow{flex:1}
+.av{width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-weight:600;font-size:13px;flex:none;margin-left:8px}
+.dot{position:absolute;top:8px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--now)}
+.main{flex:1;display:flex;min-height:0}
+aside{width:256px;flex:none;padding:4px 12px 12px 16px;overflow:hidden}
+.create{height:48px;border-radius:14px;box-shadow:var(--shadow);display:inline-flex;align-items:center;gap:10px;padding:0 18px 0 14px;font-weight:500;margin-bottom:16px;background:var(--surface)}
+.dark .create{background:#222426}
+.mini-h{display:flex;align-items:center;font-weight:500;padding-left:6px}.mini-h span{flex:1}
+.mini-h .ib{width:28px;height:28px}
+.mini{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));text-align:center;font-size:11px;margin:2px 0 12px}
+.mini div{height:24px;display:grid;place-items:center}
+.mini b{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:400}
+.mini .dow{color:var(--muted)}.mini .out{color:var(--faint)}
+.mini .today b{background:var(--accent);color:var(--accent-ink);font-weight:600}
+.mini .lm b{text-decoration:underline dotted var(--faint);text-underline-offset:3px}
+.search{height:36px;border-radius:6px;background:var(--field);display:flex;align-items:center;gap:10px;padding:0 10px;color:var(--muted)}
+.search.on{background:var(--surface);box-shadow:inset 0 -2px var(--accent),var(--shadow);color:var(--ink)}
+.caret{width:1px;height:18px;background:var(--accent);margin-left:-8px}
+.sec{display:flex;align-items:center;height:32px;margin-top:12px;font-weight:500;padding-left:6px;gap:4px}.sec span{flex:1}
+.sec svg{width:18px;height:18px;color:var(--muted)}
+.row{display:flex;align-items:center;gap:10px;height:28px;padding-left:6px;border-radius:4px;white-space:nowrap}
+.cb{width:16px;height:16px;border-radius:3px;background:var(--c);border:2px solid var(--c);display:grid;place-items:center;flex:none}
+.cb svg{width:12px;height:12px;stroke:#fff;stroke-width:3}.cb.off{background:transparent;border-color:var(--faint)}.cb.off svg{display:none}
+.row small{color:var(--faint);font-size:11px;margin-left:auto;padding-right:6px}
+.row .x{width:16px;height:16px;color:var(--muted);margin-right:4px}.row small+.x{margin-left:4px}
+/* time grid */
+.grid{flex:1;display:flex;flex-direction:column;min-width:0;border-top:1px solid transparent}
+.days{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));flex:none}
+.days .gmt{font-size:10px;color:var(--faint);align-self:end;text-align:right;padding:0 8px 2px 0}
+.dh{height:84px;text-align:center;border-left:1px solid var(--line);padding-top:6px}
+.dh .w{font-size:11px;font-weight:500;color:var(--muted)}
+.dh .n{font-size:24px;line-height:40px;width:40px;height:40px;margin:2px auto 0;border-radius:50%}
+.dh.today .w{color:var(--accent)}.dh.today .n{background:var(--accent);color:var(--accent-ink)}
+.lun{font-size:10px;line-height:12px;color:var(--faint)}
+.allday{display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));border-bottom:1px solid var(--line);flex:none}
+.allday>div{min-height:28px;border-left:1px solid var(--line);padding:2px 6px 4px 0}.allday>div:first-child{border:0}
+.body{flex:1;display:grid;grid-template-columns:56px repeat(7,minmax(0,1fr));overflow:hidden}
+.hours{position:relative}.hours span{position:absolute;right:8px;font-size:10px;line-height:12px;color:var(--faint)}
+.col{border-left:1px solid var(--line);position:relative;background:repeating-linear-gradient(transparent 0 47px,var(--line) 47px 48px)}
+.chip{border-radius:4px;background:var(--c);color:#fff;font-size:12px;line-height:15px;padding:2px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ev{position:absolute;border:1px solid var(--surface);white-space:normal;padding:2px 5px}
+.ev b{font-weight:500;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ev i{font-style:normal;font-size:11px;display:block;white-space:nowrap}
+.ev.short{display:flex;gap:4px;padding-top:0;white-space:nowrap}.ev.short b{flex:0 1 auto}
+.busy{background:color-mix(in srgb,var(--c) 12%,var(--surface));color:var(--ink);box-shadow:inset 0 0 0 1px var(--c)}
+.draft{box-shadow:var(--shadow)}
+.now{position:absolute;left:0;right:0;height:2px;background:var(--now);z-index:3}
+.now:before{content:'';position:absolute;left:-6px;top:-5px;width:12px;height:12px;border-radius:50%;background:var(--now)}
+/* month */
+.month{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:repeat(5,1fr);border-top:1px solid var(--line);min-width:0}
+.cell{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:4px 6px 0 0;min-width:0;overflow:hidden}
+.cell .top{text-align:center;font-size:12px;height:24px;position:relative;padding-left:6px}
+.cell .top b{font-weight:500;display:inline-block;min-width:24px;line-height:24px;border-radius:12px}
+.cell .top .lun{position:absolute;right:0;top:6px}
+.cell.out .top b{color:var(--faint)}.cell.today .top b{background:var(--accent);color:var(--accent-ink)}
+.cell .chip{margin:0 0 2px 4px;height:20px;line-height:20px;padding:0 6px}
+.line{display:flex;gap:6px;align-items:center;font-size:12px;height:20px;padding-left:10px;white-space:nowrap;overflow:hidden}
+.line s{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none;text-decoration:none}
+.more{font-size:12px;font-weight:500;color:var(--muted);padding-left:10px}
+/* floating */
+.pop{position:absolute;z-index:10;background:var(--surface);border-radius:10px;box-shadow:0 8px 32px rgb(0 0 0/.24),0 0 0 1px var(--line);padding:8px 16px 16px;width:400px}
+.pop .tools{display:flex;justify-content:flex-end;margin:0 -8px}
+.pop .tools .ib{width:36px;height:36px}
+.f{display:flex;gap:14px;margin-top:12px;align-items:flex-start}.f>svg,.f>.sq{color:var(--muted);margin-top:0}
+.sq{width:14px;height:14px;border-radius:4px;background:var(--c);margin:3px;flex:none}
+.pop h2{font-size:20px;font-weight:400;line-height:26px}
+.muted{color:var(--muted)}.sm{font-size:12px;line-height:16px}
+.input{font-size:20px;color:var(--faint);border-bottom:2px solid var(--accent);padding:2px 0 4px}
+.tabs{display:flex;gap:4px;margin-top:10px}.tabs span{padding:4px 10px;border-radius:6px;font-weight:500;color:var(--muted)}.tabs .on{background:var(--accent-soft);color:var(--accent)}
+.foot{display:flex;justify-content:flex-end;gap:8px;margin-top:16px;align-items:center}
+.menu{position:absolute;z-index:10;background:var(--surface);border-radius:8px;box-shadow:var(--shadow),0 0 0 1px var(--line);padding:6px 0;width:240px}
+.menu div{height:36px;display:flex;align-items:center;padding:0 16px;gap:12px}.menu div.on{background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu kbd{margin-left:auto}
+kbd{font:12px/18px ui-monospace,monospace;border:1px solid var(--line);border-radius:4px;padding:0 6px;background:var(--field);color:var(--ink)}
+.tour{position:absolute;z-index:11;width:300px;background:var(--accent);color:var(--accent-ink);border-radius:10px;padding:16px;box-shadow:var(--shadow)}
+.tour:before{content:'';position:absolute;left:-7px;top:22px;border:7px solid transparent;border-left:0;border-right-color:var(--accent)}
+.tour h3{font-size:16px;margin-bottom:4px}.tour .foot{justify-content:space-between;margin-top:12px}
+.tour .btn{background:var(--surface);color:var(--accent);border:0;height:32px}
+.note{position:fixed;right:12px;bottom:12px;z-index:20;background:#1f2124;color:#fff;font-size:12px;padding:6px 12px;border-radius:16px;opacity:.9;display:flex;gap:12px}
+</style></head>
+<body>
+<div class="app"><header><span class="ib" title="Ẩn/hiện thanh bên"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><div class="brand"><span class="mark">V</span>VietCalendar</div>
+<span class="btn">Hôm nay</span><span class="ib"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></span><span class="ib"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg></span><h1 class="title" style="font-weight:400">Tháng 12, 2026</h1><span class="grow"></span>
+<span class="ib" title="Tìm sự kiện (/)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg></span><span class="ib" title="Thông báo (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 1112 0v6M4 17h16M10 20h4"/></svg><i class="dot"></i></span><span class="ib" title="Trợ giúp"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.5a2.5 2.5 0 114 2c-1 .7-1.6 1.2-1.6 2.3M12 17h.01"/></svg></span><span class="ib" title="Cài đặt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></span>
+<span class="btn" style="margin-left:8px">Tuần <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></span><span class="av">AN</span></header><div class="main"><aside><div class="create"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Tạo <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></div>
+<div class="mini-h"><span>Tháng 12, 2026</span><i class="ib"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 6l-6 6 6 6"/></svg></i><i class="ib"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6l6 6-6 6"/></svg></i></div><div class="mini"><div class="dow">T2</div><div class="dow">T3</div><div class="dow">T4</div><div class="dow">T5</div><div class="dow">T6</div><div class="dow">T7</div><div class="dow">CN</div><div class="out"><b>30</b></div><div class=""><b>1</b></div><div class=""><b>2</b></div><div class=""><b>3</b></div><div class=""><b>4</b></div><div class=""><b>5</b></div><div class=""><b>6</b></div><div class=""><b>7</b></div><div class=""><b>8</b></div><div class="today"><b>9</b></div><div class=""><b>10</b></div><div class=""><b>11</b></div><div class=""><b>12</b></div><div class=""><b>13</b></div><div class=""><b>14</b></div><div class=""><b>15</b></div><div class=""><b>16</b></div><div class=""><b>17</b></div><div class=""><b>18</b></div><div class=""><b>19</b></div><div class=""><b>20</b></div><div class=""><b>21</b></div><div class=""><b>22</b></div><div class="lm"><b>23</b></div><div class=""><b>24</b></div><div class=""><b>25</b></div><div class=""><b>26</b></div><div class=""><b>27</b></div><div class=""><b>28</b></div><div class=""><b>29</b></div><div class=""><b>30</b></div><div class=""><b>31</b></div><div class="out"><b>1</b></div><div class="out"><b>2</b></div><div class="out"><b>3</b></div></div>
+<div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.5 2.7-5.5 6-5.5s6 2 6 5.5M16 5.5a3 3 0 010 5.5M18 14c2 .7 3 2.5 3 5"/></svg><span>Tìm người</span></div><div class="row"><span class="cb" style="--c:var(--c-p1)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Trần Thu Hà<small>chi tiết</small><span class="x" title="Bỏ Trần Thu Hà"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div><div class="row"><span class="cb" style="--c:var(--c-p2)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Lê Quang Minh<small>chỉ bận</small><span class="x" title="Bỏ Lê Quang Minh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span></div>
+<div class="sec"><span>Lịch hẹn</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></div>
+<div class="sec"><span>Lịch của tôi</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></div><div class="row"><span class="cb" style="--c:var(--c-me)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Nguyễn Minh An</div><div class="row"><span class="cb" style="--c:var(--c-team)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Nhóm Sản phẩm</div><div class="row"><span class="cb" style="--c:var(--c-home)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Gia đình</div><div class="row"><span class="cb" style="--c:var(--c-hol)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Việc cần làm</div>
+<div class="sec"><span>Lịch khác</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></div><div class="row"><span class="cb" style="--c:var(--c-hol)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>Ngày lễ Việt Nam</div></aside><div class="grid"><div class="days"><div class="gmt">GMT+7</div><div class="dh"><div class="w">T2</div><div class="n">7</div></div><div class="dh"><div class="w">T3</div><div class="n">8</div></div><div class="dh today"><div class="w">T4</div><div class="n">9</div><div class="lun" title="Mùng 1 tháng 11 âm lịch">ÂL 1/11</div></div><div class="dh"><div class="w">T5</div><div class="n">10</div></div><div class="dh"><div class="w">T6</div><div class="n">11</div></div><div class="dh"><div class="w">T7</div><div class="n">12</div></div><div class="dh"><div class="w">CN</div><div class="n">13</div></div></div><div class="allday"><div></div><div></div><div></div><div><div class="chip" style="--c:var(--c-home)">Cúng mùng 1</div></div><div><div class="chip" style="--c:var(--c-team)">Hội thảo UX</div></div><div></div><div><div class="chip" style="--c:var(--c-home)">Về quê Nam Định</div></div><div></div></div><div class="body"><div class="hours"><span style="top:42px">08:00</span><span style="top:90px">09:00</span><span style="top:138px">10:00</span><span style="top:186px">11:00</span><span style="top:234px">12:00</span><span style="top:282px">13:00</span><span style="top:330px">14:00</span><span style="top:378px">15:00</span><span style="top:426px">16:00</span><span style="top:474px">17:00</span><span style="top:522px">18:00</span><span style="top:570px">19:00</span><span style="top:618px">20:00</span><span style="top:666px">21:00</span></div><div class="col"><div class="chip ev " style="--c:var(--c-team);top:96.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(50.0% - 0px)"><b>Họp giao ban</b><i>09:00 – 10:00</i></div><div class="chip ev " style="--c:var(--c-p1);top:96.0px;height:47.0px;left:calc(50.0% + 0px);width:calc(50.0% - 8px)"><b>Giao ban Kinh doanh</b><i>09:00 – 10:00</i></div><div class="chip ev busy" style="--c:var(--c-p2);top:288.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Bận</b><i>13:00 – 14:00</i></div><div class="chip ev " style="--c:var(--c-me);top:336.0px;height:71.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Duyệt thiết kế</b><i>14:00 – 15:30</i></div></div><div class="col"><div class="chip ev " style="--c:var(--c-team);top:144.0px;height:71.0px;left:calc(0.0% + 0px);width:calc(50.0% - 0px)"><b>Lập kế hoạch quý</b><i>10:00 – 11:30</i></div><div class="chip ev busy" style="--c:var(--c-p2);top:144.0px;height:47.0px;left:calc(50.0% + 0px);width:calc(50.0% - 8px)"><b>Bận</b><i>10:00 – 11:00</i></div><div class="chip ev " style="--c:var(--c-p1);top:384.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Đào tạo nội bộ</b><i>15:00 – 16:00</i></div></div><div class="col"><div class="chip ev short " style="--c:var(--c-team);top:96.0px;height:23.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Họp nhanh</b><i>09:00</i></div><div class="chip ev " style="--c:var(--c-team);top:144.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Demo sprint</b><i>10:00 – 11:00</i></div><div class="chip ev busy" style="--c:var(--c-p2);top:288.0px;height:71.0px;left:calc(0.0% + 0px);width:calc(50.0% - 0px)"><b>Bận</b><i>13:00 – 14:30</i></div><div class="chip ev " style="--c:var(--c-p1);top:336.0px;height:47.0px;left:calc(50.0% + 0px);width:calc(50.0% - 8px)"><b>Báo cáo tuần</b><i>14:00 – 15:00</i></div><div class="chip ev " style="--c:var(--c-me);top:384.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Gọi đối tác An Phát</b><i>15:00 – 16:00</i></div><div class="now" style="top:208.0px"></div></div><div class="col"><div class="chip ev " style="--c:var(--c-me);top:72.0px;height:71.0px;left:calc(0.0% + 0px);width:calc(50.0% - 0px)"><b>Phỏng vấn ứng viên</b><i>08:30 – 10:00</i></div><div class="chip ev busy" style="--c:var(--c-p2);top:96.0px;height:95.0px;left:calc(50.0% + 0px);width:calc(50.0% - 8px)"><b>Bận</b><i>09:00 – 11:00</i></div><div class="chip ev " style="--c:var(--c-me);top:336.0px;height:143.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Thời gian tập trung</b><i>14:00 – 17:00</i></div></div><div class="col"><div class="chip ev " style="--c:var(--c-team);top:96.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Họp giao ban</b><i>09:00 – 10:00</i></div><div class="chip ev " style="--c:var(--c-me);top:144.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(50.0% - 0px)"><b>Rà soát ngân sách</b><i>10:00 – 11:00</i></div><div class="chip ev " style="--c:var(--c-me);top:168.0px;height:47.0px;left:calc(50.0% + 0px);width:calc(50.0% - 8px)"><b>Hỗ trợ khách hàng</b><i>10:30 – 11:30</i></div><div class="chip ev " style="--c:var(--c-p1);top:336.0px;height:47.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Gặp nhà cung cấp</b><i>14:00 – 15:00</i></div><div class="chip ev busy" style="--c:var(--c-p2);top:408.0px;height:71.0px;left:calc(0.0% + 0px);width:calc(100.0% - 8px)"><b>Bận</b><i>15:30 – 17:00</i></div></div><div class="col"></div><div class="col"></div></div></div></div></div>
+<div class="note"><a href="index.html">← Danh sách mockup</a><span>Dữ liệu giả</span></div>
+</body></html>
