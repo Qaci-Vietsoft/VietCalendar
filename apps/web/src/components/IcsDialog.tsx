@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Api, ApiError } from '../api/client';
 import { t } from '../i18n';
 import { fold } from '../lib/format';
+import { icsReason } from '../lib/icsError';
 import { canEdit } from '../lib/types';
 import type { Calendar } from '../lib/types';
 import { Modal } from './ui';
@@ -48,7 +49,7 @@ export function IcsDialog(props: {
       .then(setStatus, (e: ApiError) =>
         setError(
           e.status === 422
-            ? t('ics.refused', { reason: e.message })
+            ? t('ics.refused', { reason: icsReason(e.message) })
             : e.message,
         ),
       )

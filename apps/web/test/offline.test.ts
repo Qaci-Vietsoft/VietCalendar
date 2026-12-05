@@ -90,3 +90,68 @@ test('signing out offline erases data and ends the session later', async () => {
   await get('/me');
   expect(calls).toEqual(['POST /api/v1/auth/logout', 'GET /api/v1/me']);
 });
+
+/** A server whose session and logout can be broken, over one shared store. */
+function server() {
+  const store = memoryStore();
+  const state = { status: 200, logout: 204, calls: [] as string[] };
+  const tab = () => {
+    const offline = createOffline(async (request) => {
+      if (!online) throw new TypeError('offline');
+      const path = new URL(request.url).pathname;
+      state.calls.push(path);
+      if (path.endsWith('logout'))
+        return new Response(null, { status: state.logout });
+      if (path.endsWith('login') && state.status !== 200)
+        return new Response('{}', { status: 401 });
+      return state.status === 200
+        ? Response.json({ id: user })
+        : new Response('{}', { status: state.status });
+    }, store);
+    return (path: string, method = 'GET') =>
+      offline.fetch(new Request(`${URL_}${path}`, { method }));
+  };
+  return { store, state, tab };
+}
+
+test('a fresh tab told the session ended erases the saved account', async () => {
+  const { store, state, tab } = server();
+  await tab()('/me');
+  await tab()(WEEK);
+  state.status = 401;
+  expect((await tab()('/me')).status).toBe(401);
+  expect(await store.owner()).toBeUndefined();
+  expect(flags.has('vietcalendar-account')).toBe(false);
+  online = false;
+  await expect(tab()('/me')).rejects.toThrow();
+  await expect(tab()(WEEK)).rejects.toThrow();
+});
+
+test('a wrong password or a superseded tab erases nothing', async () => {
+  const { store, state, tab } = server();
+  const first = tab();
+  await first('/me');
+  state.status = 401;
+  await first('/auth/login', 'POST');
+  expect(await store.owner()).toBe('u1');
+  state.status = 200;
+  user = 'u2';
+  await tab()('/auth/login', 'POST');
+  state.status = 401;
+  await first(WEEK);
+  expect(await store.owner()).toBe('u2');
+});
+
+test('a logout the server refuses stays pending', async () => {
+  const { state, tab } = server();
+  const get = tab();
+  await get('/me');
+  state.logout = 503;
+  expect((await get('/auth/logout', 'POST')).status).toBe(204);
+  expect((await get('/me')).status).toBe(401);
+  expect((await tab()('/me')).status).toBe(401);
+  state.logout = 204;
+  state.calls = [];
+  await get('/me');
+  expect(state.calls).toEqual(['/api/v1/auth/logout', '/api/v1/me']);
+});

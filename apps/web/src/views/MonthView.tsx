@@ -6,7 +6,7 @@ import { WEEKDAYS, WEEKDAYS_LONG, t } from '../i18n';
 import { DayChip } from './DayChip';
 import { usePending } from './usePending';
 import { Lunar, Markers } from './DayLabel';
-import { onDay, preview, timeLabel } from './model';
+import { dayLabel, onDay, preview } from './model';
 import type { ViewProps } from './model';
 
 const VISIBLE = 3;
@@ -158,7 +158,7 @@ export function MonthView(props: ViewProps) {
             style={{ '--c': item.color } as CSSProperties}
             onClick={() => props.onOpen(items.find((i) => i.key === item.key)!)}
           >
-            <time>{timeLabel(item)}</time>
+            <time>{dayLabel(item, date)}</time>
             <span>{item.title}</span>
           </button>
         ))}

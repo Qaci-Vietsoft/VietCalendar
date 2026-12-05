@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import type { EventInput } from '../src/lib/types';
 import { fromForm, toForm } from '../src/components/repeat';
 import {
   formatDate,
@@ -9,8 +10,8 @@ import {
 } from '../src/lib/date';
 import { layoutColumns } from '../src/lib/layout';
 import { applyDelta, inputForScope, noDelta } from '../src/lib/when';
+import { icsReason } from '../src/lib/icsError';
 import { move } from '../src/views/model';
-import type { EventInput } from '../src/lib/types';
 
 const VN = 'Asia/Ho_Chi_Minh';
 
@@ -133,4 +134,50 @@ test('repeat form round-trips solar and lunar rules', () => {
     },
   ];
   for (const rule of rules) expect(fromForm(toForm(rule), true)).toEqual(rule);
+});
+
+test('moving a changed occurrence for the whole series keeps its text out', () => {
+  const at = (date: string, from: string, to: string) => ({
+    start: `${date}T${from}:00+07:00`,
+    end: `${date}T${to}:00+07:00`,
+    timezone: 'Asia/Ho_Chi_Minh',
+  });
+  const master: EventInput = {
+    calendarId: 'c',
+    title: 'Họp tuần',
+    when: at('2026-12-07', '09:00', '10:00'),
+    repeat: { rrule: 'FREQ=WEEKLY' },
+    kind: 'event',
+    busy: true,
+    guests: [],
+    resourceIds: [],
+    reminders: [],
+  };
+  const original: EventInput = {
+    ...master,
+    title: 'Họp tổng kết',
+    location: 'Phòng 2',
+    when: at('2026-12-14', '09:00', '11:00'),
+  };
+  const body = inputForScope({
+    scope: 'all',
+    master,
+    original,
+    before: original.when,
+    edited: { ...original, when: at('2026-12-14', '09:15', '11:15') },
+    repeatChanged: false,
+  });
+  expect(body.title).toBe('Họp tuần');
+  expect(body.location).toBeUndefined();
+  expect(body.when).toEqual(at('2026-12-07', '09:15', '10:15'));
+});
+
+test('import refusals are explained in Vietnamese', () => {
+  expect(icsReason('Not an iCalendar file')).toBe(
+    'đây không phải tệp iCalendar (.ics)',
+  );
+  expect(icsReason('abc@x: Unsupported RRULE part')).toBe(
+    'có quy tắc lặp lại không được hỗ trợ (sự kiện abc@x)',
+  );
+  expect(icsReason('Something new')).toBe('tệp có nội dung chưa được hỗ trợ');
 });

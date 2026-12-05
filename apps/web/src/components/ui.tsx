@@ -11,6 +11,24 @@ export function useSystemTheme() {
   }, []);
 }
 
+const FOCUSABLE =
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]';
+
+/** Open dialogs, topmost last. */
+const stack: HTMLElement[] = [];
+
+/** Makes everything around `node` unreachable; returns the undo. */
+function isolate(node: HTMLElement) {
+  const hidden: Element[] = [];
+  for (let at = node; at !== document.body; at = at.parentElement!)
+    for (const other of at.parentElement!.children)
+      if (other !== at && !other.hasAttribute('inert')) {
+        other.setAttribute('inert', '');
+        hidden.push(other);
+      }
+  return () => hidden.forEach((e) => e.removeAttribute('inert'));
+}
+
 export function Modal(props: {
   title: string;
   onClose: () => void;
@@ -21,11 +39,42 @@ export function Modal(props: {
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const close = useRef(props.onClose);
+  close.current = props.onClose;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const panel = ref.current!;
-    (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus();
-    return () => previous?.focus();
+    const release = isolate(panel.parentElement!);
+    stack.push(panel);
+    (
+      panel.querySelector<HTMLElement>('[data-autofocus]') ??
+      panel.querySelector<HTMLElement>(FOCUSABLE) ??
+      panel
+    ).focus();
+    // On the window: a pressed button that disables itself drops focus to
+    // <body>, outside the dialog.
+    const keys = (e: KeyboardEvent) => {
+      if (stack.at(-1) !== panel || e.defaultPrevented) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close.current();
+      }
+      if (e.key !== 'Tab') return;
+      const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const edge = e.shiftKey ? items[0] : items.at(-1);
+      const active = document.activeElement;
+      if (active === edge || active === panel || !panel.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? items.at(-1) : items[0])?.focus();
+      }
+    };
+    window.addEventListener('keydown', keys);
+    return () => {
+      window.removeEventListener('keydown', keys);
+      stack.splice(stack.indexOf(panel), 1);
+      release();
+      previous?.focus();
+    };
   }, []);
   return (
     <div
@@ -41,23 +90,6 @@ export function Modal(props: {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            props.onClose();
-          }
-          if (e.key !== 'Tab') return;
-          const items = [
-            ...ref.current!.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
-            ),
-          ];
-          const edge = e.shiftKey ? items[0] : items.at(-1);
-          if (document.activeElement === edge) {
-            e.preventDefault();
-            (e.shiftKey ? items.at(-1) : items[0])?.focus();
-          }
-        }}
       >
         <header className="modal-head">
           <h2 id={titleId}>{props.title}</h2>

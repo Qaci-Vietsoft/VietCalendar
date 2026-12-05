@@ -85,10 +85,12 @@ export function rebaseWhen(master: When, before: When, after: When): When {
     );
   }
   const [m0] = walls(master);
-  const [b0] = walls(before);
+  const [b0, b1] = walls(before);
   const [a0, a1] = walls(after);
+  const [, m1] = walls(master);
   const start = m0! + (a0! - b0!);
-  const end = start + (a1! - a0!);
+  // The change in length, not the length: an exception may have its own.
+  const end = start + (m1! - m0!) + (a1! - a0! - (b1! - b0!));
   if (isAllDay(after))
     return {
       startDate: new Date(start).toISOString().slice(0, 10),
@@ -145,6 +147,37 @@ export function shiftRepeat(
 
 export const weekdayCode = (date: string) => CODES[weekday(date) - 1]!;
 
+const FIELDS = [
+  'calendarId',
+  'title',
+  'kind',
+  'busy',
+  'location',
+  'description',
+  'reminders',
+  'guests',
+  'resourceIds',
+] as const;
+
+/** The master with only what differs between the instance and its edit. */
+function patched(
+  master: EventInput,
+  original: EventInput,
+  edited: EventInput,
+): EventInput {
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+  return {
+    ...master,
+    ...Object.fromEntries(
+      FIELDS.filter((k) => !same(original[k], edited[k])).map((k) => [
+        k,
+        edited[k],
+      ]),
+    ),
+  };
+}
+
 /** Builds the PUT body for a scope from the edited instance. */
 export function inputForScope(args: {
   scope: Scope;
@@ -153,6 +186,8 @@ export function inputForScope(args: {
   edited: EventInput;
   repeatChanged: boolean;
   newLunarDay?: Day;
+  /** The instance as it was; keeps its own text off the whole series. */
+  original?: EventInput;
 }): EventInput {
   const { scope, master, before, edited, repeatChanged, newLunarDay } = args;
   const oldDate = startDateOf(before);
@@ -165,5 +200,9 @@ export function inputForScope(args: {
     scope === 'all'
       ? rebaseWhen(master.when, before, edited.when)
       : edited.when;
-  return { ...edited, when, ...(repeat ? { repeat } : {}) };
+  const base =
+    scope === 'all' && args.original
+      ? patched(master, args.original, edited)
+      : edited;
+  return { ...base, when, ...(repeat ? { repeat } : {}) };
 }

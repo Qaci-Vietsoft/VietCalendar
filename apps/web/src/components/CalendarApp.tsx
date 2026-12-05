@@ -90,6 +90,11 @@ interface Editing {
   saved?: EventInput;
   saveError?: string;
   proposing?: boolean;
+  /** A retry keeps what the failed save had already decided. */
+  retryScope?: Scope;
+  repeatChanged?: boolean;
+  /** A create that may or may not have reached the server. */
+  attempt?: EventInput;
 }
 
 interface Peek {
@@ -100,9 +105,22 @@ interface Peek {
   event?: EventData;
 }
 
+/** Calendars of other people stay off until chosen, per account and device. */
+function storedOthers(userId: string): string[] {
+  try {
+    return JSON.parse(
+      localStorage.getItem(`vietcalendar-others-${userId}`) ?? '[]',
+    ) as string[];
+  } catch {
+    return [];
+  }
+}
+
 /** A delete that waits out the undo window before it is sent. */
 interface Held {
   id: number;
+  title: string;
+  undo: () => void;
   hides: (o: Occurrence) => boolean;
   timer: ReturnType<typeof setTimeout>;
   /** `leaving` sends at once: a closing page runs no later tasks. */
@@ -222,7 +240,10 @@ export function CalendarApp(props: {
     null,
   );
   const [removed, setRemoved] = useState<Held[]>([]);
-  const held = useRef<Held | null>(null);
+  /** Deletes still inside their own undo windows, oldest first. */
+  const held = useRef<Held[]>([]);
+  /** Failed drafts waiting for the open editor to close. */
+  const parked = useRef<Editing[]>([]);
   /** Where the last press landed, for popovers opened by it. */
   const pointer = useRef({ x: 0, y: 0 });
   const [drawer, setDrawer] = useState(false);
@@ -255,6 +276,8 @@ export function CalendarApp(props: {
     const wanted = new URLSearchParams(window.location.search).get('do');
     return wanted === 'tasks' ? 'tasks' : null;
   });
+  const [shownOthers, setShownOthers] = useState(() => storedOthers(user.id));
+  const [people, setPeople] = useState<User[]>([]);
   const inbox = useNotices(api);
   const unread = inbox.notices.filter((n) => !n.read).length;
 
@@ -278,9 +301,29 @@ export function CalendarApp(props: {
     }
   };
 
+  /** What the server last confirmed, and the newest choice not yet sent. */
+  const confirmed = useRef<Settings | null>(null);
+  const unsent = useRef<Settings | null>(null);
+  const writing = useRef(false);
+  const loadSettings = () =>
+    api.settings().then((loaded) => {
+      confirmed.current = loaded;
+      setSettings(loaded);
+    }, fail);
+
   useEffect(() => {
-    api.settings().then(setSettings, fail);
+    void loadSettings();
   }, [api]);
+
+  useEffect(() => {
+    // Without names the calendars keep their own.
+    api.people().then(setPeople, () => undefined);
+  }, [api]);
+
+  useEffect(() => {
+    if (editing || !parked.current.length) return;
+    setEditing(parked.current.shift()!);
+  }, [editing]);
 
   useEffect(() => {
     api.calendars().then(setCalendars, fail);
@@ -292,7 +335,34 @@ export function CalendarApp(props: {
 
   const resourceCalendars = new Set(resources.map((r) => r.calendarId));
   /** Calendars people keep; a room's calendar only mirrors its bookings. */
-  const personal = calendars.filter((c) => !resourceCalendars.has(c.id));
+  const own = calendars.filter((c) => !resourceCalendars.has(c.id));
+  // Everyone's first calendar has the same name, so say whose it is.
+  const personal = own.map((c) => {
+    const owner =
+      c.ownerId !== user.id && people.find((p) => p.id === c.ownerId)?.name;
+    return owner && !c.name.includes(owner)
+      ? { ...c, name: `${c.name} · ${owner}` }
+      : c;
+  });
+  const others = own.filter((c) => c.ownerId !== user.id).map((c) => c.id);
+  const hidden = [
+    ...(settings?.hiddenCalendarIds ?? []).filter((id) => !others.includes(id)),
+    ...others.filter((id) => !shownOthers.includes(id)),
+  ];
+  const toggleOther = (calendarId: string) => {
+    const next = shownOthers.includes(calendarId)
+      ? shownOthers.filter((x) => x !== calendarId)
+      : [...shownOthers, calendarId];
+    setShownOthers(next);
+    try {
+      localStorage.setItem(
+        `vietcalendar-others-${user.id}`,
+        JSON.stringify(next),
+      );
+    } catch {
+      /* storage can be blocked */
+    }
+  };
   const toggleResource = (calendarId: string) => {
     const next = shownResources.includes(calendarId)
       ? shownResources.filter((x) => x !== calendarId)
@@ -322,7 +392,7 @@ export function CalendarApp(props: {
   // Fresh data as soon as the network returns.
   useEffect(() => {
     const online = () => {
-      if (!settings) api.settings().then(setSettings, fail);
+      if (!settings) void loadSettings();
       setError('');
       reload();
       void inbox.reload();
@@ -344,7 +414,7 @@ export function CalendarApp(props: {
     .filter((c) =>
       resourceCalendars.has(c.id)
         ? shownResources.includes(c.id)
-        : !settings?.hiddenCalendarIds.includes(c.id),
+        : !hidden.includes(c.id),
     )
     .map((c) => c.id)
     .join(',');
@@ -415,7 +485,7 @@ export function CalendarApp(props: {
       pointer.current = { x: e.clientX, y: e.clientY };
     };
     // Leaving the page ends the undo window.
-    const leave = () => held.current?.send(true);
+    const leave = () => held.current.forEach((entry) => entry.send(true));
     window.addEventListener('pointerdown', track, true);
     window.addEventListener('pointerup', track, true);
     window.addEventListener('pagehide', leave);
@@ -456,17 +526,30 @@ export function CalendarApp(props: {
     });
   }, [occurrences, removed, calendars, resources, timezone, offline]);
 
+  /** One write at a time; only the newest waiting choice is sent. */
   const saveSettings = (next: Settings) => {
-    const previous = settings;
     setSettings(next);
-    api.saveSettings(next).then(
-      // Almanac toggles are applied by the server.
-      () => reload(),
-      (e) => {
-        setSettings(previous);
-        fail(e);
-      },
-    );
+    unsent.current = next;
+    if (writing.current) return;
+    writing.current = true;
+    void (async () => {
+      while (unsent.current) {
+        const sending = unsent.current;
+        unsent.current = null;
+        try {
+          await api.saveSettings(sending);
+          confirmed.current = sending;
+          // Almanac toggles are applied by the server.
+          reload();
+        } catch (e) {
+          // A newer choice carries this one and gets its own attempt.
+          if (unsent.current) continue;
+          setSettings(confirmed.current);
+          fail(e);
+        }
+      }
+      writing.current = false;
+    })();
   };
 
   const lunarOf = useCallback(
@@ -507,6 +590,7 @@ export function CalendarApp(props: {
             : undefined;
         body = inputForScope({
           scope,
+          original: change.previous ?? change.editor?.saved,
           master,
           before,
           edited,
@@ -541,7 +625,15 @@ export function CalendarApp(props: {
           : undefined;
       setToast(t('event.moved', { title: edited.title }), undo);
     } catch (e) {
-      refused(e, change.editor && { ...change.editor, input: edited });
+      refused(
+        e,
+        change.editor && {
+          ...change.editor,
+          input: edited,
+          repeatChanged,
+          retryScope: series ? scope : undefined,
+        },
+      );
     }
     reload();
   }
@@ -598,9 +690,9 @@ export function CalendarApp(props: {
     instanceKey: string,
     title: string,
   ) {
-    held.current?.send();
     const entry = {
       id: Date.now() + Math.random(),
+      title: title || t('event.untitled'),
       hides: (o: Occurrence) =>
         o.eventId === eventId &&
         (scope === 'all' ||
@@ -609,10 +701,14 @@ export function CalendarApp(props: {
             : o.instanceKey >= instanceKey)),
     } as Held;
     const forget = () => setRemoved((list) => list.filter((x) => x !== entry));
-    entry.send = (leaving) => {
+    const close = () => {
       clearTimeout(entry.timer);
-      if (held.current === entry) held.current = null;
-      setToastState((now) => (now?.undo === undo ? null : now));
+      held.current = held.current.filter((x) => x !== entry);
+    };
+    entry.send = (leaving) => {
+      close();
+      // Redraws, dropping the undo button.
+      setRemoved((list) => [...list]);
       const request = () =>
         api
           .deleteEvent(
@@ -631,27 +727,45 @@ export function CalendarApp(props: {
               fail(e);
             },
           );
-      saving.current = leaving ? request() : saving.current.then(request);
+      // A closing page cannot wait for the queue.
+      if (leaving) void request();
+      else saving.current = saving.current.then(request);
     };
-    const undo = () => {
-      clearTimeout(entry.timer);
-      held.current = null;
+    entry.undo = () => {
+      close();
       forget();
       setToast(t('event.undone'));
     };
     entry.timer = setTimeout(entry.send, UNDO_MS);
-    held.current = entry;
+    held.current = [...held.current, entry];
     setRemoved((list) => [...list, entry]);
-    setToast(t('event.deleted', { title: title || t('event.untitled') }), undo);
+    setToastState(null);
   }
 
-  /** Keeps the form when a save is refused, e.g. the room was just taken. */
+  /** Sends every delete still waiting. */
+  const flush = (leaving?: boolean) =>
+    held.current.forEach((entry) => entry.send(leaving));
+
+  /** Keeps the form when a save fails; a refusal also says why. */
   function refused(e: unknown, editor?: Editing) {
-    if (!(e instanceof ApiError) || ![409, 422].includes(e.status))
-      return fail(e);
-    const message = e.status === 409 ? t('resource.conflictSave') : e.message;
-    if (editor) setEditing({ ...editor, saveError: message });
-    else setError(message);
+    if (!(e instanceof ApiError) || e.status === 401) return fail(e);
+    if (!editor && ![409, 422].includes(e.status)) return fail(e);
+    const reason = e.status === 409 ? t('resource.conflictSave') : e.message;
+    if (!editor) return setError(reason);
+    const draft = {
+      ...editor,
+      saveError: editor.retryScope
+        ? t('event.retryScope', {
+            message: reason,
+            scope: t(`scope.${editor.retryScope}`),
+          })
+        : reason,
+    };
+    setEditing((open) => {
+      if (!open) return draft;
+      parked.current.push(draft);
+      return open;
+    });
   }
 
   /** Asks for a scope when the stored event repeats. */
@@ -835,25 +949,69 @@ export function CalendarApp(props: {
       preset,
     );
 
-  function onSave(input: EventInput, repeatChanged: boolean) {
+  /**
+   * Creates an event. After a failure without an answer the first request may
+   * have landed, so a retry looks for it before sending another.
+   */
+  async function create(input: EventInput, current: Editing) {
+    const { attempt } = current;
+    try {
+      const sent = attempt && (await landed(attempt));
+      if (!sent) await api.createEvent(input);
+      else if (JSON.stringify(input) !== JSON.stringify(attempt))
+        await api.updateEvent(sent, 'all', input);
+      reload();
+    } catch (e) {
+      const unknown =
+        e instanceof ApiError && (e.status === 0 || e.status >= 500);
+      refused(e, {
+        ...current,
+        input,
+        attempt: attempt ?? (unknown ? input : undefined),
+      });
+    }
+  }
+
+  /** The id of an event matching an unanswered create, if it exists. */
+  async function landed(attempt: EventInput) {
+    const { when } = attempt;
+    const [start, end] = isAllDay(when)
+      ? [
+          isoInZone(instantAt(when.startDate, 0, timezone), timezone),
+          isoInZone(instantAt(when.endDate, 0, timezone), timezone),
+        ]
+      : [when.start, when.end];
+    const found = await api.occurrences(start, end, [attempt.calendarId]);
+    const starts = (w: When) =>
+      isAllDay(w) ? w.startDate : Date.parse(w.start);
+    return found.find(
+      (o) => o.title === attempt.title && starts(o.when) === starts(when),
+    )?.eventId;
+  }
+
+  function onSave(input: EventInput, changed: boolean) {
     const current = editing!;
     setEditing(null);
     if (!current.target) {
-      api
-        .createEvent(input)
-        .then(reload, (e) => refused(e, { ...current, input }));
+      void create(input, current);
       return;
     }
-    saving.current =
-      commit(
-        {
-          ...current.target,
-          edited: input,
-          repeatChanged,
-          editor: { ...current, saved: current.saved ?? current.input },
-        },
-        !!(current.saved ?? current.input).repeat,
-      ) ?? saving.current;
+    const repeatChanged = changed || !!current.repeatChanged;
+    const stored = current.saved ?? current.input;
+    const change = {
+      ...current.target,
+      edited: input,
+      repeatChanged,
+      editor: { ...current, saved: stored },
+    };
+    const { retryScope } = current;
+    if (retryScope && !(repeatChanged && retryScope === 'this')) {
+      saving.current = saving.current.then(() =>
+        persist(change, retryScope, true),
+      );
+      return;
+    }
+    saving.current = commit(change, !!stored.repeat) ?? saving.current;
   }
 
   function onDelete() {
@@ -902,7 +1060,8 @@ export function CalendarApp(props: {
     if (action === 'help') return setPanel('keys');
     if (action === 'search' || action === 'tasks' || action === 'notices')
       return setPanel(action);
-    if (action === 'undo') return toast?.undo?.();
+    if (action === 'undo')
+      return (toast?.undo ?? held.current.at(-1)?.undo)?.();
     setPage('calendar');
     if (action === 'today') setDate('');
     else if (action === 'new') createNow();
@@ -912,7 +1071,7 @@ export function CalendarApp(props: {
   };
   useShortcuts(act);
 
-  const create = (kind: CreateKind) => {
+  const make = (kind: CreateKind) => {
     setDrawer(false);
     if (kind === 'task') return setPanel('tasks');
     if (kind === 'appointment') return setPage('schedules');
@@ -1126,24 +1285,30 @@ export function CalendarApp(props: {
             setPage(next);
             setDrawer(false);
           }}
-          hidden={settings?.hiddenCalendarIds ?? []}
+          hidden={hidden}
           onSelectDate={(d) => {
             setPage('calendar');
             setDate(d);
             setDrawer(false);
           }}
           onToggle={(id) => {
+            if (others.includes(id)) return toggleOther(id);
             if (!settings) return;
-            const hidden = settings.hiddenCalendarIds;
+            const off = settings.hiddenCalendarIds;
             saveSettings({
               ...settings,
-              hiddenCalendarIds: hidden.includes(id)
-                ? hidden.filter((x) => x !== id)
-                : [...hidden, id],
+              hiddenCalendarIds: off.includes(id)
+                ? off.filter((x) => x !== id)
+                : [...off, id],
             });
           }}
-          onEditCalendar={(calendar) => setCalendarDialog({ calendar })}
-          onCreate={create}
+          // The dialog saves the stored name, not the labelled one.
+          onEditCalendar={(calendar) =>
+            setCalendarDialog({
+              calendar: own.find((c) => c.id === calendar?.id) ?? null,
+            })
+          }
+          onCreate={make}
           offline={offline}
           onTool={(tool) => {
             setDrawer(false);
@@ -1166,7 +1331,7 @@ export function CalendarApp(props: {
               className="ghost small"
               onClick={() => {
                 setError('');
-                if (!settings) api.settings().then(setSettings, fail);
+                if (!settings) void loadSettings();
                 reload();
               }}
             >
@@ -1226,13 +1391,31 @@ export function CalendarApp(props: {
           ＋
         </button>
       )}
-      {toast && (
-        <div className="toast" role="status">
-          {toast.text}
-          {toast.undo && (
-            <button type="button" onClick={toast.undo}>
-              {t('event.undo')}
-            </button>
+      {(toast || removed.length > 0) && (
+        <div className="toasts">
+          {removed.map((entry) => (
+            // Sent but not yet confirmed deletes can no longer be undone.
+            <div
+              className="toast"
+              role="status"
+              key={entry.id}
+              hidden={!held.current.includes(entry)}
+            >
+              {t('event.deleted', { title: entry.title })}
+              <button type="button" onClick={entry.undo}>
+                {t('event.undo')}
+              </button>
+            </div>
+          ))}
+          {toast && (
+            <div className="toast" role="status">
+              {toast.text}
+              {toast.undo && (
+                <button type="button" onClick={toast.undo}>
+                  {t('event.undo')}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1246,9 +1429,7 @@ export function CalendarApp(props: {
           day={days.get(quick.draft.startDate)}
           onSave={(input) => {
             setQuick(null);
-            api
-              .createEvent(input)
-              .then(reload, (e) => refused(e, { readOnly: false, input }));
+            void create(input, { readOnly: false, input });
           }}
           onMore={(input) => {
             setQuick(null);
@@ -1266,7 +1447,8 @@ export function CalendarApp(props: {
           event={peek.event}
           color={peek.color}
           calendarName={
-            calendars.find((c) => c.id === peek.occ.calendarId)?.name
+            personal.concat(calendars).find((c) => c.id === peek.occ.calendarId)
+              ?.name
           }
           timeZone={timezone}
           day={days.get(startDateOf(peek.occ.when))}
@@ -1484,7 +1666,7 @@ export function CalendarApp(props: {
           onAdjusted={reload}
           onLogout={() => {
             // Anything still waiting for undo is sent while signed in.
-            held.current?.send();
+            flush();
             void saving.current.then(() =>
               api.logout().then(props.onLogout, fail),
             );

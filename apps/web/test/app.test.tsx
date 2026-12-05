@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { createApi } from '../src/api/client';
+import { ApiError, createApi } from '../src/api/client';
 import type { Api } from '../src/api/client';
 import { createMockServer } from './fake/server';
 import { App } from '../src/App';
@@ -291,4 +291,115 @@ test('a move can be undone', async () => {
   expect(await occurrences('Duyệt thiết kế trang chủ')).toEqual([
     '2026-12-01T10:00:00+07:00',
   ]);
+});
+
+test('a save that fails keeps the draft and does not create twice', async () => {
+  const send = api.createEvent;
+  // The request lands, but its answer is lost.
+  const lost = vi
+    .spyOn(api, 'createEvent')
+    .mockImplementationOnce(async (b) => {
+      await send(b);
+      throw new ApiError('Mất kết nối', 0);
+    });
+  await signIn('Tháng');
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Tạo sự kiện ngày 18/12/2026' }),
+  );
+  fireEvent.change(screen.getByLabelText('Tiêu đề'), {
+    target: { value: 'Ăn tối' },
+  });
+  fireEvent.submit(screen.getByLabelText('Tiêu đề').closest('form')!);
+  const editor = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
+  expect(within(editor).getByLabelText('Tiêu đề')).toHaveProperty(
+    'value',
+    'Ăn tối',
+  );
+  fireEvent.click(within(editor).getByRole('button', { name: 'Lưu' }));
+  await found('Ăn tối');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(lost).toHaveBeenCalledTimes(1);
+  expect(await occurrences('Ăn tối')).toHaveLength(1);
+});
+
+test('a second delete leaves the first one undoable', async () => {
+  const sent = vi.spyOn(api, 'deleteEvent');
+  await signIn();
+  for (const title of ['Duyệt thiết kế trang chủ', 'Gọi khách hàng Nhật']) {
+    fireEvent.click(await found(title));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xóa' }));
+  }
+  const undo = screen.getAllByRole('button', { name: 'Hoàn tác' });
+  expect(undo).toHaveLength(2);
+  fireEvent.click(undo[0]!);
+  await found('Duyệt thiết kế trang chủ');
+  expect(events('Gọi khách hàng Nhật')).toHaveLength(0);
+  expect(sent).not.toHaveBeenCalled();
+});
+
+test('settings are written one at a time and keep the newest choice', async () => {
+  const send = api.saveSettings;
+  let release = () => {};
+  const save = vi
+    .spyOn(api, 'saveSettings')
+    .mockImplementationOnce(async (body) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return send(body);
+    });
+  await signIn();
+  const box = (name: string) => screen.getByRole('checkbox', { name });
+  fireEvent.click(box('Công việc'));
+  fireEvent.click(box('Gia đình'));
+  fireEvent.click(box('Công việc'));
+  expect(save).toHaveBeenCalledTimes(1);
+  release();
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  await waitFor(async () =>
+    expect((await api.settings()).hiddenCalendarIds).toEqual(['cal-home']),
+  );
+});
+
+test('a dialog holds focus, blocks the page and closes with Escape', async () => {
+  await signIn();
+  const opener = screen.getByRole('button', { name: 'Nhập / xuất .ics' });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = screen.getByRole('dialog', { name: 'Nhập / xuất .ics' });
+  const close = within(dialog).getByRole('button', { name: 'Đóng' });
+  expect(document.activeElement).toBe(close);
+  expect(opener.closest('[inert]')).not.toBeNull();
+  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  expect(document.activeElement).not.toBe(close);
+  // Focus lost to the page, as when a pressed button disables itself.
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelector('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
+
+test('other people’s calendars are named and off until chosen', async () => {
+  const list = api.calendars;
+  vi.spyOn(api, 'calendars').mockImplementation(async () => [
+    ...(await list()),
+    {
+      id: 'cal-binh',
+      name: 'Lịch cá nhân',
+      color: '#226844',
+      orgDefault: 'busy',
+      effectiveRole: 'busy',
+      ownerId: 'u-binh',
+    },
+  ]);
+  await signIn();
+  const box = (await screen.findByRole('checkbox', {
+    name: 'Lịch cá nhân · Trần Thu Bình',
+  })) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  expect(box.checked).toBe(true);
+  expect(localStorage.getItem('vietcalendar-others-u-an')).toContain(
+    'cal-binh',
+  );
 });

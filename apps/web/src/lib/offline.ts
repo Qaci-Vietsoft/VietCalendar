@@ -24,7 +24,7 @@ export interface Connection {
 }
 
 const CACHEABLE =
-  /^\/api\/v1\/(me(\/settings)?|calendars|occurrences|almanac|resources|tasks|notifications)$/;
+  /^\/api\/v1\/(me(\/settings)?|directory\/people|calendars|occurrences|almanac|resources|tasks|notifications)$/;
 const PENDING = 'vietcalendar-logout-pending';
 /** Other tabs watch this to reload when the account changes. */
 export const ACCOUNT_KEY = 'vietcalendar-account';
@@ -75,16 +75,36 @@ export function createOffline(
     account = id;
     remember(ACCOUNT_KEY, id);
   }
+  /** True once the server has confirmed there is no session left. */
+  async function endSession(request: Request) {
+    const response = await fetcher(request);
+    if (!response.ok && response.status !== 401) return false;
+    remember(PENDING, null);
+    return true;
+  }
   async function logout(request: Request) {
+    // Marked before other tabs hear of it, so none reuses the old cookie.
+    remember(PENDING, '1');
     await erase();
     remember(ACCOUNT_KEY, null);
-    try {
-      return await fetcher(request);
-    } catch {
-      // The cookie survives; end the session as soon as there is a network.
-      remember(PENDING, '1');
-      return new Response(null, { status: 204 });
+    // Unconfirmed: the cookie may survive, so end the session later.
+    await endSession(request).catch(() => {});
+    return new Response(null, { status: 204 });
+  }
+
+  /**
+   * The server no longer knows the session. `seen` is the account every tab
+   * shared when the request left: a newer sign-in is not ours to erase.
+   */
+  async function expire(seen: string | null, started: number) {
+    if (generation !== started || recall(ACCOUNT_KEY) !== seen) return;
+    const owner = await store.owner().catch(() => undefined);
+    if (account && owner && owner !== account) {
+      account = undefined;
+      return;
     }
+    await erase();
+    remember(ACCOUNT_KEY, null);
   }
 
   async function handle(request: Request): Promise<Response> {
@@ -92,14 +112,10 @@ export function createOffline(
     const path = url.pathname;
     if (path === '/api/v1/auth/logout') return logout(request);
     if (path === '/api/v1/me' && recall(PENDING)) {
-      try {
-        await fetcher(
-          new Request(new URL('/api/v1/auth/logout', url), { method: 'POST' }),
-        );
-        remember(PENDING, null);
-      } catch {
-        return new Response('{}', { status: 401 });
-      }
+      const done = await endSession(
+        new Request(new URL('/api/v1/auth/logout', url), { method: 'POST' }),
+      ).catch(() => false);
+      if (!done) return new Response('{}', { status: 401 });
     }
     const cacheable =
       request.method === 'GET' &&
@@ -107,6 +123,7 @@ export function createOffline(
       !url.searchParams.has('search');
     const key = `${path}${url.search}`;
     const started = generation;
+    const seen = recall(ACCOUNT_KEY);
     let response: Response;
     try {
       response = await fetcher(request);
@@ -131,7 +148,13 @@ export function createOffline(
       const { id } = (await response.clone().json()) as { id: string };
       if (path.includes('/auth/')) remember(PENDING, null);
       await adopt(id).catch(() => {});
-    } else if (response.status === 401 && account) await erase();
+    } else if (
+      response.status === 401 &&
+      // A wrong password is also a 401 and says nothing about the session.
+      !path.startsWith('/api/v1/auth/') &&
+      (path === '/api/v1/me' || account)
+    )
+      await expire(seen, started);
     if (cacheable && response.ok) {
       const body = await response.clone().text();
       const current = identity ? generation : started;

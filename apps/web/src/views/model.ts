@@ -97,6 +97,16 @@ export const timeLabel = (item: Item) =>
     ? t('event.allDay')
     : `${formatTime(item.startMinutes)}–${formatTime(item.endMinutes)}`;
 
+/** What one day of a list says: a trip starts, goes on, then ends. */
+export function dayLabel(item: Item, date: string) {
+  if (item.allDay || item.startDate === item.lastDate) return timeLabel(item);
+  if (date === item.startDate)
+    return t('event.from', { time: formatTime(item.startMinutes) });
+  if (date === item.lastDate)
+    return t('event.until', { time: formatTime(item.endMinutes) });
+  return t('event.allDay');
+}
+
 export const itemLabel = (item: Item) =>
   `${item.title}, ${formatDate(item.startDate)}, ${timeLabel(item)}` +
   (item.occ.answer ? `, ${t(`answer.${item.occ.answer}`)}` : '');

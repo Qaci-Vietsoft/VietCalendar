@@ -210,7 +210,10 @@ test('sharing with a person and a group, and denied reads', async ({
     await other.clock.setFixedTime(NOW);
     await other.goto('/');
     await other.getByRole('tab', { name: 'Tuần' }).click();
-    await expect(other.getByText(name, { exact: true })).toBeVisible();
+    // Shared calendars are named by owner and start switched off.
+    await other
+      .getByRole('checkbox', { name: `${name} · Nguyễn Minh An` })
+      .check();
     // The seeded accounts may own like-named events; open the shared one.
     await other
       .getByRole('button', {

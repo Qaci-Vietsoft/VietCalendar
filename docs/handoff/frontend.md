@@ -66,12 +66,27 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 ## Overhaul behaviour worth knowing
 
 - Grids call `onCreate` which opens `QuickCreate`; the menu and `c` open the full editor.
-- Delete is **deferred**: the event is hidden and `DELETE` is sent after 6 s, on the next delete, at logout or on `pagehide` (`keepalive`). No API change, and undo loses no guests or replies. A crash or lost network inside the window keeps the event.
+- Delete is **deferred**: the event is hidden and `DELETE` is sent after 6 s, at logout or on `pagehide` (`keepalive`). Each pending delete has its own deadline and undo toast; `z` undoes the newest. No API change, and undo loses no guests or replies. A crash or lost network inside the window keeps the event.
 - Move/resize undo writes the old values back with a second `PUT` (guests are notified twice). There is no undo for "this and following", which splits the series.
 - Keys: `n`/`j` next, `p`/`k` previous, `c` new (`n` used to mean new).
 - Phones default to the agenda; a stored view wins.
 - Editor rows (time zone, location, description, kind) stay folded while empty or default.
 - Tests open the editor through the popover ("Sửa" or "Xem chi tiết") or "Thêm tùy chọn".
+
+## Rules from the web review and final QA
+
+- A 401 from `/me`, or from any non-auth call of a signed-in tab, erases the snapshots and tells other tabs, unless another account signed in meanwhile. A deferred logout stays pending until the server answers 2xx or 401.
+- A failed save reopens the draft (parked while another editor is open), remembering the series scope. After an unanswered create, retry first looks for an event with the same calendar, title and start.
+- "All events" writes the master plus only the fields and time offsets that changed.
+- Settings are written one at a time; only the newest waiting value is sent.
+- `Modal` makes the rest of the page `inert` and listens on `window`, topmost dialog only.
+- Calendars of other people are labelled "name · owner" and start hidden. The shown ones are in `localStorage` (`vietcalendar-others-<userId>`), not in settings.
+- Import refusals are mapped to Vietnamese in `lib/icsError.ts`; unknown server text gets a generic reason.
+
+## Needs a backend change
+
+- **F4 search without diacritics:** `GET /occurrences?search=` only lowercases (`apps/api-rs/src/events.rs`, `occurrences`). Fold both the query and title, description, location: NFD, drop combining marks, map `đ` to `d`. No contract change.
+- **Sync of shown colleague calendars across devices:** `Settings` has only `hiddenCalendarIds`. It would need, for example, `shownCalendarIds: string[]`.
 
 ## Deferred from the gap study
 
@@ -81,6 +96,9 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 
 ## Known limits and open bugs
 
+- Colleague calendar choices are per device; names need the directory (cached for offline).
+- Web review nits are open: malformed private links render blank; the service worker deletes every other cache on the origin.
+
 - The first load can report ready (`aria-busy=false`) before calendars arrive, showing an empty grid for a moment (older than the overhaul). Tests that screenshot should wait for an event.
 
 - Offline shows only ranges viewed online; offline event details are title, time, calendar.
@@ -88,7 +106,7 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Room check on an existing series starts at the date in the editor, not the first of the series.
 - Organisation groups are read-only (no contract for editing).
 - Proposals stay on the attendee after being applied; the UI only marks the matching one.
-- New accounts' primary calendar defaults to `none`, so colleagues cannot compare their busy times.
+- New accounts' primary calendar defaults to `busy`, so everyone in the organisation can compare their busy times (and lists it under "Lịch khác").
 - Before calendars load, create buttons and the `N` key do nothing, silently.
 - No loading skeletons; error text is a generic per-status message except ICS import.
 - QA M1 B4 and B6 (contract lacks login 401 and almanac 422; no `info.license`) are open and outside apps/web. `qa/m1-report.md` has the rest, fixed.

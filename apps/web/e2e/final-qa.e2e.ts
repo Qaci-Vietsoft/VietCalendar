@@ -1,5 +1,4 @@
-// Bugs from qa/final-report.md. Each test states the wanted behaviour and is
-// marked `fail`; drop the marker when the bug is fixed.
+// Bugs from qa/final-report.md. Each test states the wanted behaviour.
 import { expect, test } from '@playwright/test';
 import { account } from './accounts';
 import { signIn } from './helpers';
@@ -8,7 +7,6 @@ import { signIn } from './helpers';
 test('colleagues’ calendars can be told apart in the sidebar', async ({
   browser,
 }) => {
-  test.fail();
   const viewer = await account(browser, 'Người Xem');
   const first = await account(browser, 'Đồng Nghiệp Một');
   const second = await account(browser, 'Đồng Nghiệp Hai');
@@ -19,6 +17,10 @@ test('colleagues’ calendars can be told apart in the sidebar', async ({
     await expect(rows.filter({ hasText: colleague.name })).toHaveCount(1, {
       timeout: 2000,
     });
+  // Other people's calendars wait to be turned on.
+  await expect(
+    rows.filter({ hasText: first.name }).getByRole('checkbox'),
+  ).not.toBeChecked();
   await Promise.all([viewer, first, second].map((x) => x.context.close()));
 });
 
@@ -26,7 +28,6 @@ test('colleagues’ calendars can be told apart in the sidebar', async ({
 test('Escape still closes a dialog after its button was used', async ({
   page,
 }) => {
-  test.fail();
   await signIn(page, 'Tuần');
   await page.getByRole('button', { name: 'Nhập / xuất .ics' }).click();
   const download = page.waitForEvent('download');
@@ -41,7 +42,6 @@ test('Escape still closes a dialog after its button was used', async ({
 test('agenda does not repeat the full time range on each day of a trip', async ({
   page,
 }) => {
-  test.fail();
   await signIn(page, 'Tuần');
   const calendars = (await (
     await page.request.get('/api/v1/calendars')
