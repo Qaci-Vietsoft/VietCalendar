@@ -6,6 +6,8 @@ import type { Adjustment, Settings, User } from '../lib/types';
 import { TIMEZONES } from './EventEditor';
 import { useInstall } from '../lib/install';
 import { DateInput, Modal } from './ui';
+import { LUNAR_MODES } from '../lib/prefs';
+import type { LunarMode } from '../lib/prefs';
 import { WorkingHours } from './WorkingHours';
 
 function Adjustments({ api, onChange }: { api: Api; onChange: () => void }) {
@@ -86,6 +88,8 @@ export function SettingsDialog(props: {
   settings: Settings;
   onChange: (settings: Settings) => void;
   onAdjusted: () => void;
+  lunar: LunarMode;
+  onLunar: (mode: LunarMode) => void;
   onLogout: () => void;
   onClose: () => void;
 }) {
@@ -126,6 +130,26 @@ export function SettingsDialog(props: {
           ))}
         </select>
       </label>
+      <div className="field">
+        <span>{t('settings.lunar')}</span>
+        <div
+          className="segmented"
+          role="radiogroup"
+          aria-label={t('settings.lunar')}
+        >
+          {LUNAR_MODES.map((mode) => (
+            <button
+              type="button"
+              role="radio"
+              key={mode}
+              aria-checked={props.lunar === mode}
+              onClick={() => props.onLunar(mode)}
+            >
+              {t(`settings.lunar.${mode}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       {(
         [
           ['showSolarTerms', 'settings.solarTerms'],

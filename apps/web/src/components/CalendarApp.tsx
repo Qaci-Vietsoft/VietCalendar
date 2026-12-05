@@ -18,7 +18,6 @@ import {
   ymd,
   zoned,
 } from '../lib/date';
-import { canChiYear } from '../lib/lunarText';
 import type { Connection } from '../lib/offline';
 import { applyTheme } from '../lib/theme';
 import { canEdit, isAllDay, isLunar } from '../lib/types';
@@ -38,7 +37,7 @@ import { applyDelta, inputForScope, startDateOf } from '../lib/when';
 import type { Delta } from '../lib/when';
 import { AGENDA_DAYS, AgendaView } from '../views/AgendaView';
 import { MonthView } from '../views/MonthView';
-import { TimeGrid } from '../views/TimeGrid';
+import { HOUR, TimeGrid } from '../views/TimeGrid';
 import { YearView } from '../views/YearView';
 import { toItem } from '../views/model';
 import type { Draft, Item, ViewProps } from '../views/model';
@@ -57,6 +56,15 @@ import { Scheduler } from './Scheduler';
 import { SchedulesPage } from './SchedulesPage';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
+import { HelpPage } from './HelpPage';
+import { Icon } from './Icon';
+import { Menu } from './Menu';
+import { PeopleSearch } from './PeopleSearch';
+import { Tour } from './Tour';
+import { useFollowed, useOverlays } from './usePeople';
+import { accessTo } from '../lib/people';
+import { load, save } from '../lib/prefs';
+import type { LunarMode } from '../lib/prefs';
 import { MiniMonth } from '../views/MiniMonth';
 import type { CreateKind } from './CreateMenu';
 import { EventPopover } from './EventPopover';
@@ -66,7 +74,12 @@ import { QuickCreate } from './QuickCreate';
 
 const VIEWS = ['day', 'week', 'month', 'year', 'agenda'] as const;
 export type View = (typeof VIEWS)[number];
-export type Page = 'calendar' | 'contacts' | 'schedules';
+export type Page = 'calendar' | 'contacts' | 'schedules' | 'help';
+
+/** `/help` and `/help/{article}` are the only paths inside the app. */
+const helpSlug = () =>
+  /^\/help(?:\/([a-z-]*))?\/?$/.exec(window.location.pathname)?.[1] ??
+  (window.location.pathname.startsWith('/help') ? '' : null);
 
 interface Change {
   eventId: string;
@@ -105,6 +118,9 @@ interface Peek {
   event?: EventData;
 }
 
+/** Bumped with each entry added to `help/co-gi-moi.md`. */
+const NEWS = '2026-12';
+
 /** Calendars of other people stay off until chosen, per account and device. */
 function storedOthers(userId: string): string[] {
   try {
@@ -127,7 +143,7 @@ interface Held {
   send: (leaving?: boolean) => void;
 }
 
-const UNDO_MS = 6000;
+const UNDO_MS = 5000;
 
 interface Toast {
   text: string;
@@ -175,27 +191,6 @@ function step(view: View, date: string, direction: number) {
   if (view === 'week') return addDays(date, 7 * direction);
   if (view === 'agenda') return addDays(date, AGENDA_DAYS * direction);
   return addMonths(date, view === 'year' ? 12 * direction : direction);
-}
-
-/** The lunar months a view covers, e.g. "10–11". */
-function lunarMonths(
-  view: View,
-  date: string,
-  days: Map<string, Day>,
-): string | undefined {
-  if (view === 'year') return undefined;
-  const [from, to] =
-    view === 'month'
-      ? [startOfMonth(date), addMonths(startOfMonth(date), 1)]
-      : viewRange(view, date);
-  const names = new Set<string>();
-  for (let d = from; d < to; d = addDays(d, 1)) {
-    const day = days.get(d);
-    if (day) names.add(`${day.lunarMonth}${day.leap ? ' nhuận' : ''}`);
-  }
-  const list = [...names];
-  if (!list.length) return undefined;
-  return list.length > 1 ? `${list[0]}–${list.at(-1)}` : list[0];
 }
 
 function heading(view: View, date: string) {
@@ -264,7 +259,57 @@ export function CalendarApp(props: {
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
-  const [page, setPage] = useState<Page>('calendar');
+  const [page, setPageState] = useState<Page>(() =>
+    helpSlug() === null ? 'calendar' : 'help',
+  );
+  const [article, setArticle] = useState(() => helpSlug() || 'bat-dau');
+  const setPage = (next: Page, slug = article) => {
+    setPageState(next);
+    setArticle(slug);
+    const path = next === 'help' ? `/help/${slug}` : '/';
+    if (next === 'help' || helpSlug() !== null)
+      if (window.location.pathname !== path)
+        window.history.pushState(null, '', path);
+  };
+  useEffect(() => {
+    const back = () => {
+      const slug = helpSlug();
+      setPageState(slug === null ? 'calendar' : 'help');
+      if (slug) setArticle(slug);
+    };
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
+  const [lunar, setLunarState] = useState(() =>
+    load<LunarMode>('vietcalendar-lunar', 'key'),
+  );
+  const setLunar = (mode: LunarMode) => {
+    setLunarState(mode);
+    save('vietcalendar-lunar', mode);
+  };
+  const [holidays, setHolidays] = useState(() =>
+    load('vietcalendar-holidays', true),
+  );
+  const tourKey = `vietcalendar-tour-${user.id}`;
+  const [touring, setTouring] = useState(
+    () =>
+      load<string>('vietcalendar-tour', '') !== 'off' && !load(tourKey, false),
+  );
+  const endTour = useCallback(() => {
+    setTouring(false);
+    save(tourKey, true);
+  }, [tourKey]);
+  const [seenNews, setSeenNews] = useState(
+    () => load<string>('vietcalendar-news', '') === NEWS,
+  );
+  const [collapsed, setCollapsed] = useState(false);
+  const [followed, setFollowed] = useFollowed(user.id);
+  const scroll = useRef<number | null>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  // The drawer opens at its top, where the views are.
+  useEffect(() => {
+    if (drawer) sidebar.current!.scrollTop = 0;
+  }, [drawer]);
   const [resources, setResources] = useState<Resource[]>([]);
   const [shownResources, setShownResources] = useState(() =>
     storedResources(user.id),
@@ -496,7 +541,20 @@ export function CalendarApp(props: {
     };
   }, []);
 
-  const items = useMemo(() => {
+  const withBusy = view === 'day' || view === 'week';
+  const stamp = (d: string) => isoInZone(instantAt(d, 0, timezone), timezone);
+  const overlays = useOverlays({
+    api,
+    followed,
+    calendars,
+    rooms: resourceCalendars,
+    range:
+      settings && !offline && view !== 'year' ? [stamp(from), stamp(to)] : null,
+    withBusy,
+    version,
+  });
+
+  const mine = useMemo(() => {
     // A guest who can also see the organizer's calendar gets both copies.
     const rooms = new Set(resources.map((r) => r.calendarId));
     const shown = occurrences.filter((o) => !removed.some((r) => r.hides(o)));
@@ -525,6 +583,45 @@ export function CalendarApp(props: {
       return counts.get(o.eventId) === 1 ? { ...item, key: o.eventId } : item;
     });
   }, [occurrences, removed, calendars, resources, timezone, offline]);
+
+  const items = useMemo(() => {
+    const shown = new Set(
+      mine.map((i) => `${i.occ.eventId}|${i.occ.instanceKey}`),
+    );
+    const theirs = overlays.flatMap(({ person, events, busy }) => {
+      const paintAs = (o: Occurrence, isBusy: boolean): Item => ({
+        ...toItem(o, undefined, timezone),
+        key: `person|${person.id}|${o.eventId}|${o.instanceKey}`,
+        color: person.color,
+        editable: false,
+        person: { name: person.name, busy: isBusy },
+      });
+      return [
+        ...events
+          .filter((o) => !shown.has(`${o.eventId}|${o.instanceKey}`))
+          .map((o) => paintAs(o, o.title === t('busy.title'))),
+        ...busy.map(([start, end]) =>
+          paintAs(
+            {
+              eventId: `busy-${person.id}-${start}`,
+              instanceKey: String(start),
+              calendarId: '',
+              title: t('busy.title'),
+              kind: 'event',
+              busy: true,
+              when: {
+                start: new Date(start).toISOString(),
+                end: new Date(end).toISOString(),
+                timezone,
+              },
+            },
+            true,
+          ),
+        ),
+      ];
+    });
+    return theirs.length ? [...mine, ...theirs] : mine;
+  }, [mine, overlays, timezone]);
 
   /** One write at a time; only the newest waiting choice is sent. */
   const saveSettings = (next: Settings) => {
@@ -623,7 +720,7 @@ export function CalendarApp(props: {
         previous && !(series && scope === 'following')
           ? () => revert(change, scope, series, master)
           : undefined;
-      setToast(t('event.moved', { title: edited.title }), undo);
+      setToast(t(change.editor ? 'event.saved' : 'event.dragged'), undo);
     } catch (e) {
       refused(
         e,
@@ -823,6 +920,9 @@ export function CalendarApp(props: {
 
   async function onOpen(item: Item) {
     const { eventId, instanceKey, calendarId } = item.occ;
+    // A busy block says only whose time it is.
+    if (item.person?.busy)
+      return setToast(t('busy.of', { name: item.person.name }));
     const calendar = calendars.find((c) => c.id === calendarId);
     const { answer } = item.occ;
     if (!offline && calendar?.effectiveRole === 'busy' && !answer)
@@ -957,8 +1057,24 @@ export function CalendarApp(props: {
     const { attempt } = current;
     try {
       const sent = attempt && (await landed(attempt));
-      if (!sent) await api.createEvent(input);
-      else if (JSON.stringify(input) !== JSON.stringify(attempt))
+      if (!sent) {
+        const made = await api.createEvent(input);
+        // Invitations already left; only a private create can be taken back.
+        setToast(
+          t('event.saved'),
+          input.guests.length || input.resourceIds.length
+            ? undefined
+            : () => {
+                setToastState(null);
+                saving.current = saving.current.then(() =>
+                  api.deleteEvent(made.id, 'all').then(() => {
+                    setToast(t('event.undone'));
+                    reload();
+                  }, fail),
+                );
+              },
+        );
+      } else if (JSON.stringify(input) !== JSON.stringify(attempt))
         await api.updateEvent(sent, 'all', input);
       reload();
     } catch (e) {
@@ -1003,6 +1119,11 @@ export function CalendarApp(props: {
       edited: input,
       repeatChanged,
       editor: { ...current, saved: stored },
+      // A plain edit of a one-off event can be written back.
+      previous:
+        !stored.repeat && !input.repeat && !stored.guests.length
+          ? stored
+          : undefined,
     };
     const { retryScope } = current;
     if (retryScope && !(repeatChanged && retryScope === 'this')) {
@@ -1063,7 +1184,7 @@ export function CalendarApp(props: {
     if (action === 'undo')
       return (toast?.undo ?? held.current.at(-1)?.undo)?.();
     setPage('calendar');
-    if (action === 'today') setDate('');
+    if (action === 'today') goToday();
     else if (action === 'new') createNow();
     else if (action === 'prev') setDate(step(view, date, -1));
     else if (action === 'next') setDate(step(view, date, 1));
@@ -1071,9 +1192,19 @@ export function CalendarApp(props: {
   };
   useShortcuts(act);
 
+  /** Today, with the grid back at an hour before now. */
+  function goToday() {
+    setDate('');
+    const grid = document.querySelector<HTMLElement>('.time-scroll');
+    const { minutes } = zoned(Date.now(), timezone);
+    scroll.current = Math.max(0, ((minutes - 60) / 60) * HOUR);
+    if (grid) grid.scrollTop = scroll.current;
+  }
+
   const make = (kind: CreateKind) => {
     setDrawer(false);
     if (kind === 'task') return setPanel('tasks');
+    if (kind === 'schedule') return setScheduling(true);
     if (kind === 'appointment') return setPage('schedules');
     setPage('calendar');
     if (kind === 'event') return createNow();
@@ -1089,48 +1220,15 @@ export function CalendarApp(props: {
       createNow();
   }, [calendars]);
 
-  const tools = (
-    <nav className="tools" aria-label={t('nav.tools')}>
-      <button
-        type="button"
-        className="tool home"
-        aria-current={!panel ? 'page' : undefined}
-        onClick={() => {
-          setPage('calendar');
-          setPanel(null);
-        }}
-      >
-        <span aria-hidden="true">▦</span>
-        <em>{t('nav.calendar')}</em>
-      </button>
-      {(
-        [
-          ['search', '⌕', 'search.title'],
-          ['tasks', '✓', 'tasks.title'],
-          ['notices', '🔔', 'notices.title'],
-        ] as const
-      ).map(([key, icon, label]) => (
-        <button
-          type="button"
-          className="tool"
-          key={key}
-          aria-label={
-            key === 'notices' && unread
-              ? t('notices.unread', { count: unread })
-              : t(label)
-          }
-          title={t(label)}
-          onClick={() => setPanel(key)}
-        >
-          <span aria-hidden="true">{icon}</span>
-          <em>{t(label)}</em>
-          {key === 'notices' && unread > 0 && (
-            <b aria-hidden="true">{unread > 99 ? '99+' : unread}</b>
-          )}
-        </button>
-      ))}
-    </nav>
-  );
+  const openHelp = (slug: string) => {
+    setDrawer(false);
+    setPanel(null);
+    if (slug === 'co-gi-moi') {
+      setSeenNews(true);
+      save('vietcalendar-news', NEWS);
+    }
+    setPage('help', slug);
+  };
 
   const viewProps: ViewProps = {
     date,
@@ -1146,100 +1244,85 @@ export function CalendarApp(props: {
       if (next) setView(next);
     },
   };
-  const lunarYear = days.get(date)?.lunarYear;
-  const months = lunarMonths(view, date, days);
+  const viewDays = useMemo(
+    () =>
+      holidays
+        ? days
+        : new Map([...days].map(([k, d]) => [k, { ...d, labels: [] }])),
+    [days, holidays],
+  );
+  viewProps.days = viewDays;
 
   return (
-    <div className="app">
+    <div className={collapsed ? 'app collapsed' : 'app'} data-lunar={lunar}>
       <header className="topbar">
         <button
           type="button"
           className="icon-btn menu"
           aria-label={t('nav.menu')}
-          aria-expanded={drawer}
-          onClick={() => setDrawer(!drawer)}
+          aria-expanded={drawer || !collapsed}
+          onClick={() =>
+            window.matchMedia?.('(max-width: 1100px)').matches
+              ? setDrawer(!drawer)
+              : setCollapsed(!collapsed)
+          }
         >
-          ☰
+          <Icon name="menu" />
         </button>
         <div className="brand">
-          <img src="/icon-192.png" alt="" />
+          <span className="mark" aria-hidden="true">
+            V
+          </span>
           <span>{t('app.name')}</span>
         </div>
         {page === 'calendar' ? (
-          <>
-            <div className="period">
-              <button
-                type="button"
-                className="ghost"
-                title={`${t('nav.today')} (T)`}
-                onClick={() => setDate('')}
-              >
-                {t('nav.today')}
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t('nav.prev')}
-                title={`${t('nav.prev')} (K)`}
-                onClick={() => setDate(step(view, date, -1))}
-              >
-                ‹
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t('nav.next')}
-                title={`${t('nav.next')} (J)`}
-                onClick={() => setDate(step(view, date, 1))}
-              >
-                ›
-              </button>
-              <div className="heading">
-                <h1>{heading(view, date)}</h1>
-                {lunarYear && (
-                  <small>
-                    {months && t('lunar.month', { months })}
-                    <span className={months ? 'era' : undefined}>
-                      {months && ' · '}
-                      {canChiYear(lunarYear)}
-                    </span>
-                  </small>
-                )}
-                <button
-                  type="button"
-                  className="jump"
-                  aria-label={t('nav.jump')}
-                  title={t('nav.jump')}
-                  onClick={(e) =>
-                    setJump({
-                      anchor: e.currentTarget.getBoundingClientRect(),
-                      month: date,
-                    })
-                  }
-                >
-                  ▾
-                </button>
-              </div>
-            </div>
-            <div
-              className="segmented views"
-              role="tablist"
-              aria-label={t('view.switch')}
+          <div className="period">
+            <button
+              type="button"
+              className="ghost today-button"
+              title={`${t('nav.today')} (T)`}
+              aria-label={t('nav.today')}
+              onClick={goToday}
             >
-              {VIEWS.map((v) => (
-                <button
-                  type="button"
-                  role="tab"
-                  key={v}
-                  aria-selected={v === view}
-                  title={`${t(`view.${v}`)} (${v[0]!.toUpperCase()})`}
-                  onClick={() => setView(v)}
-                >
-                  {t(`view.${v}`)}
-                </button>
-              ))}
+              <span>{t('nav.today')}</span>
+              <Icon name="today" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn step"
+              aria-label={t('nav.prev')}
+              title={`${t('nav.prev')} (K)`}
+              onClick={() => setDate(step(view, date, -1))}
+            >
+              <Icon name="left" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn step"
+              aria-label={t('nav.next')}
+              title={`${t('nav.next')} (J)`}
+              onClick={() => setDate(step(view, date, 1))}
+            >
+              <Icon name="right" />
+            </button>
+            <div className="heading">
+              <h1>{heading(view, date)}</h1>
+              <button
+                type="button"
+                className="jump"
+                aria-label={t('nav.jump')}
+                title={t('nav.jump')}
+                onClick={(e) =>
+                  setJump({
+                    anchor: e.currentTarget.getBoundingClientRect(),
+                    month: date,
+                  })
+                }
+              >
+                <Icon name="down" />
+              </button>
             </div>
-          </>
+          </div>
         ) : (
           <div className="period">
             <button
@@ -1247,30 +1330,144 @@ export function CalendarApp(props: {
               className="ghost"
               onClick={() => setPage('calendar')}
             >
-              ‹ {t('nav.calendar')}
+              <Icon name="left" /> {t('nav.calendar')}
             </button>
             <div className="heading">
               <h1>
-                {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
+                {t(
+                  page === 'contacts'
+                    ? 'contacts.title'
+                    : page === 'help'
+                      ? 'help.title'
+                      : 'booking.title',
+                )}
               </h1>
             </div>
           </div>
         )}
-        {tools}
-        <button
-          type="button"
-          className="icon-btn settings"
-          aria-label={t('nav.settings')}
-          onClick={() => setSettingsOpen(true)}
-        >
-          ⚙
-        </button>
+        <nav className="tools" aria-label={t('nav.tools')}>
+          <button
+            type="button"
+            className="tool"
+            aria-label={t('search.title')}
+            title={`${t('search.title')} (/)`}
+            onClick={() => setPanel('search')}
+          >
+            <Icon name="search" />
+          </button>
+          <button
+            type="button"
+            className="tool"
+            aria-label={
+              unread
+                ? t('notices.unread', { count: unread })
+                : t('notices.title')
+            }
+            title={t('notices.title')}
+            onClick={() => setPanel('notices')}
+          >
+            <Icon name="bell" />
+            {unread > 0 && <b className="dot" aria-hidden="true" />}
+          </button>
+          <Menu
+            label={t('help.menu')}
+            ariaLabel
+            buttonClass="tool"
+            className="help-menu"
+            items={[
+              { label: t('help.title'), onPick: () => openHelp('bat-dau') },
+              {
+                label: t('keys.title'),
+                hint: '?',
+                onPick: () => setPanel('keys'),
+              },
+              { label: t('help.news'), onPick: () => openHelp('co-gi-moi') },
+              {
+                label: t('help.tour'),
+                onPick: () => {
+                  setPage('calendar');
+                  setTouring(true);
+                },
+              },
+            ]}
+          >
+            <Icon name="help" />
+            {!seenNews && <b className="dot" aria-hidden="true" />}
+          </Menu>
+          <Menu
+            label={t('nav.settingsMenu')}
+            ariaLabel
+            buttonClass="tool"
+            className="gear-menu"
+            items={[
+              {
+                label: t('nav.settings'),
+                onPick: () => setSettingsOpen(true),
+              },
+              {
+                label: t('contacts.title'),
+                onPick: () => setPage('contacts'),
+              },
+              ...(offline
+                ? []
+                : [
+                    {
+                      label: t('ics.title'),
+                      onPick: () => setPanel('ics'),
+                    },
+                  ]),
+            ]}
+          >
+            <Icon name="gear" />
+          </Menu>
+        </nav>
+        {page === 'calendar' && (
+          <Menu
+            label={t('view.label', { view: t(`view.${view}`) })}
+            ariaLabel
+            className="view-switch"
+            buttonClass="ghost"
+            items={VIEWS.map((v) => ({
+              label: t(`view.${v}`),
+              hint: v[0]!.toUpperCase(),
+              checked: v === view,
+              onPick: () => setView(v),
+            }))}
+          >
+            {t(`view.${view}`)} <Icon name="down" />
+          </Menu>
+        )}
+        <span className="avatar" title={`${user.name} · ${user.email}`}>
+          {user.name.trim().split(/\s+/).at(-1)?.[0]?.toUpperCase()}
+        </span>
       </header>
 
       <aside
+        ref={sidebar}
         className={drawer ? 'sidebar open' : 'sidebar'}
         onKeyDown={(e) => e.key === 'Escape' && setDrawer(false)}
       >
+        <div
+          className="segmented drawer-views"
+          role="radiogroup"
+          aria-label={t('view.switch')}
+        >
+          {VIEWS.map((v) => (
+            <button
+              type="button"
+              role="radio"
+              key={v}
+              aria-checked={v === view}
+              onClick={() => {
+                setPage('calendar');
+                setView(v);
+                setDrawer(false);
+              }}
+            >
+              {t(`view.${v}`)}
+            </button>
+          ))}
+        </div>
         <Sidebar
           user={user}
           date={date}
@@ -1310,15 +1507,52 @@ export function CalendarApp(props: {
           }
           onCreate={make}
           offline={offline}
-          onTool={(tool) => {
-            setDrawer(false);
-            setPanel(tool);
+          holidays={holidays}
+          onHolidays={() => {
+            setHolidays(!holidays);
+            save('vietcalendar-holidays', !holidays);
           }}
-          onSchedule={() => {
+          onTasks={() => {
             setDrawer(false);
-            setScheduling(true);
+            setPanel('tasks');
           }}
+          people={
+            <PeopleSearch
+              api={api}
+              userId={user.id}
+              followed={followed}
+              onChange={setFollowed}
+              access={(id) =>
+                accessTo({ id }, calendars, resourceCalendars).access
+              }
+              disabled={offline}
+            />
+          }
         />
+        <nav className="drawer-links" aria-label={t('nav.more')}>
+          {(
+            [
+              [t('nav.settings'), () => setSettingsOpen(true)],
+              [t('contacts.title'), () => setPage('contacts')],
+              [t('ics.title'), () => setPanel('ics')],
+              [t('help.title'), () => openHelp('bat-dau')],
+              [t('help.news'), () => openHelp('co-gi-moi')],
+              [t('help.tour'), () => setTouring(true)],
+            ] as const
+          ).map(([label, open]) => (
+            <button
+              type="button"
+              className="side-link"
+              key={label}
+              onClick={() => {
+                setDrawer(false);
+                open();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
       </aside>
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
 
@@ -1350,6 +1584,7 @@ export function CalendarApp(props: {
         )}
         {loading && !error && <p className="muted">{t('state.loading')}</p>}
         {page === 'contacts' && <ContactsPage api={api} />}
+        {page === 'help' && <HelpPage slug={article} onSelect={openHelp} />}
         {page === 'schedules' && (
           <SchedulesPage api={api} calendars={personal} timeZone={timezone} />
         )}
@@ -1358,8 +1593,8 @@ export function CalendarApp(props: {
             {view === 'month' && <MonthView {...viewProps} />}
             {(view === 'week' || view === 'day') && (
               <TimeGrid
-                key={view}
                 {...viewProps}
+                scroll={scroll}
                 timezone={timezone}
                 dates={view === 'day' ? [date] : range(from, 7)}
               />
@@ -1388,7 +1623,7 @@ export function CalendarApp(props: {
             })
           }
         >
-          ＋
+          <Icon name="plus" />
         </button>
       )}
       {(toast || removed.length > 0) && (
@@ -1427,6 +1662,9 @@ export function CalendarApp(props: {
           calendars={personal.filter(canEdit)}
           timeZone={timezone}
           day={days.get(quick.draft.startDate)}
+          invite={followed
+            .filter((f) => f.shown)
+            .flatMap((f) => people.filter((p) => p.id === f.id))}
           onSave={(input) => {
             setQuick(null);
             void create(input, { readOnly: false, input });
@@ -1645,6 +1883,9 @@ export function CalendarApp(props: {
           onClose={() => setScoping(null)}
         />
       )}
+      {touring && page === 'calendar' && !panel && !editing && (
+        <Tour onDone={endTour} />
+      )}
       {calendarDialog && (
         <CalendarDialog
           api={api}
@@ -1664,6 +1905,8 @@ export function CalendarApp(props: {
           settings={settings}
           onChange={saveSettings}
           onAdjusted={reload}
+          lunar={lunar}
+          onLunar={setLunar}
           onLogout={() => {
             // Anything still waiting for undo is sent while signed in.
             flush();

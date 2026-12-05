@@ -1,4 +1,4 @@
-import { lunarLong, lunarShort } from '../lib/lunarText';
+import { isKeyDay, lunarLong, lunarShort } from '../lib/lunarText';
 import { t } from '../i18n';
 import type { Day } from '../lib/types';
 
@@ -10,9 +10,11 @@ export function Lunar({ day }: { day: Day | undefined }) {
         –
       </span>
     );
-  const key = day.lunarDay === 1 || day.lunarDay === 15;
   return (
-    <span className={`lunar${key ? ' key' : ''}`} title={lunarLong(day)}>
+    <span
+      className={`lunar${isKeyDay(day) ? ' key' : ''}`}
+      title={lunarLong(day)}
+    >
       {lunarShort(day)}
     </span>
   );

@@ -1,3 +1,4 @@
+import { openSettings } from './helpers';
 import { devices, expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { account, week } from './accounts';
@@ -83,7 +84,7 @@ for (const [name, use] of [
     await expect(page.getByLabel('Tiêu đề')).toBeEditable();
     await page.getByRole('button', { name: 'Đóng' }).click();
 
-    await page.getByRole('button', { name: 'Cài đặt' }).click();
+    await openSettings(page);
     await page.getByRole('button', { name: 'Đăng xuất' }).click();
     await expect(page.getByLabel('Mật khẩu')).toBeVisible();
     expect(await saved(page)).toEqual([]);

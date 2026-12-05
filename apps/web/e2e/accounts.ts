@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { NOW } from './helpers';
+import { NOW, pickView } from './helpers';
 
 const PASSWORD = 'VietCalendarDemo';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
@@ -89,7 +89,7 @@ export async function invitePath(
 
 export async function week(page: Page) {
   await page.goto('/');
-  await page.getByRole('tab', { name: 'Tuần' }).click();
+  await pickView(page, 'Tuần');
   await expect(page.locator('[aria-busy="false"]')).toBeVisible();
 }
 

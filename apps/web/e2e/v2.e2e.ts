@@ -1,0 +1,248 @@
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { account, week } from './accounts';
+import { center, signIn } from './helpers';
+
+const HOUR = 48;
+const draft = (page: Page) => page.locator('.block.draft');
+const quick = (page: Page) => page.getByRole('dialog', { name: 'Tạo nhanh' });
+const peek = (page: Page) =>
+  page.getByRole('dialog', { name: 'Chi tiết sự kiện' });
+
+/** A point in Thursday's column, which is free in the morning. */
+async function slot(page: Page, hour: number) {
+  const box = (await page
+    .locator('.day-col[data-date="2026-12-03"]')
+    .boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + hour * HOUR + 1, box };
+}
+
+test('a click draws a 30 minute draft with the popover beside it', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  // 08:20 snaps back to the quarter hour.
+  const at = await slot(page, 8 + 20 / 60);
+  await page.mouse.click(at.x, at.y);
+  await expect(draft(page)).toHaveText('08:15–08:45');
+  const block = (await draft(page).boundingBox())!;
+  await expect
+    .poll(async () => {
+      const pop = (await quick(page).boundingBox())!;
+      return Math.min(
+        Math.abs(pop.x - (block.x + block.width) - 8),
+        Math.abs(block.x - (pop.x + pop.width) - 8),
+      );
+    })
+    .toBeLessThan(12);
+  await page.keyboard.press('Escape');
+  await expect(draft(page)).toHaveCount(0);
+
+  // A press outside removes the draft and does not draw another.
+  await page.mouse.click(at.x, at.y);
+  await expect(draft(page)).toBeVisible();
+  const other = (await page
+    .locator('.day-col[data-date="2026-11-30"]')
+    .boundingBox())!;
+  await page.mouse.click(other.x + 20, at.y + 4 * HOUR);
+  await expect(draft(page)).toHaveCount(0);
+  await expect(quick(page)).toHaveCount(0);
+
+  // Dragging stretches the draft while the button is down.
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x, at.y + HOUR, { steps: 6 });
+  await expect(draft(page)).toHaveText('08:15–09:15');
+  await page.mouse.up();
+  await expect(quick(page)).toBeVisible();
+});
+
+test('the event popover sits by its chip and moves to the next', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  const beside = async (title: string) => {
+    const chip = (await page.locator(`[data-event="${title}"]`).boundingBox())!;
+    await expect
+      .poll(async () => {
+        const pop = (await peek(page).boundingBox())!;
+        return Math.min(
+          Math.abs(pop.x - (chip.x + chip.width) - 8),
+          Math.abs(chip.x - (pop.x + pop.width) - 8),
+        );
+      })
+      .toBeLessThan(12);
+  };
+  await page.locator('[data-event="Duyệt thiết kế"]').click();
+  await beside('Duyệt thiết kế');
+  expect(
+    await peek(page).evaluate((el) => getComputedStyle(el).animationDuration),
+  ).toBe('0.13s');
+  // No dimmed page behind it.
+  await expect(page.locator('.backdrop')).toHaveCount(0);
+  await page.locator('[data-event="Gọi khách hàng Nhật"]').click();
+  await expect(peek(page)).toHaveCount(1);
+  await expect(peek(page)).toContainText('Gọi khách hàng Nhật');
+  await beside('Gọi khách hàng Nhật');
+  await page.mouse.click(5, 500);
+  await expect(peek(page)).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('[data-event="Duyệt thiết kế"]').click();
+  expect(
+    await peek(page).evaluate((el) => getComputedStyle(el).animationName),
+  ).toBe('none');
+});
+
+test('a drag lifts the event, shows its new time and can be undone', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  const event = page.locator('[data-event="Duyệt thiết kế"]');
+  const from = await center(page, '[data-event="Duyệt thiết kế"]');
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y + HOUR, { steps: 6 });
+  await expect(page.locator('.block.lifted time')).toHaveText('11:00–12:30');
+  await expect(page.locator('.drag-origin')).toHaveCount(1);
+  await page.mouse.up();
+  await expect(page.locator('.drag-origin')).toHaveCount(0);
+
+  const snackbar = page.locator('.toast', { hasText: 'Đã dời sự kiện' });
+  await expect(snackbar).toBeVisible();
+  const box = (await snackbar.boundingBox())!;
+  expect(box.x).toBeLessThan(40);
+  expect(box.y + box.height).toBeGreaterThan(page.viewportSize()!.height - 40);
+  await snackbar.getByRole('button', { name: 'Hoàn tác' }).click();
+  await expect(event).toHaveAccessibleName(/10:00–11:30/);
+});
+
+test('the grid keeps its place across views and steps', async ({ page }) => {
+  await signIn(page, 'Tuần');
+  await page.reload();
+  const grid = page.locator('.time-scroll');
+  const top = () => grid.evaluate((el) => el.scrollTop);
+  // 10:20 now, so the grid opens at 09:20.
+  await expect.poll(top).toBe(Math.round((9 + 20 / 60) * HOUR));
+  await grid.evaluate((el) => (el.scrollTop = 600));
+  await page.keyboard.press('j');
+  expect(await top()).toBe(600);
+  await page.keyboard.press('m');
+  await page.keyboard.press('w');
+  await expect.poll(top).toBe(600);
+  await page.keyboard.press('t');
+  await expect.poll(top).toBe(Math.round((9 + 20 / 60) * HOUR));
+});
+
+test('Tìm người shows details or "Bận" depending on sharing', async ({
+  browser,
+}) => {
+  const viewer = await account(browser, 'Người Xem');
+  const open = await account(browser, 'Chia Sẻ Chi Tiết');
+  const shy = await account(browser, 'Chỉ Rảnh Bận');
+  const add = async (who: typeof open, title: string, calendarId: string) => {
+    const response = await who.page.request.post('/api/v1/events', {
+      data: {
+        calendarId,
+        title,
+        when: {
+          start: '2026-12-02T09:00:00+07:00',
+          end: '2026-12-02T10:00:00+07:00',
+          timezone: 'Asia/Ho_Chi_Minh',
+        },
+        kind: 'event',
+        busy: true,
+        guests: [],
+        resourceIds: [],
+        reminders: [],
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  const primary = async (who: typeof open) => {
+    const list = (await (
+      await who.page.request.get('/api/v1/calendars')
+    ).json()) as { id: string; ownerId: string; name: string }[];
+    return list.find((c) => c.ownerId === who.id)!;
+  };
+  const shared = await primary(open);
+  await add(open, 'Phỏng vấn mở', shared.id);
+  await add(shy, 'Chuyện riêng', (await primary(shy)).id);
+  const granted = await open.page.request.put(
+    `/api/v1/calendars/${shared.id}/acl`,
+    {
+      data: [
+        { principalType: 'user', principalId: viewer.id, role: 'details' },
+      ],
+    },
+  );
+  expect(granted.ok(), await granted.text()).toBe(true);
+
+  const page = viewer.page;
+  await page.clock.setFixedTime(new Date('2026-12-04T10:20:00+07:00'));
+  await week(page);
+  const field = page.getByRole('combobox', { name: 'Tìm người' });
+  for (const person of [open, shy]) {
+    await field.fill(person.email);
+    await page.getByRole('option', { name: person.name }).click();
+  }
+  await expect(page.locator('.person-row')).toHaveCount(2);
+  await expect(page.locator('.person-row').nth(0)).toContainText('chi tiết');
+  await expect(page.locator('.person-row').nth(1)).toContainText('chỉ bận');
+  await expect(page.locator('[data-event="Phỏng vấn mở"]')).toHaveCount(1);
+  const busy = page.locator('.block.busy-block');
+  await expect(busy).toHaveCount(1);
+  await expect(busy).toHaveAccessibleName(new RegExp(shy.name));
+  await expect(page.getByText('Chuyện riêng')).toHaveCount(0);
+  await busy.click();
+  await expect(page.getByText(`Bận · ${shy.name}`)).toBeVisible();
+
+  await page.getByRole('button', { name: `Bỏ ${shy.name}` }).click();
+  await expect(busy).toHaveCount(0);
+  await page
+    .getByRole('checkbox', { name: `Xem lịch của ${open.name}` })
+    .uncheck();
+  await expect(page.locator('[data-event="Phỏng vấn mở"]')).toHaveCount(0);
+});
+
+test.describe('first run', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('help menu, manual and tour', async ({ page }) => {
+    await signIn(page, 'Tuần');
+    const tour = page.getByRole('region', { name: 'Giới thiệu nhanh' });
+    for (const step of ['1 / 4', '2 / 4', '3 / 4']) {
+      await expect(tour).toContainText(step);
+      await expect(tour).toBeInViewport({ ratio: 1 });
+      await tour.getByRole('button', { name: 'Tiếp' }).click();
+    }
+    await tour.getByRole('button', { name: 'Xong' }).click();
+    await page.reload();
+    await expect(page.locator('[aria-busy="false"]')).toBeVisible();
+    await expect(tour).toHaveCount(0);
+
+    const help = page.getByRole('button', { name: 'Trợ giúp' });
+    await help.click();
+    await expect(page.getByRole('menuitem')).toHaveText([
+      'Hướng dẫn sử dụng',
+      'Phím tắt?',
+      'Có gì mới',
+      'Xem lại giới thiệu',
+    ]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await help.click();
+    await page.getByRole('menuitem', { name: 'Xem lại giới thiệu' }).click();
+    await expect(tour).toBeVisible();
+    await tour.getByRole('button', { name: 'Bỏ qua' }).click();
+
+    await page.goto('/help/tim-nguoi');
+    await expect(
+      page.getByRole('heading', { name: /xem lịch đồng nghiệp/ }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Phím tắt' }).click();
+    await expect(page).toHaveURL(/\/help\/phim-tat$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/help\/tim-nguoi$/);
+  });
+});

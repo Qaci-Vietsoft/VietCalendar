@@ -284,7 +284,13 @@ export function createMockServer(
     }
     if (head === 'directory')
       return id === 'people'
-        ? db.users.map((u) => publicUser(u.id))
+        ? db.users
+            .filter((u) =>
+              `${u.name} ${u.email}`
+                .toLowerCase()
+                .includes((q.get('search') ?? '').toLowerCase()),
+            )
+            .map((u) => publicUser(u.id))
         : id === 'groups'
           ? db.groups
           : [];

@@ -2,11 +2,13 @@ import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { formatDate, monthGrid, parts, weekday } from '../lib/date';
 import { dateAt, useDrag } from '../components/useDrag';
+import { dismissed } from '../components/Popover';
+import { lunarLong } from '../lib/lunarText';
 import { WEEKDAYS, WEEKDAYS_LONG, t } from '../i18n';
 import { DayChip } from './DayChip';
 import { usePending } from './usePending';
 import { Lunar, Markers } from './DayLabel';
-import { dayLabel, onDay, preview } from './model';
+import { dayLabel, onDay, paint, preview, rsvpClass } from './model';
 import type { ViewProps } from './model';
 
 const VISIBLE = 3;
@@ -68,11 +70,15 @@ export function MonthView(props: ViewProps) {
                 d === date ? 'selected' : '',
                 weekday(d) === 7 ? 'sunday' : '',
                 day?.labels.length ? 'has-holiday' : '',
-                selection && d >= selection[0] && d <= selection[1]
+                (selection && d >= selection[0] && d <= selection[1]) ||
+                (props.ghost &&
+                  d >= props.ghost.startDate &&
+                  d <= props.ghost.endDate)
                   ? 'range'
                   : '',
               ].join(' ')}
-              onPointerDown={(e) => startSelect(e, d)}
+              title={day ? lunarLong(day) : undefined}
+              onPointerDown={(e) => !dismissed(e) && startSelect(e, d)}
             >
               <div className="cell-head">
                 <button
@@ -84,7 +90,7 @@ export function MonthView(props: ViewProps) {
                     onSelectDate(d, narrow() && d !== date ? undefined : 'day')
                   }
                 >
-                  {parts(d).d}
+                  {parts(d).d === 1 ? `1 thg ${parts(d).m}` : parts(d).d}
                 </button>
                 <Lunar day={day} />
                 <button
@@ -154,8 +160,8 @@ export function MonthView(props: ViewProps) {
           <button
             type="button"
             key={item.key}
-            className="row"
-            style={{ '--c': item.color } as CSSProperties}
+            className={`row ${rsvpClass(item)}`}
+            style={paint(item)}
             onClick={() => props.onOpen(items.find((i) => i.key === item.key)!)}
           >
             <time>{dayLabel(item, date)}</time>

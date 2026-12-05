@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 import type { Browser, Page } from '@playwright/test';
-import { NOW, editPeeked, moreOptions, signIn } from './helpers';
+import {
+  NOW,
+  editPeeked,
+  moreOptions,
+  openSettings,
+  pickView,
+  signIn,
+} from './helpers';
 
 const password = 'VietCalendarDemo';
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -93,7 +100,7 @@ test('Monday-first weeks and dd/mm/yyyy dates', async ({ page }) => {
   );
   await expect(page.getByLabel('Thứ Sáu 04/12/2026')).toBeVisible();
 
-  await page.getByRole('tab', { name: 'Tuần' }).click();
+  await pickView(page, 'Tuần');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     '30/11 – 06/12/2026',
   );
@@ -101,12 +108,12 @@ test('Monday-first weeks and dd/mm/yyyy dates', async ({ page }) => {
     WEEKDAYS,
   );
 
-  await page.getByRole('tab', { name: 'Ngày' }).click();
+  await pickView(page, 'Ngày');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     /04\/12\/2026$/,
   );
 
-  await page.getByRole('tab', { name: 'Tháng' }).click();
+  await pickView(page, 'Tháng');
   await page
     .getByRole('button', { name: 'Tạo sự kiện ngày 15/12/2026' })
     .click();
@@ -125,7 +132,7 @@ test('light, dark and system themes apply and persist', async ({ page }) => {
   const background = () =>
     page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const choose = async (name: string) => {
-    await page.getByRole('button', { name: 'Cài đặt' }).click();
+    await openSettings(page);
     const saved = page.waitForResponse(
       (r) => r.url().endsWith('/me/settings') && r.request().method() === 'PUT',
     );
@@ -138,13 +145,13 @@ test('light, dark and system themes apply and persist', async ({ page }) => {
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(html).toHaveAttribute('data-theme', 'dark');
-  await expect.poll(background).toBe('rgb(17, 21, 19)');
+  await expect.poll(background).toBe('rgb(18, 19, 20)');
 
   await page.emulateMedia({ colorScheme: 'dark' });
   await choose('Sáng');
   await page.reload();
   await expect(html).toHaveAttribute('data-theme', 'light');
-  await expect.poll(background).toBe('rgb(247, 244, 238)');
+  await expect.poll(background).toBe('rgb(255, 255, 255)');
 
   await choose('Theo hệ thống');
   await expect(html).toHaveAttribute('data-theme', 'dark');
@@ -209,7 +216,7 @@ test('sharing with a person and a group, and denied reads', async ({
     const other = await context.newPage();
     await other.clock.setFixedTime(NOW);
     await other.goto('/');
-    await other.getByRole('tab', { name: 'Tuần' }).click();
+    await pickView(other, 'Tuần');
     // Shared calendars are named by owner and start switched off.
     await other
       .getByRole('checkbox', { name: `${name} · Nguyễn Minh An` })
@@ -296,7 +303,7 @@ test('month, week and editor on a phone @mobile', async ({ page }, info) => {
   await fits(page, '.month-grid [data-date], .topbar button, .fab');
   await shot('month');
 
-  await page.getByRole('tab', { name: 'Tuần' }).click();
+  await pickView(page, 'Tuần');
   await expect(page.locator('.day-col')).toHaveCount(7);
   await fits(page, '.day-col, .head-day, .topbar button, .fab');
   await shot('week');
@@ -353,7 +360,7 @@ test('a second move right after the first is kept', async ({ page }) => {
     await page.keyboard.press('Enter');
   };
   await nudge();
-  await expect(page.getByText('Đã cập nhật')).toBeVisible();
+  await expect(page.getByText('Đã dời sự kiện')).toBeVisible();
   const second = page.waitForResponse((r) =>
     r.url().includes('/api/v1/events/'),
   );

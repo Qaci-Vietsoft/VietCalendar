@@ -1,4 +1,4 @@
-import { newEvent } from './helpers';
+import { newEvent, openTool, pickView } from './helpers';
 import { devices, expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -34,8 +34,9 @@ for (const [size, use] of Object.entries(sizes))
     };
     await page.goto('/');
     await page.getByRole('button', { name: 'Đăng nhập' }).click();
-    await page.getByRole('tab', { name: 'Lịch biểu' }).click();
+    await pickView(page, 'Lịch biểu');
     await menu();
+    await page.getByRole('button', { name: 'Phòng và thiết bị' }).click();
     const room = page.getByRole('checkbox', { name: 'Xem lịch Phòng Sen' });
     await room.check();
     await page.getByText('Lọc phòng').click();
@@ -56,7 +57,9 @@ for (const [size, use] of Object.entries(sizes))
     await page.getByRole('button', { name: 'Đóng' }).click();
 
     await menu();
-    await page.getByRole('button', { name: 'Danh bạ' }).click();
+    if (size === 'mobile')
+      await page.getByRole('button', { name: 'Danh bạ' }).click();
+    else await openTool(page, 'Danh bạ');
     await expect(page.getByRole('heading', { name: 'Chú Ba' })).toBeVisible();
     await shot(page, 'contacts');
 

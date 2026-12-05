@@ -79,11 +79,50 @@ export async function demoAccount(page: Page) {
   });
 }
 
+/** The header dropdown on wide screens; the drawer on phones. */
+export async function pickView(page: Page, name: string) {
+  const dropdown = page.getByRole('button', { name: /^Chế độ xem/ });
+  await page.locator('.topbar').waitFor();
+  if (await dropdown.isVisible()) {
+    await dropdown.click();
+    await page.getByRole('menuitemradio', { name }).click();
+  } else {
+    await page.getByRole('button', { name: 'Mở bảng lịch' }).click();
+    await page.getByRole('radio', { name, exact: true }).click();
+  }
+}
+
+/** The grid opens near the current time; tests aim at the morning. */
+export async function scrollGrid(page: Page, hour = 7) {
+  const grid = page.locator('.time-scroll');
+  if (await grid.count())
+    await grid.evaluate((el, top) => (el.scrollTop = top), hour * 48 - 10);
+}
+
 export async function open(page: Page, view: string) {
   await page.clock.setFixedTime(NOW);
   await page.goto('/');
-  await page.getByRole('tab', { name: view }).click();
+  await pickView(page, view);
   await expect(page.locator('[aria-busy="false"]')).toBeVisible();
+  await scrollGrid(page);
+}
+
+/** "Cài đặt" lives in the gear menu, or in the drawer on a phone. */
+export async function openSettings(page: Page) {
+  const gear = page.getByRole('button', { name: 'Cài đặt và công cụ' });
+  await page.locator('.topbar').waitFor();
+  if (await gear.isVisible()) {
+    await gear.click();
+    await page.getByRole('menuitem', { name: 'Cài đặt' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Mở bảng lịch' }).click();
+    await page.getByRole('button', { name: 'Cài đặt', exact: true }).click();
+  }
+}
+
+export async function openTool(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Cài đặt và công cụ' }).click();
+  await page.getByRole('menuitem', { name }).click();
 }
 
 export async function signIn(page: Page, view: string) {

@@ -20,7 +20,7 @@ export function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document
     .querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', dark ? '#111513' : '#14594a');
+    ?.setAttribute('content', dark ? '#121314' : '#ffffff');
   try {
     localStorage.setItem(KEY, theme);
   } catch {

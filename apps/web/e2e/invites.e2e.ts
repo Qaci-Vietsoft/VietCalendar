@@ -109,7 +109,8 @@ test('the assistant suggests a slot around a colleague’s busy time', async ({
 
   const page = organizer.page;
   await week(page);
-  await page.getByRole('button', { name: 'Tìm giờ chung' }).click();
+  await page.getByRole('button', { name: 'Tạo', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Tìm giờ chung' }).click();
   await pick(page, 'Đồng nghiệp', colleague.email);
   await expect(
     page.getByRole('img', { name: `${colleague.name} bận 08:00–11:00` }),

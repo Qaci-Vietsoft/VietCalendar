@@ -1,7 +1,7 @@
 import { devices, expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { account } from './accounts';
-import { demoAccount, open } from './helpers';
+import { demoAccount, open, openTool } from './helpers';
 
 const sizes = {
   desktop: { viewport: { width: 1440, height: 900 } },
@@ -58,13 +58,15 @@ for (const [size, use] of Object.entries(sizes))
       await shot('search');
       await close();
 
+      await menu(page);
       await tool('Việc cần làm');
       await expect(page.getByText('Gửi báo cáo quý')).toBeVisible();
       await shot('tasks');
       await close();
 
       await menu(page);
-      await page.getByRole('button', { name: 'Nhập / xuất .ics' }).click();
+      if (size === 'mobile') await tool('Nhập / xuất .ics');
+      else await openTool(page, 'Nhập / xuất .ics');
       await shot('ics');
       await close();
 

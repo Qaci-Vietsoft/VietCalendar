@@ -14,21 +14,29 @@ export function QuickCreate(props: {
   timeZone: string;
   /** Almanac entry of the first day. */
   day?: Day;
+  /** Colleagues laid over the grid, offered as guests. */
+  invite?: { name: string; email: string }[];
   onSave: (input: EventInput) => void;
   onMore: (input: EventInput) => void;
   onClose: () => void;
 }) {
   const [title, setTitle] = useState('');
   const [calendarId, setCalendarId] = useState(props.initial.calendarId);
+  const [inviting, setInviting] = useState(false);
+  const invite = props.invite ?? [];
   const input = () => ({
     ...props.initial,
     title: title.trim(),
     calendarId,
+    guests: inviting
+      ? invite.map(({ email }) => ({ email }))
+      : props.initial.guests,
   });
   return (
     <Popover
       label={t('quick.title')}
       anchor={props.anchor}
+      target=".block.draft"
       onClose={props.onClose}
       className="quick-create"
     >
@@ -61,6 +69,18 @@ export function QuickCreate(props: {
             </option>
           ))}
         </select>
+        {invite.length > 0 && (
+          <label className="choice">
+            <input
+              type="checkbox"
+              checked={inviting}
+              onChange={(e) => setInviting(e.target.checked)}
+            />
+            {t('people.invite', {
+              names: invite.map((p) => p.name).join(', '),
+            })}
+          </label>
+        )}
         <footer className="actions">
           <button
             type="button"

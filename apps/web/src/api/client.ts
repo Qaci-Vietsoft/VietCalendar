@@ -107,8 +107,12 @@ export function createApi(fetcher?: (request: Request) => Promise<Response>) {
       unwrap<Grant[]>(client.GET('/calendars/{id}/acl', id(cal))),
     saveAcl: (cal: string, body: Grant[]) =>
       unwrap(client.PUT('/calendars/{id}/acl', { ...id(cal), body })),
-    people: () =>
-      unwrap<User[]>(client.GET('/directory/people', { params: {} })),
+    people: (search?: string) =>
+      unwrap<User[]>(
+        client.GET('/directory/people', {
+          params: { query: search ? { search } : {} },
+        }),
+      ),
     groups: () =>
       unwrap<Group[]>(client.GET('/directory/groups', { params: {} })),
     occurrences: (start: string, end: string, calendarIds: string[]) =>

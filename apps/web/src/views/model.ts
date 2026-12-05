@@ -1,4 +1,5 @@
-import type { KeyboardEvent } from 'react';
+import type { CSSProperties, KeyboardEvent } from 'react';
+import { inkOn } from '../lib/color';
 import { addDays, zoned } from '../lib/date';
 import { isAllDay } from '../lib/types';
 import type { Calendar, Day, Occurrence } from '../lib/types';
@@ -20,6 +21,8 @@ export interface Item {
   lastDate: string;
   startMinutes: number;
   endMinutes: number;
+  /** A colleague's block laid over the grid; `busy` has no event behind it. */
+  person?: { name: string; busy: boolean };
 }
 
 export interface ViewProps {
@@ -109,10 +112,20 @@ export function dayLabel(item: Item, date: string) {
 
 export const itemLabel = (item: Item) =>
   `${item.title}, ${formatDate(item.startDate)}, ${timeLabel(item)}` +
+  (item.person ? `, ${item.person.name}` : '') +
   (item.occ.answer ? `, ${t(`answer.${item.occ.answer}`)}` : '');
 
 export const rsvpClass = (item: Item) =>
-  item.occ.answer ? `rsvp-${item.occ.answer}` : '';
+  [
+    item.occ.answer ? `rsvp-${item.occ.answer}` : '',
+    item.person?.busy ? 'busy-block' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+/** The CSS variables a chip is painted with. */
+export const paint = (item: Item) =>
+  ({ '--c': item.color, '--on': inkOn(item.color) }) as CSSProperties;
 
 const add = (a: Delta, b: Partial<Delta>): Delta => ({
   startDays: a.startDays + (b.startDays ?? 0),

@@ -30,10 +30,12 @@ const CHI = [
 export const canChiYear = (y: number) =>
   `${CAN[(y + 6) % 10]} ${CHI[(y + 8) % 12]}`;
 
-/** Compact cell label: the month appears on mùng 1 so cells stay readable. */
+export const isKeyDay = (d: Day) => d.lunarDay === 1 || d.lunarDay === 15;
+
+/** Compact cell label: the month appears on mùng 1 and rằm. */
 export const lunarShort = (d: Day) =>
-  d.lunarDay === 1
-    ? `1/${d.lunarMonth}${d.leap ? 'N' : ''}`
+  isKeyDay(d)
+    ? `${d.lunarDay}/${d.lunarMonth}${d.leap ? 'N' : ''}`
     : String(d.lunarDay);
 
 export const lunarLong = (d: Day) =>

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { account, week } from './accounts';
-import { newEvent } from './helpers';
+import { newEvent, openTool } from './helpers';
 
 const TZ = 'Asia/Ho_Chi_Minh';
 const base = (calendarId: string, title: string, when: object) => ({
@@ -79,7 +79,7 @@ test('exports a calendar and imports it back without duplicates', async ({
   ).id as string;
 
   await week(page);
-  await page.getByRole('button', { name: 'Nhập / xuất .ics' }).click();
+  await openTool(page, 'Nhập / xuất .ics');
   await page.getByLabel('Xuất từ lịch').selectOption(source);
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Tải tệp .ics' }).click();

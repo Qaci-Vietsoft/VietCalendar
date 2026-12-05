@@ -12,6 +12,11 @@ export interface Anchor {
 
 const GAP = 8;
 
+/** Whether this press closed a popover, so it must not also start a draft. */
+const closing = new WeakSet<Event>();
+export const dismissed = (e: { nativeEvent: Event }) =>
+  closing.has(e.nativeEvent);
+
 /**
  * A small non-modal dialog beside what was clicked; phones get a bottom sheet
  * (see app.css). Escape and a press outside close it.
@@ -19,6 +24,8 @@ const GAP = 8;
 export function Popover(props: {
   label: string;
   anchor: Anchor;
+  /** An element to sit beside instead, such as the draft just drawn. */
+  target?: string;
   onClose: () => void;
   className?: string;
   children: ReactNode;
@@ -26,10 +33,12 @@ export function Popover(props: {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(props.onClose);
   close.current = props.onClose;
-  const { left, right, top } = props.anchor;
-
   useLayoutEffect(() => {
     const panel = ref.current!;
+    const { left, right, top } =
+      (props.target &&
+        document.querySelector(props.target)?.getBoundingClientRect()) ||
+      props.anchor;
     const { offsetWidth: w, offsetHeight: h } = panel;
     const x =
       right + GAP + w <= window.innerWidth
@@ -38,6 +47,8 @@ export function Popover(props: {
           ? left - GAP - w
           : (window.innerWidth - w) / 2;
     const y = Math.min(top, window.innerHeight - h - GAP);
+    // Grow out of the side that touches what it points at.
+    panel.style.transformOrigin = x >= right ? 'left top' : 'right top';
     panel.style.left = `${Math.max(GAP, x)}px`;
     panel.style.top = `${Math.max(GAP, y)}px`;
   });
@@ -47,7 +58,9 @@ export function Popover(props: {
     const panel = ref.current!;
     (panel.querySelector<HTMLElement>('[data-autofocus]') ?? panel).focus();
     const outside = (e: Event) => {
-      if (!panel.contains(e.target as Node)) close.current();
+      if (panel.contains(e.target as Node)) return;
+      closing.add(e);
+      close.current();
     };
     const escape = (e: KeyboardEvent) => {
       // A dialog opened on top keeps its own Escape.

@@ -21,6 +21,12 @@ const AN = 'an@vietcalendar.test';
 const BINH = 'binh@vietcalendar.test';
 const OUTSIDE = 'khach@example.com';
 
+/** Picks a view from the header dropdown. */
+async function pickView(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: /^Chế độ xem/ }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name }));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T03:00:00Z`));
@@ -44,7 +50,7 @@ afterEach(() => {
 async function signIn(email = AN) {
   await api.login(email, 'matkhau123');
   render(<App api={api} />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Tuần' }));
+  await pickView('Tuần');
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
     expect(document.querySelector('.calendar-row')).not.toBeNull(),
@@ -288,7 +294,8 @@ test('focus and out-of-office blocks open prefilled', async () => {
 
 test('the assistant compares colleagues and fills a suggested slot', async () => {
   await signIn();
-  fireEvent.click(screen.getByRole('button', { name: 'Tìm giờ chung' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Tìm giờ chung' }));
   const assistant = await screen.findByRole('dialog', {
     name: 'Tìm giờ chung',
   });

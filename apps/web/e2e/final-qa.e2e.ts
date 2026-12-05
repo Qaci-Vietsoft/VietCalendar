@@ -1,7 +1,7 @@
 // Bugs from qa/final-report.md. Each test states the wanted behaviour.
 import { expect, test } from '@playwright/test';
 import { account } from './accounts';
-import { signIn } from './helpers';
+import { openTool, pickView, signIn } from './helpers';
 
 // F1.
 test('colleagues’ calendars can be told apart in the sidebar', async ({
@@ -10,6 +10,18 @@ test('colleagues’ calendars can be told apart in the sidebar', async ({
   const viewer = await account(browser, 'Người Xem');
   const first = await account(browser, 'Đồng Nghiệp Một');
   const second = await account(browser, 'Đồng Nghiệp Hai');
+  // Busy-only colleagues are not listed, so they share the details.
+  for (const colleague of [first, second]) {
+    const response = await colleague.page.request.put(
+      `/api/v1/calendars/${colleague.primary.id}/acl`,
+      {
+        data: [
+          { principalType: 'user', principalId: viewer.id, role: 'details' },
+        ],
+      },
+    );
+    expect(response.ok(), await response.text()).toBe(true);
+  }
   await viewer.page.goto('/');
   const rows = viewer.page.locator('.calendar-row');
   await expect(rows.first()).toBeVisible();
@@ -29,7 +41,7 @@ test('Escape still closes a dialog after its button was used', async ({
   page,
 }) => {
   await signIn(page, 'Tuần');
-  await page.getByRole('button', { name: 'Nhập / xuất .ics' }).click();
+  await openTool(page, 'Nhập / xuất .ics');
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Tải tệp .ics' }).click();
   await download;
@@ -64,7 +76,7 @@ test('agenda does not repeat the full time range on each day of a trip', async (
   });
   expect(response.ok()).toBe(true);
   await page.reload();
-  await page.getByRole('tab', { name: 'Lịch biểu' }).click();
+  await pickView(page, 'Lịch biểu');
   const days = page.locator('.agenda-items [data-event="Công tác Huế"]');
   await expect(days).toHaveCount(3);
   await expect(days.nth(1)).not.toContainText('14:00–09:00', { timeout: 2000 });

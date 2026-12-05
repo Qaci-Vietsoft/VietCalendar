@@ -16,6 +16,12 @@ import { App } from '../src/App';
 let api: Api;
 const TODAY = '2026-12-04';
 
+/** Picks a view from the header dropdown. */
+async function pickView(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: /^Chế độ xem/ }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name }));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T03:00:00Z`));
@@ -44,7 +50,7 @@ async function signIn(view = 'Tuần') {
     />,
   );
   fireEvent.click(await screen.findByRole('button', { name: 'Đăng nhập' }));
-  fireEvent.click(await screen.findByRole('tab', { name: view }));
+  await pickView(view);
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
     expect(document.querySelector('.calendar-row')).not.toBeNull(),
@@ -96,7 +102,7 @@ test('all five views render with lunar dates', async () => {
     ['Lịch biểu', '04/12 – 02/01/2027'],
     ['Năm', 'Năm 2026'],
   ]) {
-    fireEvent.click(screen.getByRole('tab', { name: tab }));
+    await pickView(tab);
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(heading);
   }
   // Twelve mini months, each day with its lunar label.
@@ -387,9 +393,17 @@ test('other people’s calendars are named and off until chosen', async () => {
       id: 'cal-binh',
       name: 'Lịch cá nhân',
       color: '#226844',
+      orgDefault: 'details',
+      effectiveRole: 'details',
+      ownerId: 'u-binh',
+    },
+    {
+      id: 'cal-chi',
+      name: 'Chỉ bận',
+      color: '#226844',
       orgDefault: 'busy',
       effectiveRole: 'busy',
-      ownerId: 'u-binh',
+      ownerId: 'u-chi',
     },
   ]);
   await signIn();
@@ -397,6 +411,8 @@ test('other people’s calendars are named and off until chosen', async () => {
     name: 'Lịch cá nhân · Trần Thu Bình',
   })) as HTMLInputElement;
   expect(box.checked).toBe(false);
+  // Busy-only calendars are left to "Tìm người".
+  expect(screen.queryByRole('checkbox', { name: /^Chỉ bận/ })).toBeNull();
   fireEvent.click(box);
   expect(box.checked).toBe(true);
   expect(localStorage.getItem('vietcalendar-others-u-an')).toContain(

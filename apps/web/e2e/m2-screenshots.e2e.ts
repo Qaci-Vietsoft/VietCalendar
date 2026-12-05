@@ -1,3 +1,4 @@
+import { openSettings } from './helpers';
 import { devices, expect, test } from '@playwright/test';
 import { account, invitePath, pick, shareBusy, week } from './accounts';
 
@@ -95,13 +96,14 @@ for (const [size, use] of Object.entries(sizes))
     await page.getByRole('button', { name: 'Đóng' }).click();
 
     await menu();
-    await page.getByRole('button', { name: 'Tìm giờ chung' }).click();
+    await page.getByRole('button', { name: 'Tạo', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Tìm giờ chung' }).click();
     await pick(page, 'Đồng nghiệp', guest.email);
     await expect(page.locator('.slots button').first()).toBeVisible();
     await shot(page, 'scheduler');
     await page.getByRole('button', { name: 'Đóng' }).click();
 
-    await page.getByRole('button', { name: 'Cài đặt' }).click();
+    await openSettings(page);
     await page
       .getByRole('button', { name: 'Lưu giờ làm việc' })
       .scrollIntoViewIfNeeded();

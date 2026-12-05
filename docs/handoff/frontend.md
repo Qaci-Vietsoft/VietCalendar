@@ -1,6 +1,6 @@
 # Frontend handoff (apps/web)
 
-State of `apps/web` after the UI/UX overhaul (on top of M4, #13). Product rules: `docs/spec.md`, `docs/architecture.md`. Wire types: `docs/api-contract.yaml`. `docs/gap-google-calendar.md` (#14) is the study the overhaul followed.
+State of `apps/web` after UI v2 (spec and mockups: `docs/ui-v2-spec.md`, `docs/ui-v2/`). Product rules: `docs/spec.md`, `docs/architecture.md`. Wire types: `docs/api-contract.yaml`. `docs/gap-google-calendar.md` (#14) is the study the overhaul followed.
 
 ## Stack and layout
 
@@ -37,7 +37,10 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 | --- | --- |
 | `EventEditor` | Create, edit, view. Hosts `GuestPicker`, `RoomPicker`, `Responses` (organizer), `MyReply` and `ProposeForm` (guest), `Scheduler` |
 | `ScopeDialog` | this / following / all |
-| `CreateMenu` | The sidebar "+ Tạo" button and its five kinds |
+| `Menu`, `CreateMenu` | Drop-downs (create, view, ?, ⚙): Escape, arrows, outside press |
+| `PeopleSearch`, `usePeople` | "Tìm người": followed colleagues and their overlay |
+| `HelpPage`, `Tour` | `/help/{article}` from `src/help/*.md`; four-step first-run tour |
+| `Icon` | The one outline icon set |
 | `QuickCreate` | Popover for a slot picked on a grid or with the phone "+" |
 | `EventPopover` | Details, one-click RSVP, edit and delete for a clicked event; also the offline view |
 | `Popover` | Anchored non-modal dialog; a bottom sheet at ≤720px |
@@ -60,18 +63,32 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Room status expands the series with `@vietcalendar/shared/time`, lazily through `lib/recurrence.ts`. The build marks `packages/shared` side-effect free so that code stays a separate chunk.
 - Offline snapshots live in IndexedDB behind the API's fetch (`lib/offline.ts`), not in the service worker. Only the current account's successful GETs are kept; logout, account switch and 401 erase them. Searches and private links are never stored. The SW caches the app shell only.
 - Offline is read-only: items not editable, create disabled, tap shows a summary. A 4 s retry detects recovery.
-- Phone (≤720px): search, tasks and inbox are a bottom tab bar; panels are bottom sheets; sidebar is a drawer (≤1100px).
+- Phone (≤720px): one header (title, today, search, bell), no bottom bar; views and the ⚙ / help links are in the drawer (≤1100px); panels are bottom sheets; the + stays.
 - Invited events show in the guest's own calendar with `answer`; guests answer, they do not move them.
 
 ## Overhaul behaviour worth knowing
 
 - Grids call `onCreate` which opens `QuickCreate`; the menu and `c` open the full editor.
-- Delete is **deferred**: the event is hidden and `DELETE` is sent after 6 s, at logout or on `pagehide` (`keepalive`). Each pending delete has its own deadline and undo toast; `z` undoes the newest. No API change, and undo loses no guests or replies. A crash or lost network inside the window keeps the event.
+- Delete is **deferred**: the event is hidden and `DELETE` is sent after 5 s, at logout or on `pagehide` (`keepalive`). Each pending delete has its own deadline and undo toast; `z` undoes the newest. No API change, and undo loses no guests or replies. A crash or lost network inside the window keeps the event.
 - Move/resize undo writes the old values back with a second `PUT` (guests are notified twice). There is no undo for "this and following", which splits the series.
 - Keys: `n`/`j` next, `p`/`k` previous, `c` new (`n` used to mean new).
 - Phones default to the agenda; a stored view wins.
 - Editor rows (time zone, location, description, kind) stay folded while empty or default.
 - Tests open the editor through the popover ("Sửa" or "Xem chi tiết") or "Thêm tùy chọn".
+
+## UI v2
+
+- Tokens are CSS variables on `:root` / `[data-theme='dark']`; `--jade` is the only UI accent. System font. Chips are solid; `lib/color.ts` picks white or dark text per calendar colour (`paint` in `views/model.ts`).
+- Motion: `--quick` (130 ms) for menus, popovers, snackbar; nothing over 200 ms; all off under `prefers-reduced-motion`.
+- A press that closes a `Popover` is marked (`dismissed(e)`) so it does not also draw a draft. `QuickCreate` anchors to `.block.draft`.
+- The day/week scroll position lives in `CalendarApp` (`scroll` ref): first open is an hour before now, "Hôm nay" returns there, steps and view switches keep it.
+- Snackbar with "Hoàn tác": move, resize, delete, and a plain edit or create without guests (create also without rooms). Others only confirm, because undo would resend invitations.
+- Per-device keys: `vietcalendar-lunar` (`key`/`all`/`off`), `-holidays`, `-people-<userId>`, `-tour-<userId>`, `-news`. `vietcalendar-tour = "off"` disables the tour (tests).
+- Tìm người: access comes from the person's calendars in `GET /calendars` (rooms excluded). Detailed calendars use `/occurrences`; busy time uses `/availability`, one call per person, with `resourceIds: []` and `durationMinutes` because the contract requires them. Month and agenda draw detailed events only; year draws nothing. Five people at most.
+- "Lịch khác" no longer lists busy-only colleagues (unless already shown).
+- Help articles: one Markdown file per slug in `src/help/`; the left list and order are `HELP_GROUPS` in `HelpPage.tsx`; the first `# ` line is the title. `lib/markdown.tsx` supports headings, paragraphs, `-` and `1.` lists, tables, `>` quotes, `**bold**`, `` `key` `` and links. Current texts are placeholders for the Docs worker. Bump `NEWS` in `CalendarApp.tsx` with each `co-gi-moi.md` entry to show the dot.
+
+Not done from the spec: phone avatar menu (the bell stays in the phone header), dragging a slot offers colleagues as guests only through a checkbox in quick create, quick create has no event/task/appointment tabs, the event popover and editor keep their previous layout, manual search filters the list only.
 
 ## Rules from the web review and final QA
 
@@ -106,7 +123,7 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Room check on an existing series starts at the date in the editor, not the first of the series.
 - Organisation groups are read-only (no contract for editing).
 - Proposals stay on the attendee after being applied; the UI only marks the matching one.
-- New accounts' primary calendar defaults to `busy`, so everyone in the organisation can compare their busy times (and lists it under "Lịch khác").
+- New accounts' primary calendar defaults to `busy`, so everyone in the organisation can compare their busy times.
 - Before calendars load, create buttons and the `N` key do nothing, silently.
 - No loading skeletons; error text is a generic per-status message except ICS import.
 - QA M1 B4 and B6 (contract lacks login 401 and almanac 422; no `info.license`) are open and outside apps/web. `qa/m1-report.md` has the rest, fixed.
@@ -157,11 +174,15 @@ If Docker answers permission denied, wrap the command in `sg docker -c "…"` an
 - Seeded rooms are shared across runs: book them on random far-future dates.
 - Optimistic UI updates before the request finishes. Wait for the response before `reload()`.
 - `getByLabel`/`getByRole` match substrings ("Đóng" also matches a task named "Đóng học phí"); use `exact: true`.
+- `playwright.config.ts` defaults to port 3000. Put `E2E_BASE_URL=…` on the same line as **every** Playwright run, including screenshots: a shell `export` may not carry over.
+- Pick views with `pickView`, open settings with `openSettings` (helpers). `open` scrolls the grid to 07:00.
+- The config's `storageState` turns the tour off; its own test clears it.
 - Stress before claiming a fix: `playwright test --workers=8 --repeat-each=3`.
 
 ## Component test gotchas
 
 - `test/fake/server.ts` mimics the API (including stale-key 404s and room 409s). Extend it when adding calls.
+- `test/setup.ts` turns the tour off unless `globalThis.showTour` is set.
 - After sign-in wait for `.calendar-row` before pressing keys or sidebar buttons.
 - Public pages use the machine's zone; do not assert clock labels. Check with `TZ=UTC`.
 - jsdom has no IndexedDB; offline tests use `memoryStore()`.

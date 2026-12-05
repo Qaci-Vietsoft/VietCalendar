@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent } from 'react';
+import { dismissed } from '../components/Popover';
+import { lunarLong } from '../lib/lunarText';
 import {
   diffDays,
   formatDate,
@@ -17,7 +19,15 @@ import { WEEKDAYS, t } from '../i18n';
 import { DayChip } from './DayChip';
 import { usePending } from './usePending';
 import { Lunar, Markers } from './DayLabel';
-import { eventKeys, itemLabel, move, onDay, preview, rsvpClass } from './model';
+import {
+  eventKeys,
+  itemLabel,
+  move,
+  onDay,
+  paint,
+  preview,
+  rsvpClass,
+} from './model';
 import type { Item, ViewProps } from './model';
 
 export const HOUR = 48;
@@ -34,7 +44,12 @@ function pointAt(x: number, y: number) {
 }
 
 export function TimeGrid(
-  props: ViewProps & { dates: string[]; timezone: string },
+  props: ViewProps & {
+    dates: string[];
+    timezone: string;
+    /** Scroll position shared by day and week, kept across view switches. */
+    scroll: { current: number | null };
+  },
 ) {
   const { dates, today, items, days, timezone, onCreate } = props;
   const [pending, setPending] = usePending();
@@ -44,7 +59,10 @@ export function TimeGrid(
     to: number;
   } | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  /** The block a pointer is carrying, and where it started. */
+  const [lifted, setLifted] = useState<string | null>(null);
   const drag = useDrag();
+  const swallowed = useRef(false);
   const shown = items.map((i) => preview(i, pending));
   const original = (key: string) => items.find((i) => i.key === key)!;
   // Items of a day or longer sit in the all-day strip.
@@ -55,14 +73,16 @@ export function TimeGrid(
   const wall = wallMs(Date.now(), timezone);
   const nowMinutes = (wall - toUTC(fromUTC(wall))) / 60_000;
 
-  useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = 7 * HOUR - 10;
+  // Opens an hour before now; later visits return to where one left off.
+  useLayoutEffect(() => {
+    scroller.current!.scrollTop =
+      props.scroll.current ?? Math.max(0, ((nowMinutes - 60) / 60) * HOUR);
   }, []);
 
   const startCreate = (e: PointerEvent<HTMLDivElement>, date: string) => {
     const top = e.currentTarget.getBoundingClientRect().top;
     const anchor = Math.floor(((e.clientY - top) / HOUR) * 4) * 15;
-    let range = { date, from: anchor, to: Math.min(1440, anchor + 60) };
+    let range = { date, from: anchor, to: Math.min(1440, anchor + 30) };
     const create = () =>
       onCreate({
         startDate: date,
@@ -107,6 +127,7 @@ export function TimeGrid(
       move: (x, y) => {
         const point = pointAt(x, y);
         if (!point) return;
+        setLifted(item.key);
         if (resize) {
           const endDays = diffDays(point.date, item.lastDate);
           delta = {
@@ -122,10 +143,14 @@ export function TimeGrid(
         setPending({ key: item.key, delta });
       },
       drop: () => {
+        setLifted(null);
         setPending(null);
         if (Object.values(delta).some(Boolean)) props.onChange(item, delta);
       },
-      cancel: () => setPending(null),
+      cancel: () => {
+        setLifted(null);
+        setPending(null);
+      },
     });
   };
 
@@ -145,10 +170,15 @@ export function TimeGrid(
               type="button"
               onClick={() => props.onSelectDate(d, 'day')}
               aria-label={formatDate(d)}
+              title={days.get(d) ? lunarLong(days.get(d)!) : undefined}
             >
               <span>{WEEKDAYS[weekday(d) - 1]}</span>
               <strong>{parts(d).d}</strong>
-              <Lunar day={days.get(d)} />
+              {dates.length === 1 && days.get(d) ? (
+                <span className="lunar-full">{lunarLong(days.get(d)!)}</span>
+              ) : (
+                <Lunar day={days.get(d)} />
+              )}
             </button>
             <div className="markers">
               <Markers day={days.get(d)} />
@@ -163,7 +193,9 @@ export function TimeGrid(
             key={d}
             className="all-cell"
             data-date={d}
+            onPointerDown={(e) => (swallowed.current = dismissed(e))}
             onClick={() =>
+              !swallowed.current &&
               onCreate({
                 startDate: d,
                 endDate: d,
@@ -189,7 +221,11 @@ export function TimeGrid(
           </div>
         ))}
       </div>
-      <div className="time-scroll" ref={scroller}>
+      <div
+        className="time-scroll"
+        ref={scroller}
+        onScroll={(e) => (props.scroll.current = e.currentTarget.scrollTop)}
+      >
         <div className="time-body">
           <div className="hours" aria-hidden="true">
             {HOURS.map((h) => (
@@ -220,15 +256,34 @@ export function TimeGrid(
                 key={d}
                 className={`day-col${d === today ? ' today' : ''}`}
                 data-date={d}
-                onPointerDown={(e) => startCreate(e, d)}
+                onPointerDown={(e) => !dismissed(e) && startCreate(e, d)}
               >
+                {onDay(
+                  items.filter((i) => i.key === lifted && !banner(i)),
+                  d,
+                ).map((i) => (
+                  <div
+                    key={`origin-${i.key}`}
+                    className="drag-origin"
+                    style={{
+                      ...paint(i),
+                      top:
+                        ((d === i.startDate ? i.startMinutes : 0) / 60) * HOUR,
+                      height:
+                        (((d === i.lastDate ? i.endMinutes : 1440) -
+                          (d === i.startDate ? i.startMinutes : 0)) /
+                          60) *
+                        HOUR,
+                    }}
+                  />
+                ))}
                 {layoutColumns(segments).map(({ item: s, column, columns }) => (
                   <div
                     key={s.item.key}
-                    className={`block ${s.item.occ.kind}${pending?.key === s.item.key ? ' pending' : ''}${s.end - s.start <= 45 ? ' short' : ''} ${rsvpClass(s.item)}`}
+                    className={`block ${s.item.occ.kind}${pending?.key === s.item.key ? ' pending' : ''}${lifted === s.item.key ? ' lifted' : ''}${s.end - s.start <= 45 ? ' short' : ''} ${rsvpClass(s.item)}`}
                     style={
                       {
-                        '--c': s.item.color,
+                        ...paint(s.item),
                         top: (s.start / 60) * HOUR,
                         height: Math.max(
                           20,

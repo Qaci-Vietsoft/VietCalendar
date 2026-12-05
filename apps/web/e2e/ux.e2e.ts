@@ -36,6 +36,7 @@ test('the "+ Tạo" menu and the calendar list are in view', async ({ page }) =>
     'Lịch hẹn',
     'Vắng mặt',
     'Giờ tập trung',
+    'Tìm giờ chung',
   ]);
   await page.getByRole('menuitem', { name: 'Giờ tập trung' }).click();
   await expect(page.getByLabel('Tiêu đề')).toHaveValue('Tập trung');
@@ -52,7 +53,7 @@ test('quick create: click a slot, type, press Enter', async ({ page }) => {
   await expect(quick).toHaveCount(0);
   await expect(
     page.locator('[data-event="Gặp nhà cung cấp"]'),
-  ).toHaveAccessibleName(/03\/12\/2026, 08:00–09:00/);
+  ).toHaveAccessibleName(/03\/12\/2026, 08:00–08:30/);
 
   // The title carries over to the full editor; Escape drops the draft.
   await page
@@ -169,15 +170,21 @@ test('single-key shortcuts', async ({ page }) => {
   }
 });
 
-test('the view switcher fits a 390px phone @mobile', async ({ page }) => {
+test('a phone has one header, views in the drawer and a + @mobile', async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await signIn(page, 'Lịch biểu');
-  for (const tab of await page.getByRole('tab').all()) {
-    await expect(tab).toBeInViewport({ ratio: 1 });
-    // The label is not cut off inside its tab either.
-    expect(await tab.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+  expect((await page.locator('.topbar').boundingBox())!.height).toBe(56);
+  await expect(page.locator('.fab')).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Mở bảng lịch' }).click();
+  for (const view of await page.getByRole('radio').all()) {
+    await expect(view).toBeInViewport({ ratio: 0.99 });
+    expect(await view.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     );
   }
-  await expect(page.locator('.fab')).toBeInViewport({ ratio: 1 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
 });

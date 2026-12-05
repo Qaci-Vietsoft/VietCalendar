@@ -18,6 +18,12 @@ let server: ReturnType<typeof createMockServer>;
 let api: Api;
 const TODAY = '2026-12-04';
 
+/** Picks a view from the header dropdown. */
+async function pickView(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: /^Chế độ xem/ }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name }));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T03:00:00Z`));
@@ -43,7 +49,7 @@ async function signIn(
 ) {
   await client.login('an@vietcalendar.test', 'matkhau123');
   render(<App api={client} connection={connection} />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Tuần' }));
+  await pickView('Tuần');
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
     expect(document.querySelector('.calendar-row')).not.toBeNull(),

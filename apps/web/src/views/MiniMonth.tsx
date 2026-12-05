@@ -1,5 +1,6 @@
 import { formatDate, monthGrid, parts } from '../lib/date';
 import { WEEKDAYS } from '../i18n';
+import { isKeyDay, lunarLong } from '../lib/lunarText';
 import type { Day } from '../lib/types';
 import { Lunar } from './DayLabel';
 
@@ -22,6 +23,7 @@ export function MiniMonth(props: {
         ))}
         {monthGrid(props.month).map((d) => {
           if (parts(d).m !== parts(props.month).m) return <span key={d} />;
+          // Hidden by the grid's lunar choice, but always there on hover.
           const day = props.days.get(d);
           return (
             <button
@@ -29,11 +31,16 @@ export function MiniMonth(props: {
               key={d}
               data-date={d}
               aria-label={[formatDate(d), ...(day?.labels ?? [])].join(', ')}
-              title={day?.labels.join(', ') || undefined}
+              title={
+                [...(day?.labels ?? []), ...(day ? [lunarLong(day)] : [])].join(
+                  ', ',
+                ) || undefined
+              }
               className={[
                 d === props.today ? 'today' : '',
                 d === props.selected ? 'selected' : '',
                 day?.labels.length ? 'has-holiday' : '',
+                day && isKeyDay(day) ? 'lunar-key' : '',
               ].join(' ')}
               onClick={() => props.onSelect(d)}
             >

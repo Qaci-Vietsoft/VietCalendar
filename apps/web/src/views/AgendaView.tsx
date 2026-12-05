@@ -1,9 +1,8 @@
-import type { CSSProperties } from 'react';
 import { formatDate, parts, range, weekday } from '../lib/date';
 import { WEEKDAYS_LONG, t } from '../i18n';
 import { lunarLong } from '../lib/lunarText';
 import { Markers } from './DayLabel';
-import { dayLabel, onDay, rsvpClass } from './model';
+import { dayLabel, onDay, paint, rsvpClass } from './model';
 import type { ViewProps } from './model';
 
 export const AGENDA_DAYS = 30;
@@ -45,7 +44,7 @@ export function AgendaView(props: ViewProps) {
                 key={item.key}
                 className={`row ${rsvpClass(item)}`}
                 data-event={item.title}
-                style={{ '--c': item.color } as CSSProperties}
+                style={paint(item)}
                 onClick={() => props.onOpen(item)}
               >
                 <time>{dayLabel(item, d)}</time>

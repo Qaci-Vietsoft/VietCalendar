@@ -1,5 +1,5 @@
 import { devices, test } from '@playwright/test';
-import { signIn } from './helpers';
+import { pickView, signIn } from './helpers';
 
 const sizes = {
   desktop: { viewport: { width: 1440, height: 900 } },
@@ -36,11 +36,11 @@ for (const [size, use] of Object.entries(sizes))
         ['Lịch biểu', 'agenda'],
         ['Năm', 'year'],
       ] as const) {
-        await page.getByRole('tab', { name: tab }).click();
+        await pickView(page, tab);
         await page.waitForTimeout(250);
         await shot(name);
       }
-      await page.getByRole('tab', { name: 'Tháng' }).click();
+      await pickView(page, 'Tháng');
       await page
         .getByRole('button', { name: 'Tạo sự kiện ngày 18/12/2026' })
         .or(page.locator('.fab'))
@@ -55,7 +55,7 @@ for (const [size, use] of Object.entries(sizes))
       await page.keyboard.press('Escape');
 
       // The new interactions, on the week view.
-      await page.getByRole('tab', { name: 'Tuần' }).click();
+      await pickView(page, 'Tuần');
       if (size === 'mobile') {
         await page.getByRole('button', { name: 'Mở bảng lịch' }).click();
       }
@@ -64,7 +64,7 @@ for (const [size, use] of Object.entries(sizes))
       await shot('create-menu');
       await page.keyboard.press('Escape');
       if (size === 'mobile') await page.keyboard.press('Escape');
-      await page.getByRole('tab', { name: 'Ngày' }).click();
+      await pickView(page, 'Ngày');
       if (size === 'mobile') await page.locator('.fab').click();
       else {
         const box = (await page.locator('.day-col').boundingBox())!;

@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { center, drag, moreOptions, refetch, signIn } from './helpers';
+import {
+  center,
+  drag,
+  moreOptions,
+  openSettings,
+  refetch,
+  signIn,
+} from './helpers';
 
 const HOUR = 48;
 
@@ -26,7 +33,7 @@ test('drag to create, move and resize, persisted across reload', async ({
   const refetched = refetch(page);
   await drag(page, from, { x: wednesday.x, y: from.y + HOUR });
   await expect(event).toHaveAccessibleName(/02\/12\/2026, 09:00–10:00/);
-  await expect(page.getByText('Đã cập nhật')).toBeVisible();
+  await expect(page.getByText('Đã dời sự kiện')).toBeVisible();
 
   // A resize before the refetch lands is dropped (bug B2 in qa/m1-report.md).
   await refetched;
@@ -94,7 +101,7 @@ test('week view keyboard move keeps focus across columns', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(event).toHaveAccessibleName(/01\/12\/2026, 12:00–13:00/);
 
-  await expect(page.getByText('Đã cập nhật')).toBeVisible();
+  await expect(page.getByText('Đã dời sự kiện')).toBeVisible();
   await refetched;
   await expect(event).toBeFocused();
 
@@ -153,7 +160,7 @@ test('long press moves an event on a phone @touch', async ({ page }) => {
 test('the seeded demo account can sign in and out', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await page.getByRole('button', { name: 'Cài đặt' }).click();
+  await openSettings(page);
   await page.getByRole('button', { name: 'Đăng xuất' }).click();
   await expect(page.getByLabel('Mật khẩu')).toBeVisible();
 });

@@ -1,10 +1,10 @@
-import type { CSSProperties, PointerEvent } from 'react';
+import type { PointerEvent } from 'react';
 import { diffDays, formatTime } from '../lib/date';
 import { t } from '../i18n';
 import { dateAt } from '../components/useDrag';
 import type { useDrag } from '../components/useDrag';
 import { noDelta } from '../lib/when';
-import { eventKeys, itemLabel, move, rsvpClass } from './model';
+import { eventKeys, itemLabel, move, paint, rsvpClass } from './model';
 import type { Item, Pending, ViewProps } from './model';
 
 /** An event pill on a day-based grid (month cells and the all-day row). */
@@ -62,7 +62,7 @@ export function DayChip(
         item.occ.kind,
         rsvpClass(item),
       ].join(' ')}
-      style={{ '--c': item.color } as CSSProperties}
+      style={paint(item)}
       role="button"
       tabIndex={0}
       data-event={item.title}

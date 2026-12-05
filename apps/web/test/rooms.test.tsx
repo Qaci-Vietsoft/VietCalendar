@@ -20,6 +20,12 @@ configure({ asyncUtilTimeout: 5000 });
 let api: Api;
 const TODAY = '2026-12-04';
 
+/** Picks a view from the header dropdown. */
+async function pickView(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name: /^Chế độ xem/ }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name }));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(`${TODAY}T01:00:00Z`));
@@ -45,7 +51,7 @@ afterEach(() => {
 async function signIn() {
   await api.login('an@vietcalendar.test', 'matkhau123');
   render(<App api={api} />);
-  fireEvent.click(await screen.findByRole('tab', { name: 'Tuần' }));
+  await pickView('Tuần');
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
     expect(document.querySelector('.calendar-row')).not.toBeNull(),
@@ -131,7 +137,7 @@ test('manages contacts and offers them to guests once', async () => {
     expect(screen.queryByRole('heading', { name: 'Chú Ba' })).toBeNull(),
   );
 
-  fireEvent.click(screen.getByRole('button', { name: '‹ Lịch' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Lịch' }));
   const dialog = await newEvent();
   const input = within(dialog).getByRole('combobox', { name: 'Khách mời' });
   const rows = () =>
