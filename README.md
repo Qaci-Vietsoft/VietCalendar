@@ -19,6 +19,8 @@ _VietCalendar is a Vietnamese-first calendar PoC: lunar calendar, Vietnamese hol
   </tr>
 </table>
 
+Hướng dẫn sử dụng đầy đủ, từng bước cho mọi tính năng: [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md). Trong ứng dụng, bấm **?** rồi **Hướng dẫn sử dụng**.
+
 ## Tính năng
 
 - **Lịch âm**: ngày âm dưới mỗi ô lịch, năm can chi, tháng nhuận được ghi rõ. Tiết khí, ngày và giờ hoàng đạo bật hoặc tắt trong cài đặt.
