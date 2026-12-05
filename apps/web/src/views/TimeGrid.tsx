@@ -33,6 +33,12 @@ import type { Item, ViewProps } from './model';
 export const HOUR = 48;
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 
+/** "GMT+7", as the mockup labels the hour gutter. */
+const zoneLabel = (timeZone: string, date: string) =>
+  new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' })
+    .formatToParts(new Date(`${date}T12:00:00Z`))
+    .find((p) => p.type === 'timeZoneName')?.value ?? '';
+
 const snap = (minutes: number) =>
   Math.max(0, Math.min(1440, Math.round(minutes / 15) * 15));
 
@@ -187,7 +193,9 @@ export function TimeGrid(
         ))}
       </div>
       <div className="all-day">
-        <div className="gutter">{t('event.allDay')}</div>
+        <div className="gutter" title={t('event.allDay')}>
+          {zoneLabel(props.timezone, dates[0]!)}
+        </div>
         {dates.map((d) => (
           <div
             key={d}

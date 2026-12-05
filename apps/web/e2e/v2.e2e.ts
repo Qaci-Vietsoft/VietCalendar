@@ -328,6 +328,59 @@ test('the phone header names the month and opens the picker @mobile', async ({
   ).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
+test('the week title names the month; quick create takes the primary calendar', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('Th 11 – Th 12, 2026');
+  await page.keyboard.press('j');
+  await expect(title).toHaveText('Tháng 12, 2026');
+  await page.keyboard.press('k');
+  const at = await slot(page, 8);
+  await page.mouse.click(at.x, at.y);
+  // "Công việc" and "Gia đình" sort before it.
+  await expect(
+    quick(page).getByLabel('Lịch').locator('option:checked'),
+  ).toHaveText('Lịch cá nhân');
+});
+
+test('phone lunar labels sit under the day number @mobile', async ({
+  page,
+}) => {
+  await signIn(page, 'Tháng');
+  const cells = page.locator('.month .cell:has(.lunar.key)');
+  await expect(cells.first()).toBeVisible();
+  for (const cell of await cells.all()) {
+    const number = (await cell.locator('.num').boundingBox())!;
+    const lunar = (await cell.locator('.lunar').boundingBox())!;
+    expect(lunar.y).toBeGreaterThanOrEqual(number.y + number.height - 0.5);
+  }
+  await expect(page.locator('.month .lunar:not(.key)').first()).toBeHidden();
+});
+
+test('the agenda shows lunar dates on mùng 1 and rằm only @mobile', async ({
+  page,
+}) => {
+  await signIn(page, 'Lịch biểu');
+  const shown = page.locator('.agenda h3 .lunar:visible');
+  await expect(shown.first()).toBeVisible();
+  for (const text of await shown.allInnerTexts())
+    expect(text.trim()).toMatch(/^(ÂL 1\/\d+N?|15\/\d+N?)$/);
+});
+
+test('the manual is a clean page with a back button', async ({ page }) => {
+  await signIn(page, 'Tuần');
+  await page.goto('/help/tim-nguoi');
+  await expect(page.locator('article h1')).toBeVisible();
+  await expect(page.locator('.topbar, .sidebar')).toHaveCount(0);
+  const list = (await page.locator('.toc').boundingBox())!;
+  const text = (await page.locator('article').boundingBox())!;
+  expect(text.x).toBeGreaterThan(list.x + list.width);
+  await page.getByRole('button', { name: 'Lịch', exact: true }).click();
+  await expect(page.locator('.sidebar')).toBeVisible();
+});
+
 test.describe('first run', () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 

@@ -525,7 +525,8 @@ input[type='radio'] {
 [data-lunar='off'] .lunar {
   display: none;
 }
-[data-lunar='off'] .lunar-full {
+[data-lunar='off'] .lunar-full,
+[data-lunar='off'] .agenda .lunar-only {
   display: none;
 }
 .markers {
@@ -705,11 +706,24 @@ input[type='radio'] {
   display: none;
 }
 .people-options li {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 8px;
   padding: 4px 12px;
   cursor: pointer;
   overflow-wrap: anywhere;
+}
+.people-options .initials {
+  grid-row: span 2;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--jade-soft);
+  color: var(--jade);
+  font-size: 11px;
 }
 .people-options li:hover,
 .people-options li[aria-selected='true'] {
@@ -1194,6 +1208,13 @@ input[type='radio'] {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+.agenda h3 .lunar {
+  font-weight: 400;
+  margin-left: 4px;
+}
+.today-date {
+  display: none;
 }
 .agenda h3,
 .day-list h3 {
@@ -2154,6 +2175,21 @@ button:disabled {
   .today-button .icon {
     display: block;
   }
+  .period .today-button {
+    position: relative;
+  }
+  .today-date {
+    position: absolute;
+    inset: 0;
+    padding-top: 6px;
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+  }
+  /* The calendar icon without its dots, leaving room for the date. */
+  .today-button .icon path {
+    d: path('M5 5h14v15H5zM5 10h14M9 3v4M15 3v4');
+  }
   .heading {
     order: 1;
     margin: 0 auto 0 4px;
@@ -2196,7 +2232,9 @@ button:disabled {
     flex-direction: column;
     gap: 0;
   }
+  /* Under the number, not over it. */
   .cell-head .lunar {
+    position: static;
     margin: 0;
   }
   .cell .chips,
@@ -2247,7 +2285,7 @@ button:disabled {
   }
   .gutter {
     font-size: 9px;
-    padding-inline: 2px;
+    padding-inline: 4px 2px;
   }
   .cols-7 .block {
     padding: 2px 2px;
@@ -2492,7 +2530,28 @@ button:disabled {
 }
 
 /* the manual */
+.help-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+.help-header {
+  height: 64px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 8px;
+}
+.help-header input {
+  margin-left: auto;
+  width: 260px;
+}
 .manual {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2570,6 +2629,9 @@ button:disabled {
   color: var(--muted);
 }
 @media (max-width: 720px) {
+  .help-header input {
+    display: none;
+  }
   .manual {
     flex-direction: column;
     gap: 16px;

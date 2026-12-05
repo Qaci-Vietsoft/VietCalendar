@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
 
+/** `{tên}` in a label stands for a name, so it is shown as one, in italics. */
+const slots = (text: string): ReactNode[] =>
+  text
+    .split(/\{([^}]*)\}/)
+    .map((part, i) => (i % 2 ? <i key={i}>{part}</i> : part));
+
 /**
  * The little Markdown the help articles use: headings, paragraphs, lists,
  * tables, quotes, bold, code and links. It builds elements, never HTML.
@@ -9,7 +15,7 @@ function inline(text: string): ReactNode[] {
     .split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/)
     .map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**'))
-        return <b key={i}>{part.slice(2, -2)}</b>;
+        return <b key={i}>{slots(part.slice(2, -2))}</b>;
       if (part.startsWith('`') && part.endsWith('`') && part.length > 1)
         return <kbd key={i}>{part.slice(1, -1)}</kbd>;
       const link = /^\[([^\]]+)\]\(((?:https?:\/\/|\/|#)[^)\s]*)\)$/.exec(part);

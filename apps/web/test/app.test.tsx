@@ -99,7 +99,7 @@ test('all five views render with lunar dates', async () => {
   );
   for (const [tab, heading] of [
     ['Ngày', 'Thứ Sáu, 04/12/2026'],
-    ['Tuần', '30/11 – 06/12/2026'],
+    ['Tuần', 'Th 11 – Th 12, 2026'],
     ['Tháng', 'Tháng 12, 2026'],
     ['Lịch biểu', '04/12 – 02/01/2027'],
     ['Năm', 'Năm 2026'],

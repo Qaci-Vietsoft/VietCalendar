@@ -86,7 +86,7 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Per-device keys: `vietcalendar-lunar` (`key`/`all`/`off`), `-holidays`, `-people-<userId>`, `-tour-<userId>`, `-news`. `vietcalendar-tour = "off"` disables the tour (tests).
 - Tìm người: access comes from the person's calendars in `GET /calendars` (rooms excluded). Detailed calendars use `/occurrences`; busy time uses `/availability`, one call per person, with `resourceIds: []` and `durationMinutes` because the contract requires them. Month and agenda draw detailed events only; year draws nothing. Five people at most.
 - "Lịch khác" no longer lists busy-only colleagues (unless already shown).
-- Help articles: one Markdown file per slug in `src/help/`; the left list and order are `HELP_GROUPS` in `HelpPage.tsx`; the first `# ` line is the title. `lib/markdown.tsx` supports headings, paragraphs, `-` and `1.` lists, tables, `>` quotes, `**bold**`, `` `key` `` and links. Current texts are placeholders for the Docs worker. Bump `NEWS` in `CalendarApp.tsx` with each `co-gi-moi.md` entry to show the dot.
+- Help articles: one Markdown file per slug in `src/help/`; the left list and order are `HELP_GROUPS` in `HelpPage.tsx`; the first `# ` line is the title. `lib/markdown.tsx` supports headings, paragraphs, `-` and `1.` lists, tables, `>` quotes, `**bold**`, `` `key` `` and links. A `{name}` inside bold text is shown as an italic slot. Bump `NEWS` in `CalendarApp.tsx` with each `co-gi-moi.md` entry to show the dot.
 
 - Event card, quick create and editor are rows of icon + content (`Row.tsx`). The card's actions are icons on top; ⋮ holds "Xem chi tiết" and "Nhân bản". The mockups do not draw the full editor, so it follows the card.
 - Quick create has tabs: event (guests, room or place inline), task (saved with the slot as due time), appointment (opens the schedule form prefilled with the slot).
@@ -95,6 +95,16 @@ React 19, Vite 6, TypeScript. No router, state library, UI kit or CSS framework.
 - Busy-only colleagues are not under "Lịch khác"; focusing "Tìm người" lists everyone in the organisation (first 50), no typing needed.
 
 Not done from the spec: manual search only filters the article list.
+
+## UI v2 QA fixes (`qa/ui-v2-report.md`)
+
+- Week title is "Tháng 12, 2026", or "Th 11 – Th 12, 2026" across months. Agenda still shows a date range.
+- `/help` is its own page (`HelpPage` renders instead of the shell). On phones the manual search is hidden, as in the mockup.
+- Agenda lunar dates follow the ⚙ "Lịch âm" setting, like the grids (`.lunar` / `.lunar.key`).
+- `lib/primary.ts` guesses the primary calendar: `GET /calendars` strips the flag. It checks the seeded id, then the name "Lịch cá nhân", then own `orgDefault: busy`. A renamed primary with another `busy` calendar can be mistaken; exposing `primary` in the API and contract would fix that.
+- Cheap P2s done: primary first under "Lịch của tôi", "GMT+7" all-day gutter, phone hour label padding, date in the phone today icon, initials in people results, no literal `{…}` in the manual.
+
+Deferred P2s: top hour label cut when scrolled; spaces around the chip time dash; mini month adjacent days and title; "Việc cần làm" tick instead of checkbox; "Lịch khác" lists colleagues' calendars; month row count, holiday pill style and "+N mục khác" threshold; agenda date heading and time-above-title; resize handle behind the phone popover; quick create lunar line, "Cả ngày · Không lặp lại" spacing and native calendar select; narrow columns with two people; department in people results; manual phone layout (list above the article) and "Tìm người" article title; phone drawer view switcher wrapping and Tạo / mini month pushing "Tìm người" down.
 
 ## Rules from the web review and final QA
 
@@ -179,6 +189,7 @@ If Docker answers permission denied, wrap the command in `sg docker -c "…"` an
 - Seeded rooms are shared across runs: book them on random far-future dates.
 - Optimistic UI updates before the request finishes. Wait for the response before `reload()`.
 - `getByLabel`/`getByRole` match substrings ("Đóng" also matches a task named "Đóng học phí"); use `exact: true`.
+- `invites.e2e` uses the seeded accounts, so a second run on the same database fails. Use `down -v` before a full run.
 - `playwright.config.ts` defaults to port 3000. Put `E2E_BASE_URL=…` on the same line as **every** Playwright run, including screenshots: a shell `export` may not carry over.
 - Pick views with `pickView`, open settings with `openSettings` (helpers). `open` scrolls the grid to 07:00.
 - The config's `storageState` turns the tour off; its own test clears it.

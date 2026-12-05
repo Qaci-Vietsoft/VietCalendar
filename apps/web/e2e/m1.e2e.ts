@@ -102,7 +102,7 @@ test('Monday-first weeks and dd/mm/yyyy dates', async ({ page }) => {
 
   await pickView(page, 'Tuần');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    '30/11 – 06/12/2026',
+    'Th 11 – Th 12, 2026',
   );
   await expect(page.locator('.head-day button > span:first-child')).toHaveText(
     WEEKDAYS,

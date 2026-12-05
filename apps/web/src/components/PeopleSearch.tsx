@@ -122,6 +122,9 @@ export function PeopleSearch(props: {
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => pick(u)}
           >
+            <b className="initials" aria-hidden="true">
+              {u.name.trim().split(/\s+/).at(-1)?.slice(0, 2).toUpperCase()}
+            </b>
             <span>{u.name}</span>
             <small>{u.email}</small>
           </li>

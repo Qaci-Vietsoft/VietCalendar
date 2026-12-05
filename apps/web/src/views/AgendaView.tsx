@@ -1,6 +1,6 @@
 import { formatDate, parts, range, weekday } from '../lib/date';
 import { WEEKDAYS_LONG, t } from '../i18n';
-import { lunarLong } from '../lib/lunarText';
+import { isKeyDay, lunarLong, lunarShort } from '../lib/lunarText';
 import { Markers } from './DayLabel';
 import { dayLabel, onDay, paint, rsvpClass } from './model';
 import type { ViewProps } from './model';
@@ -21,7 +21,14 @@ export function AgendaView(props: ViewProps) {
     <div className="agenda">
       {rows.length === 0 && <p className="muted">{t('agenda.empty')}</p>}
       {rows.map(({ d, list, day }) => (
-        <section key={d} className={d === props.today ? 'today' : ''}>
+        <section
+          key={d}
+          className={[
+            d === props.today ? 'today' : '',
+            // Listed for mùng 1 alone: gone when lunar dates are hidden.
+            !list.length && !day?.labels.length ? 'lunar-only' : '',
+          ].join(' ')}
+        >
           <button
             type="button"
             className="agenda-date"
@@ -33,7 +40,18 @@ export function AgendaView(props: ViewProps) {
           <div className="agenda-items">
             <h3>
               {formatDate(d)}
-              {day && <span className="muted"> · {lunarLong(day)}</span>}
+              {day && (
+                <span
+                  className={isKeyDay(day) ? 'lunar key' : 'lunar'}
+                  title={lunarLong(day)}
+                >
+                  {' '}
+                  {isKeyDay(day) && day.lunarDay === 1 ? 'ÂL ' : ''}
+                  {isKeyDay(day)
+                    ? lunarShort(day)
+                    : `${day.lunarDay}/${day.lunarMonth}`}
+                </span>
+              )}
             </h3>
             <div className="markers">
               <Markers day={day} />

@@ -20,6 +20,7 @@ import {
 } from '../lib/date';
 import type { Connection } from '../lib/offline';
 import { applyTheme } from '../lib/theme';
+import { primaryCalendar } from '../lib/primary';
 import { canEdit, isAllDay, isLunar } from '../lib/types';
 import type {
   Calendar,
@@ -202,6 +203,14 @@ function heading(view: View, date: string) {
   if (view === 'day')
     return `${WEEKDAYS_LONG[weekday(date) - 1]}, ${formatDate(date)}`;
   const [from, to] = viewRange(view, date);
+  if (view === 'week') {
+    const first = parts(from);
+    const last = parts(addDays(to, -1));
+    if (first.m === last.m) return `Tháng ${last.m}, ${last.y}`;
+    const start =
+      first.y === last.y ? `Th ${first.m}` : `Th ${first.m}, ${first.y}`;
+    return `${start} – Th ${last.m}, ${last.y}`;
+  }
   return `${formatDate(from).slice(0, 5)} – ${formatDate(addDays(to, -1))}`;
 }
 
@@ -397,13 +406,16 @@ export function CalendarApp(props: {
   /** Calendars people keep; a room's calendar only mirrors its bookings. */
   const own = calendars.filter((c) => !resourceCalendars.has(c.id));
   // Everyone's first calendar has the same name, so say whose it is.
-  const personal = own.map((c) => {
-    const owner =
-      c.ownerId !== user.id && people.find((p) => p.id === c.ownerId)?.name;
-    return owner && !c.name.includes(owner)
-      ? { ...c, name: `${c.name} · ${owner}` }
-      : c;
-  });
+  const primaryId = primaryCalendar(own, user.id)?.id;
+  const personal = [...own]
+    .sort((a, b) => Number(b.id === primaryId) - Number(a.id === primaryId))
+    .map((c) => {
+      const owner =
+        c.ownerId !== user.id && people.find((p) => p.id === c.ownerId)?.name;
+      return owner && !c.name.includes(owner)
+        ? { ...c, name: `${c.name} · ${owner}` }
+        : c;
+    });
   const others = own.filter((c) => c.ownerId !== user.id).map((c) => c.id);
   const hidden = [
     ...(settings?.hiddenCalendarIds ?? []).filter((id) => !others.includes(id)),
@@ -1021,7 +1033,9 @@ export function CalendarApp(props: {
     }
     const writable = personal.filter(canEdit);
     const calendar =
-      writable.find((c) => visibleIds.split(',').includes(c.id)) ?? writable[0];
+      primaryCalendar(writable, user.id) ??
+      writable.find((c) => visibleIds.split(',').includes(c.id)) ??
+      writable[0];
     if (!calendar) return;
     const at = (d: string, minutes: number) =>
       isoInZone(instantAt(d, minutes, timezone), timezone);
@@ -1207,8 +1221,10 @@ export function CalendarApp(props: {
 
   const act = (action: Action) => {
     if (action === 'help') return setPanel('keys');
-    if (action === 'search' || action === 'tasks' || action === 'notices')
+    if (action === 'search' || action === 'tasks' || action === 'notices') {
+      if (page === 'help') setPage('calendar');
       return setPanel(action);
+    }
     if (action === 'undo')
       return (toast?.undo ?? held.current.at(-1)?.undo)?.();
     setPage('calendar');
@@ -1287,6 +1303,19 @@ export function CalendarApp(props: {
   );
   viewProps.days = viewDays;
 
+  // The manual is a page of its own, without the calendar around it.
+  if (page === 'help')
+    return (
+      <>
+        <HelpPage
+          slug={article}
+          onSelect={openHelp}
+          onBack={() => setPage('calendar')}
+        />
+        {panel === 'keys' && <ShortcutHelp onClose={() => setPanel(null)} />}
+      </>
+    );
+
   return (
     <div className={collapsed ? 'app collapsed' : 'app'} data-lunar={lunar}>
       <header className="topbar">
@@ -1320,6 +1349,9 @@ export function CalendarApp(props: {
             >
               <span>{t('nav.today')}</span>
               <Icon name="today" />
+              <b className="today-date" aria-hidden="true">
+                {today && parts(today).d}
+              </b>
             </button>
             <button
               type="button"
@@ -1374,13 +1406,7 @@ export function CalendarApp(props: {
             </button>
             <div className="heading">
               <h1>
-                {t(
-                  page === 'contacts'
-                    ? 'contacts.title'
-                    : page === 'help'
-                      ? 'help.title'
-                      : 'booking.title',
-                )}
+                {t(page === 'contacts' ? 'contacts.title' : 'booking.title')}
               </h1>
             </div>
           </div>
@@ -1640,7 +1666,6 @@ export function CalendarApp(props: {
         )}
         {loading && !error && <p className="muted">{t('state.loading')}</p>}
         {page === 'contacts' && <ContactsPage api={api} />}
-        {page === 'help' && <HelpPage slug={article} onSelect={openHelp} />}
         {page === 'schedules' && (
           <SchedulesPage api={api} calendars={personal} timeZone={timezone} />
         )}

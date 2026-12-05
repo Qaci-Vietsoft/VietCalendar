@@ -251,3 +251,61 @@ test('colleagues are listed as soon as "Tìm người" has focus', async () => {
     expect(screen.queryByRole('option', { name: /Trần Thu Bình/ })).toBeNull(),
   );
 });
+
+test('the week is titled by its month, or both months it spans', async () => {
+  await signIn();
+  const title = () => screen.getByRole('heading', { level: 1 }).textContent;
+  // 30/11 to 06/12.
+  expect(title()).toBe('Th 11 – Th 12, 2026');
+  fireEvent.keyDown(window, { key: 'j' });
+  expect(title()).toBe('Tháng 12, 2026');
+  for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: 'j' });
+  expect(title()).toBe('Th 12, 2026 – Th 1, 2027');
+});
+
+test('quick create preselects the primary calendar', async () => {
+  await api.login('an@vietcalendar.test', 'matkhau123');
+  // Listed after the others, as a name sort can leave it.
+  const primary = await api.createCalendar({
+    name: 'Lịch cá nhân',
+    color: '#226844',
+    orgDefault: 'busy',
+  });
+  await signIn();
+  fireEvent.keyDown(window, { key: 'm' });
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Tạo sự kiện ngày 15/12/2026' }),
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Tạo nhanh' });
+  expect(
+    (within(dialog).getByLabelText('Lịch') as HTMLSelectElement).value,
+  ).toBe(primary.id);
+});
+
+test('the agenda marks lunar dates on mùng 1 and rằm only', async () => {
+  await signIn();
+  fireEvent.keyDown(window, { key: 'a' });
+  const marks = await waitFor(() => {
+    const found = [...document.querySelectorAll('.agenda h3 .lunar')];
+    expect(found.length).toBeGreaterThan(0);
+    return found;
+  });
+  // Others stay in the page for "Mọi ngày"; the stylesheet hides them.
+  for (const mark of marks.filter((m) => m.classList.contains('key')))
+    expect(mark.textContent!.trim()).toMatch(/^(ÂL 1\/\d+N?|15\/\d+N?)$/);
+  expect(marks.some((m) => !m.classList.contains('key'))).toBe(true);
+  expect(document.querySelector('.agenda')!.textContent).not.toContain(
+    'âm lịch',
+  );
+});
+
+test('the manual is a page of its own, without the calendar', async () => {
+  window.history.pushState(null, '', '/help/tim-nguoi');
+  await api.login('an@vietcalendar.test', 'matkhau123');
+  render(<App api={api} />);
+  const back = await screen.findByRole('button', { name: 'Lịch' });
+  expect(document.querySelector('.topbar, .sidebar')).toBeNull();
+  expect(document.querySelector('article')!.textContent).not.toContain('{');
+  fireEvent.click(back);
+  expect(document.querySelector('.sidebar')).not.toBeNull();
+});
