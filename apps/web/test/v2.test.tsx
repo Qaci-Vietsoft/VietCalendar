@@ -45,7 +45,9 @@ async function signIn() {
   await api.login('an@vietcalendar.test', 'matkhau123');
   const view = render(<App api={api} />);
   await waitFor(() =>
-    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+    expect(
+      document.querySelector('.calendar-row:not(.holidays)'),
+    ).not.toBeNull(),
   );
   return view;
 }
@@ -87,8 +89,11 @@ test('keeps chip text readable on any calendar colour', () => {
 
 test('renders help Markdown without injecting HTML', () => {
   const { container } = render(
-    <>{markdown('# A\n\n- **b** <img>\n\n| c |\n| --- |\n| `D` |')}</>,
+    <>
+      {markdown('# A\n\n- **b** <img>\n  - nested\n\n| c |\n| --- |\n| `D` |')}
+    </>,
   );
+  expect(container.querySelector('li ul li')!.textContent).toBe('nested');
   expect(container.querySelector('h1')!.textContent).toBe('A');
   expect(container.querySelector('li b')!.textContent).toBe('b');
   expect(container.querySelector('img')).toBeNull();
@@ -124,7 +129,7 @@ test('the help menu opens the manual, and its list changes article', async () =>
   fireEvent.click(within(toc).getByRole('link', { name: /Tìm người/ }));
   expect(window.location.pathname).toBe('/help/tim-nguoi');
   expect(
-    screen.getByRole('heading', { name: /xem lịch đồng nghiệp/ }),
+    screen.getByRole('heading', { level: 1, name: 'Tìm người' }),
   ).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: 'Lịch' }));
   expect(window.location.pathname).toBe('/');
@@ -157,4 +162,92 @@ test('the lunar choice is kept on the device', async () => {
   first.unmount();
   await signIn();
   expect(app()).toBe('off');
+});
+
+/** The quick popover, from the shortcut-free phone and month "+" path. */
+async function quickCreate() {
+  fireEvent.click(screen.getByRole('button', { name: 'Tạo sự kiện' }));
+  return screen.findByRole('dialog', { name: 'Tạo nhanh' });
+}
+
+test('quick create adds a task from its tab, with undo', async () => {
+  const sent = vi.spyOn(api, 'createTask');
+  await signIn();
+  const quick = await quickCreate();
+  fireEvent.click(within(quick).getByRole('tab', { name: 'Việc cần làm' }));
+  fireEvent.click(within(quick).getByRole('button', { name: 'Lưu' }));
+  expect(within(quick).getByRole('alert')).toBeDefined();
+  fireEvent.change(within(quick).getByLabelText('Tiêu đề'), {
+    target: { value: 'Mua hoa' },
+  });
+  fireEvent.click(within(quick).getByRole('button', { name: 'Lưu' }));
+  await screen.findByText('Đã thêm việc cần làm');
+  expect(sent).toHaveBeenCalledWith({
+    title: 'Mua hoa',
+    done: false,
+    due: '2026-12-04T09:00:00+07:00',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác' }));
+  await screen.findByText('Đã hoàn tác.');
+  expect((await api.tasks()).some((x) => x.title === 'Mua hoa')).toBe(false);
+});
+
+test('quick create hands an appointment page its slot', async () => {
+  await signIn();
+  const quick = await quickCreate();
+  fireEvent.change(within(quick).getByLabelText('Tiêu đề'), {
+    target: { value: 'Tư vấn' },
+  });
+  fireEvent.click(within(quick).getByRole('tab', { name: 'Lịch hẹn' }));
+  fireEvent.click(within(quick).getByRole('button', { name: 'Tiếp tục' }));
+  const form = await screen.findByRole('dialog', { name: 'Tạo lịch hẹn' });
+  expect(within(form).getByDisplayValue('Tư vấn')).toBeDefined();
+  expect(within(form).getByDisplayValue('tu-van')).toBeDefined();
+});
+
+test('an event can be duplicated from its card', async () => {
+  await signIn();
+  fireEvent.click(
+    await waitFor(() => {
+      const node = document.querySelector(
+        '[data-event="Duyệt thiết kế trang chủ"]',
+      );
+      expect(node).not.toBeNull();
+      return node!;
+    }),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Thêm thao tác' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Nhân bản' }));
+  const editor = await screen.findByRole('dialog', { name: 'Tạo sự kiện' });
+  expect(within(editor).getByLabelText('Tiêu đề')).toHaveProperty(
+    'value',
+    'Duyệt thiết kế trang chủ',
+  );
+});
+
+test('the avatar menu holds notices, settings and sign out', async () => {
+  await signIn();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Tài khoản Nguyễn Minh An' }),
+  );
+  expect(screen.getAllByRole('menuitem').map((x) => x.textContent)).toEqual([
+    expect.stringMatching(/^Thông báo/),
+    'Cài đặt',
+    'Đăng xuất',
+  ]);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Đăng xuất' }));
+  expect(await screen.findByLabelText('Mật khẩu')).toBeDefined();
+});
+
+test('colleagues are listed as soon as "Tìm người" has focus', async () => {
+  await signIn();
+  const field = screen.getByRole('combobox', { name: 'Tìm người' });
+  fireEvent.focus(field);
+  expect(
+    await screen.findByRole('option', { name: /Trần Thu Bình/ }),
+  ).toBeDefined();
+  fireEvent.blur(field);
+  await waitFor(() =>
+    expect(screen.queryByRole('option', { name: /Trần Thu Bình/ })).toBeNull(),
+  );
 });

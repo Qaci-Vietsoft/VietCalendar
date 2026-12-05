@@ -53,7 +53,9 @@ async function signIn(email = AN) {
   await pickView('Tuần');
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
-    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+    expect(
+      document.querySelector('.calendar-row:not(.holidays)'),
+    ).not.toBeNull(),
   );
 }
 /** Autocomplete rows only; native selects have options too. */

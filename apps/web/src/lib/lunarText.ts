@@ -40,3 +40,7 @@ export const lunarShort = (d: Day) =>
 
 export const lunarLong = (d: Day) =>
   `${d.lunarDay} tháng ${d.lunarMonth}${d.leap ? ' nhuận' : ''} âm lịch`;
+
+/** The first ten days of a lunar month are "mùng". */
+export const lunarSpoken = (d: Day) =>
+  d.lunarDay <= 10 ? `Mùng ${lunarLong(d)}` : lunarLong(d);

@@ -23,7 +23,7 @@ test('colleagues’ calendars can be told apart in the sidebar', async ({
     expect(response.ok(), await response.text()).toBe(true);
   }
   await viewer.page.goto('/');
-  const rows = viewer.page.locator('.calendar-row');
+  const rows = viewer.page.locator('.calendar-row:not(.holidays)');
   await expect(rows.first()).toBeVisible();
   for (const colleague of [first, second])
     await expect(rows.filter({ hasText: colleague.name })).toHaveCount(1, {

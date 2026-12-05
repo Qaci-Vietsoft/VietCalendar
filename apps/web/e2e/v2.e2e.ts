@@ -182,6 +182,10 @@ test('Tìm người shows details or "Bận" depending on sharing', async ({
   await page.clock.setFixedTime(new Date('2026-12-04T10:20:00+07:00'));
   await week(page);
   const field = page.getByRole('combobox', { name: 'Tìm người' });
+  // Busy-only: not under "Lịch khác", but offered by the empty search.
+  await expect(page.locator('.calendars').getByText(shy.name)).toHaveCount(0);
+  await field.click();
+  await expect(page.getByRole('option', { name: shy.name })).toBeVisible();
   for (const person of [open, shy]) {
     await field.fill(person.email);
     await page.getByRole('option', { name: person.name }).click();
@@ -203,6 +207,125 @@ test('Tìm người shows details or "Bận" depending on sharing', async ({
     .getByRole('checkbox', { name: `Xem lịch của ${open.name}` })
     .uncheck();
   await expect(page.locator('[data-event="Phỏng vấn mở"]')).toHaveCount(0);
+});
+
+test('the event card and the editor follow the mockup layout', async ({
+  page,
+}) => {
+  await signIn(page, 'Tuần');
+  await page.locator('[data-event="Duyệt thiết kế"]').click();
+  const card = peek(page);
+  await expect(card).toContainText('Thứ Ba, 1 tháng 12 · 10:00 – 11:30');
+  await expect(card).toContainText('âm lịch');
+  // Actions are icons across the top, above the title.
+  const title = (await card.getByRole('heading').boundingBox())!;
+  for (const name of ['Sửa', 'Xóa', 'Thêm thao tác', 'Đóng']) {
+    const button = (await card
+      .getByRole('button', { name, exact: true })
+      .boundingBox())!;
+    expect(button.y + button.height / 2).toBeLessThan(title.y);
+  }
+  await card.getByRole('button', { name: 'Sửa', exact: true }).click();
+  const editor = page.getByRole('dialog', { name: 'Sửa sự kiện' });
+  await expect(
+    editor.locator('.irow > .icon, .irow > .swatch'),
+  ).not.toHaveCount(0);
+  await expect(editor.getByLabel('Tiêu đề')).toHaveValue('Duyệt thiết kế');
+});
+
+test('quick create has type tabs and saves a task', async ({ page }) => {
+  await signIn(page, 'Tuần');
+  const at = await slot(page, 8);
+  await page.mouse.click(at.x, at.y);
+  await expect(quick(page).getByRole('tab')).toHaveText([
+    'Sự kiện',
+    'Việc cần làm',
+    'Lịch hẹn',
+  ]);
+  await quick(page).getByRole('tab', { name: 'Việc cần làm' }).click();
+  await quick(page).getByLabel('Tiêu đề').fill('Gửi hợp đồng');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Đã thêm việc cần làm')).toBeVisible();
+  const tasks = await (await page.request.get('/api/v1/tasks')).json();
+  expect(tasks).toContainEqual(
+    expect.objectContaining({ title: 'Gửi hợp đồng', done: false }),
+  );
+
+  // Guests and a place can be added without leaving the popover.
+  await page.mouse.click(at.x, at.y);
+  await quick(page).getByRole('button', { name: 'Thêm khách' }).click();
+  await quick(page)
+    .getByRole('combobox', { name: 'Khách mời' })
+    .fill('khach@example.com');
+  await page.keyboard.press('Enter');
+  await quick(page)
+    .getByRole('button', { name: 'Thêm phòng hoặc địa điểm' })
+    .click();
+  await quick(page).getByLabel('Địa điểm').fill('Quán cà phê');
+  await quick(page).getByLabel('Tiêu đề').fill('Gặp khách');
+  await expect(quick(page)).toBeInViewport({ ratio: 1 });
+  await quick(page).getByRole('button', { name: 'Lưu' }).click();
+  await page.locator('[data-event="Gặp khách"]').click();
+  await expect(peek(page)).toContainText('Quán cà phê');
+  await expect(peek(page)).toContainText('1 khách');
+  // A reply that is still pending is a plain mark, not a lifted chip.
+  const mark = peek(page).locator('.mark.pending');
+  await expect(mark).toHaveCount(1);
+  expect(await mark.evaluate((el) => getComputedStyle(el).boxShadow)).toBe(
+    'none',
+  );
+});
+
+test('a phone keeps notices and settings under the avatar @mobile', async ({
+  page,
+}) => {
+  await signIn(page, 'Lịch biểu');
+  await expect(page.locator('.topbar .bell')).toBeHidden();
+  const avatar = page.getByRole('button', { name: /^Tài khoản/ });
+  await expect(avatar).toBeInViewport({ ratio: 0.99 });
+  await avatar.click();
+  await expect(page.getByRole('menu')).toBeInViewport({ ratio: 0.99 });
+  await page.getByRole('menuitem', { name: /^Thông báo/ }).click();
+  await expect(page.getByRole('dialog', { name: 'Thông báo' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await avatar.click();
+  await page.getByRole('menuitem', { name: 'Cài đặt' }).click();
+  await expect(page.getByRole('dialog', { name: 'Cài đặt' })).toBeVisible();
+});
+
+test('the phone header names the month and opens the picker @mobile', async ({
+  page,
+}) => {
+  await signIn(page, 'Lịch biểu');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('Tháng 12');
+  // Left to right: month, search, today, avatar.
+  const x = async (name: string | RegExp) =>
+    (await page.getByRole('button', { name, exact: true }).boundingBox())!.x;
+  const order = [
+    await x('Chọn ngày'),
+    await x('Tìm kiếm'),
+    await x('Hôm nay'),
+    await x(/^Tài khoản/),
+  ];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  const picker = page.getByRole('dialog', { name: 'Chọn ngày' });
+  for (const opener of [
+    title,
+    page.getByRole('button', { name: 'Chọn ngày' }),
+  ]) {
+    await opener.click();
+    await expect(picker).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+  }
+  await title.click();
+  await picker.getByRole('button', { name: 'Sau – tháng' }).click();
+  await picker.getByRole('button', { name: /^15\/01\/2027/ }).click();
+  await expect(title).toHaveText('Tháng 1, 2027');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
 
 test.describe('first run', () => {
@@ -238,9 +361,12 @@ test.describe('first run', () => {
 
     await page.goto('/help/tim-nguoi');
     await expect(
-      page.getByRole('heading', { name: /xem lịch đồng nghiệp/ }),
+      page.getByRole('heading', { level: 1, name: 'Tìm người' }),
     ).toBeVisible();
-    await page.getByRole('link', { name: 'Phím tắt' }).click();
+    await page
+      .getByRole('navigation', { name: 'Hướng dẫn sử dụng' })
+      .getByRole('link', { name: 'Phím tắt', exact: true })
+      .click();
     await expect(page).toHaveURL(/\/help\/phim-tat$/);
     await page.goBack();
     await expect(page).toHaveURL(/\/help\/tim-nguoi$/);

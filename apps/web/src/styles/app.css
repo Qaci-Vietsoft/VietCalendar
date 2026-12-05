@@ -319,7 +319,22 @@ input[type='radio'] {
   transform-origin: top right;
 }
 .topbar .avatar {
+  position: relative;
   margin-left: 8px;
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+.account-menu .menu-list {
+  left: auto;
+  right: 0;
+  transform-origin: top right;
+}
+/* The bell has its own dot until the avatar menu replaces it on phones. */
+.account-menu .dot {
+  display: none;
+  top: 0;
+  right: 0;
 }
 .drawer-views,
 .drawer-links {
@@ -789,7 +804,8 @@ input[type='radio'] {
     rgb(127 127 127 / 14%) 6px 12px
   );
 }
-.pending {
+.chip.pending,
+.block.pending {
   box-shadow:
     0 0 0 1px var(--surface),
     0 6px 16px rgb(0 0 0 / 32%);
@@ -1265,7 +1281,7 @@ input[type='radio'] {
 }
 .title-input {
   font-size: 20px !important;
-  font-weight: 600;
+  font-weight: 400;
   border-width: 0 0 2px !important;
   border-radius: 0 !important;
   padding-inline: 0 !important;
@@ -2082,11 +2098,6 @@ button:disabled {
     background: rgb(0 0 0 / 35%);
   }
 }
-@media (max-width: 860px) {
-  .topbar .avatar {
-    display: none;
-  }
-}
 @media (max-width: 720px) {
   .app,
   .app.collapsed {
@@ -2100,8 +2111,17 @@ button:disabled {
   .view-switch,
   .help-menu,
   .gear-menu,
+  .topbar .bell,
   .period .step {
     display: none;
+  }
+  .account-menu .dot {
+    display: block;
+  }
+  .topbar .avatar {
+    margin: 0 8px 0 4px;
+    width: 28px;
+    height: 28px;
   }
   .drawer-links {
     display: flex;
@@ -2109,12 +2129,19 @@ button:disabled {
     border-top: 1px solid var(--line);
     padding-top: 8px;
   }
+  /* One row: menu, month, search, today, avatar. */
   .period {
-    flex: 1;
+    display: contents;
+  }
+  .topbar .tools {
+    order: 2;
+  }
+  .topbar .account-menu {
+    order: 4;
   }
   .period .today-button {
-    order: 2;
-    margin: 0 0 0 auto;
+    order: 3;
+    margin: 0;
     padding: 0;
     width: 40px;
     justify-content: center;
@@ -2128,10 +2155,12 @@ button:disabled {
     display: block;
   }
   .heading {
-    margin-left: 4px;
+    order: 1;
+    margin: 0 auto 0 4px;
+    cursor: pointer;
   }
   .heading h1 {
-    font-size: 16px;
+    font-size: 18px;
   }
   .drawer-views {
     display: flex;
@@ -2320,15 +2349,6 @@ button:disabled {
   display: block;
   color: var(--faint);
 }
-.peek-body h2::before {
-  content: '';
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  margin-right: 10px;
-  border-radius: 4px;
-  background: var(--c);
-}
 .peek-body h2 {
   margin: 0;
   padding: 0 34px 0 0;
@@ -2455,12 +2475,6 @@ button:disabled {
 }
 
 @media (max-width: 480px) {
-  .heading h1 {
-    font-size: 15px;
-  }
-  .jump {
-    display: none !important;
-  }
   .cols-7 .block strong {
     text-overflow: clip;
     overflow-wrap: anywhere;
@@ -2658,5 +2672,171 @@ button:not(:disabled):active,
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* event card, quick create and editor: an icon, then its content */
+.irow {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.irow > .icon {
+  color: var(--muted);
+}
+.irow > .swatch {
+  width: 14px;
+  height: 14px;
+  margin: 3px;
+  flex: none;
+  border-radius: 4px;
+  background: var(--c);
+}
+.irow > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.popover.peek,
+.popover.quick-create {
+  width: min(400px, calc(100vw - 16px));
+}
+.popover.peek form,
+.popover.quick-create form,
+.peek-body {
+  gap: 12px;
+}
+.peek-tools {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 34px;
+  margin: -8px -10px 0 0;
+  padding-right: 36px;
+}
+.peek-tools .icon-btn {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.peek-more .menu-list {
+  left: auto;
+  right: 0;
+}
+.peek-body .irow h2 {
+  padding: 0;
+}
+.when small {
+  font-size: 12px;
+}
+.peek-guests {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.peek-guests li {
+  gap: 3px;
+}
+.peek-reply {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.peek-reply > span {
+  margin-right: auto;
+}
+.peek-reply .rsvp {
+  display: contents;
+}
+.pills {
+  display: flex;
+  gap: 8px;
+}
+.pills button {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-weight: 500;
+}
+.pills [aria-checked='true'] {
+  background: var(--jade);
+  border-color: var(--jade);
+  color: var(--jade-ink);
+}
+.quick-tabs {
+  display: flex;
+  gap: 4px;
+}
+.quick-tabs button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.quick-tabs button:hover {
+  background: var(--sunken);
+}
+.quick-tabs [aria-selected='true'],
+.quick-tabs [aria-selected='true']:hover {
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+.quiet {
+  align-self: flex-start;
+  min-height: 20px;
+  border-radius: 4px;
+  color: var(--muted);
+  text-align: left;
+}
+.quiet:hover {
+  background: var(--sunken);
+}
+.quick-create .actions {
+  align-items: center;
+  gap: 16px;
+}
+.modal.editor {
+  width: min(640px, 100%);
+}
+.editor .plain {
+  gap: 16px;
+}
+.editor .title-input {
+  margin-left: 34px;
+  width: calc(100% - 34px);
+}
+.editor .add-rows {
+  margin-left: 34px;
+}
+.people-options {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.peek-more .icon,
+.account-menu .icon {
+  stroke-width: 3;
+}
+.quick-create .irow select {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.editor .field > .ghost {
+  align-self: flex-start;
+}
+@media (max-width: 720px) {
+  .popover.peek,
+  .popover.quick-create {
+    width: 100%;
   }
 }

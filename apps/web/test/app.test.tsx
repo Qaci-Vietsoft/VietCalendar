@@ -53,7 +53,9 @@ async function signIn(view = 'Tuần') {
   await pickView(view);
   // Buttons and shortcuts need the calendar list.
   await waitFor(() =>
-    expect(document.querySelector('.calendar-row')).not.toBeNull(),
+    expect(
+      document.querySelector('.calendar-row:not(.holidays)'),
+    ).not.toBeNull(),
   );
 }
 

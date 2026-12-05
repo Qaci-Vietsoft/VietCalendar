@@ -28,6 +28,7 @@ import type {
   EventInput,
   Occurrence,
   Resource,
+  ScheduleInput,
   Scope,
   Settings,
   User,
@@ -53,7 +54,7 @@ import { TasksPanel } from './TasksPanel';
 import { useNotices } from './useNotices';
 import { ScopeDialog } from './ScopeDialog';
 import { Scheduler } from './Scheduler';
-import { SchedulesPage } from './SchedulesPage';
+import { ScheduleForm, SchedulesPage } from './SchedulesPage';
 import { SettingsDialog } from './SettingsDialog';
 import { Sidebar } from './Sidebar';
 import { HelpPage } from './HelpPage';
@@ -61,6 +62,7 @@ import { Icon } from './Icon';
 import { Menu } from './Menu';
 import { PeopleSearch } from './PeopleSearch';
 import { Tour } from './Tour';
+import { useNarrow } from './useNarrow';
 import { useFollowed, useOverlays } from './usePeople';
 import { accessTo } from '../lib/people';
 import { load, save } from '../lib/prefs';
@@ -203,6 +205,13 @@ function heading(view: View, date: string) {
   return `${formatDate(from).slice(0, 5)} – ${formatDate(addDays(to, -1))}`;
 }
 
+/** A phone header has room for the month only; the year when it is not this one. */
+function shortHeading(view: View, date: string, today: string) {
+  const { y, m } = parts(date);
+  if (view === 'year') return `Năm ${y}`;
+  return y === parts(today).y ? `Tháng ${m}` : `Tháng ${m}, ${y}`;
+}
+
 export function CalendarApp(props: {
   api: Api;
   user: User;
@@ -259,6 +268,11 @@ export function CalendarApp(props: {
   } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [scheduling, setScheduling] = useState(false);
+  /** An appointment page being set up from a slot on the grid. */
+  const [booking, setBooking] = useState<Pick<
+    ScheduleInput,
+    'title' | 'durationMinutes' | 'windows'
+  > | null>(null);
   const [page, setPageState] = useState<Page>(() =>
     helpSlug() === null ? 'calendar' : 'help',
   );
@@ -305,6 +319,7 @@ export function CalendarApp(props: {
   const [collapsed, setCollapsed] = useState(false);
   const [followed, setFollowed] = useFollowed(user.id);
   const scroll = useRef<number | null>(null);
+  const narrow = useNarrow();
   const sidebar = useRef<HTMLElement>(null);
   // The drawer opens at its top, where the views are.
   useEffect(() => {
@@ -968,6 +983,19 @@ export function CalendarApp(props: {
     });
   }
 
+  /** A new draft holding the same details at the same time. */
+  function duplicate({ occ, event }: Peek) {
+    if (!event) return;
+    setPeek(null);
+    const { repeat: _repeat, ...input } = toInput(event);
+    void _repeat;
+    setEditing({
+      readOnly: false,
+      // The occurrence that was open, not the first of a series.
+      input: { ...input, when: occ.when },
+    });
+  }
+
   function deletePeeked({ occ, event }: Peek) {
     if (!event) return;
     setPeek(null);
@@ -1230,6 +1258,12 @@ export function CalendarApp(props: {
     setPage('help', slug);
   };
 
+  /** Anything still waiting for undo is sent while signed in. */
+  function signOut() {
+    flush();
+    void saving.current.then(() => api.logout().then(props.onLogout, fail));
+  }
+
   const viewProps: ViewProps = {
     date,
     today,
@@ -1305,19 +1339,25 @@ export function CalendarApp(props: {
             >
               <Icon name="right" />
             </button>
-            <div className="heading">
-              <h1>{heading(view, date)}</h1>
+            <div
+              className="heading"
+              // On a phone the title is part of the picker's button.
+              onClick={(e) =>
+                (narrow || (e.target as Element).closest('.jump')) &&
+                setJump({
+                  anchor: e.currentTarget.getBoundingClientRect(),
+                  month: date,
+                })
+              }
+            >
+              <h1>
+                {narrow ? shortHeading(view, date, today) : heading(view, date)}
+              </h1>
               <button
                 type="button"
                 className="jump"
                 aria-label={t('nav.jump')}
                 title={t('nav.jump')}
-                onClick={(e) =>
-                  setJump({
-                    anchor: e.currentTarget.getBoundingClientRect(),
-                    month: date,
-                  })
-                }
               >
                 <Icon name="down" />
               </button>
@@ -1357,7 +1397,7 @@ export function CalendarApp(props: {
           </button>
           <button
             type="button"
-            className="tool"
+            className="tool bell"
             aria-label={
               unread
                 ? t('notices.unread', { count: unread })
@@ -1437,9 +1477,25 @@ export function CalendarApp(props: {
             {t(`view.${view}`)} <Icon name="down" />
           </Menu>
         )}
-        <span className="avatar" title={`${user.name} · ${user.email}`}>
-          {user.name.trim().split(/\s+/).at(-1)?.[0]?.toUpperCase()}
-        </span>
+        <Menu
+          label={t('nav.account', { name: user.name })}
+          ariaLabel
+          className="account-menu"
+          buttonClass="avatar"
+          items={[
+            {
+              label: unread
+                ? t('notices.unread', { count: unread })
+                : t('notices.title'),
+              onPick: () => setPanel('notices'),
+            },
+            { label: t('nav.settings'), onPick: () => setSettingsOpen(true) },
+            { label: t('auth.logout'), onPick: signOut },
+          ]}
+        >
+          {user.name.trim().split(/\s+/).at(-1)?.slice(0, 2).toUpperCase()}
+          {unread > 0 && <b className="dot" aria-hidden="true" />}
+        </Menu>
       </header>
 
       <aside
@@ -1657,6 +1713,45 @@ export function CalendarApp(props: {
       {quick && (
         <QuickCreate
           key={JSON.stringify(quick.draft)}
+          api={api}
+          ownEmail={user.email}
+          draft={quick.draft}
+          rooms={resources.filter((r) => r.kind === 'room')}
+          onTask={(task) => {
+            setQuick(null);
+            saving.current = saving.current.then(() =>
+              api.createTask(task).then((made) => {
+                setToast(t('quick.taskSaved'), () => {
+                  setToastState(null);
+                  api
+                    .deleteTask(made.id)
+                    .then(() => setToast(t('event.undone')), fail);
+                });
+              }, fail),
+            );
+          }}
+          onTasks={() => {
+            setQuick(null);
+            setPanel('tasks');
+          }}
+          onAppointment={(title) => {
+            const { startDate, startMinutes, endMinutes, allDay } = quick.draft;
+            setQuick(null);
+            const [from, to] = allDay
+              ? [9 * 60, 17 * 60]
+              : [startMinutes, Math.min(endMinutes, 1439)];
+            setBooking({
+              title,
+              durationMinutes: allDay ? 30 : Math.max(5, to - from),
+              windows: [
+                {
+                  weekday: weekday(startDate),
+                  start: formatTime(from),
+                  end: formatTime(to),
+                },
+              ],
+            });
+          }}
           anchor={quick.anchor}
           initial={quick.input}
           calendars={personal.filter(canEdit)}
@@ -1697,6 +1792,7 @@ export function CalendarApp(props: {
           onEdit={() => openEditor(peek)}
           onPropose={() => openEditor(peek, true)}
           onDelete={() => deletePeeked(peek)}
+          onDuplicate={() => duplicate(peek)}
           onClose={() => setPeek(null)}
         />
       )}
@@ -1831,6 +1927,20 @@ export function CalendarApp(props: {
           onClose={() => setEditing(null)}
         />
       )}
+      {booking && (
+        <ScheduleForm
+          api={api}
+          schedule={null}
+          initial={booking}
+          calendars={personal}
+          timeZone={timezone}
+          onDone={() => {
+            setBooking(null);
+            setPage('schedules');
+          }}
+          onClose={() => setBooking(null)}
+        />
+      )}
       {scheduling && (
         <Scheduler
           api={api}
@@ -1907,13 +2017,7 @@ export function CalendarApp(props: {
           onAdjusted={reload}
           lunar={lunar}
           onLunar={setLunar}
-          onLogout={() => {
-            // Anything still waiting for undo is sent while signed in.
-            flush();
-            void saving.current.then(() =>
-              api.logout().then(props.onLogout, fail),
-            );
-          }}
+          onLogout={signOut}
           onClose={() => setSettingsOpen(false)}
         />
       )}

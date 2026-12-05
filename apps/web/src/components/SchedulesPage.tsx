@@ -23,7 +23,9 @@ const NUMBERS = [
   ['maxPerDay', 'booking.max', 1],
 ] as const;
 
-function ScheduleForm(props: {
+export function ScheduleForm(props: {
+  /** A new page started from a slot on the grid. */
+  initial?: Pick<ScheduleInput, 'title' | 'durationMinutes' | 'windows'>;
   api: Api;
   schedule: Schedule | null;
   calendars: Calendar[];
@@ -34,11 +36,12 @@ function ScheduleForm(props: {
   const { api, schedule } = props;
   const writable = props.calendars.filter(canEdit);
   const [form, setForm] = useState(() => ({
-    title: schedule?.title ?? '',
-    slug: schedule?.slug ?? '',
+    title: schedule?.title ?? props.initial?.title ?? '',
+    slug: schedule?.slug ?? slugify(props.initial?.title ?? ''),
     calendarId: schedule?.calendarId ?? writable[0]?.id ?? '',
     timezone: schedule?.timezone ?? props.timeZone,
-    durationMinutes: schedule?.durationMinutes ?? 30,
+    durationMinutes:
+      schedule?.durationMinutes ?? props.initial?.durationMinutes ?? 30,
     bufferBefore: schedule?.bufferBefore ?? 0,
     bufferAfter: schedule?.bufferAfter ?? 0,
     maxPerDay: schedule?.maxPerDay ?? 4,
@@ -46,6 +49,7 @@ function ScheduleForm(props: {
   }));
   const [rows, setRows] = useRows(
     schedule?.windows ??
+      props.initial?.windows ??
       [1, 2, 3, 4, 5].map((weekday) => ({
         weekday,
         start: '09:00',

@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Api } from '../api/client';
 import { t } from '../i18n';
-import { formatWhen } from '../lib/format';
-import { lunarLong } from '../lib/lunarText';
+import { formatCard } from '../lib/format';
+import { lunarSpoken } from '../lib/lunarText';
 import type {
   Answer,
   Attendee,
@@ -12,10 +12,13 @@ import type {
   Occurrence,
   Resource,
 } from '../lib/types';
+import { Icon } from './Icon';
+import { Menu } from './Menu';
 import { Popover } from './Popover';
+import { Row } from './Row';
 import type { Anchor } from './Popover';
 
-const ANSWERS = ['yes', 'maybe', 'no'] as const;
+const ANSWERS = ['yes', 'no', 'maybe'] as const;
 const MARK: Record<Answer, string> = {
   yes: '✓',
   maybe: '?',
@@ -66,11 +69,7 @@ function Rsvp(props: {
   };
   return (
     <div className="rsvp">
-      <div
-        className="segmented"
-        role="radiogroup"
-        aria-label={t('reply.title')}
-      >
+      <div className="pills" role="radiogroup" aria-label={t('reply.title')}>
         {ANSWERS.map((a) => (
           <button
             type="button"
@@ -115,6 +114,7 @@ export function EventPopover(props: {
   onEdit: () => void;
   onPropose: () => void;
   onDelete: () => void;
+  onDuplicate: () => void;
   onClose: () => void;
 }) {
   const { api, occurrence, event, offline } = props;
@@ -139,6 +139,11 @@ export function EventPopover(props: {
     event?.resourceIds.includes(r.id),
   );
   const editable = props.canEdit && !offline && !!event;
+  const accepted = attendees.filter((a) => a.answer === 'yes').length;
+  const place = [
+    ...rooms.map((r) => r.name),
+    ...(event?.location ? [event.location] : []),
+  ].join(', ');
   return (
     <Popover
       label={t('event.view')}
@@ -156,43 +161,106 @@ export function EventPopover(props: {
           }
         }}
       >
-        <h2>{occurrence.title || t('event.untitled')}</h2>
-        <p className="when">
-          {formatWhen(occurrence.when, props.timeZone)}
-          {props.day && <small>{lunarLong(props.day)}</small>}
-        </p>
-        {event?.location && <p>📍 {event.location}</p>}
-        {rooms.length > 0 && <p>{rooms.map((r) => r.name).join(', ')}</p>}
-        {event?.description && <p className="desc">{event.description}</p>}
-        {guests.length > 0 && (
-          <ul className="peek-guests" aria-label={t('guest.title')}>
-            {guests.map((g) => {
-              const reply = attendees.find((a) => a.email === g.email);
-              return (
-                <li key={g.email} data-attendee={g.email}>
-                  {reply && (
-                    <span className={`mark ${reply.answer}`} aria-hidden="true">
-                      {MARK[reply.answer]}
-                    </span>
-                  )}
-                  <span>{g.name || g.email}</span>
-                  {reply && (
-                    <span className="sr-only">
-                      {t(`answer.${reply.answer}`)}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+        <div className="peek-tools">
+          {!offline && event && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={t(editable ? 'action.edit' : 'event.details')}
+              title={t(editable ? 'action.edit' : 'event.details')}
+              data-autofocus
+              onClick={props.onEdit}
+            >
+              <Icon name={editable ? 'edit' : 'open'} />
+            </button>
+          )}
+          {editable && (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t('event.delete')}
+                title={t('event.delete')}
+                onClick={props.onDelete}
+              >
+                <Icon name="trash" />
+              </button>
+              <Menu
+                label={t('event.moreActions')}
+                ariaLabel
+                className="peek-more"
+                buttonClass="icon-btn"
+                items={[
+                  { label: t('event.details'), onPick: props.onEdit },
+                  { label: t('event.duplicate'), onPick: props.onDuplicate },
+                ]}
+              >
+                <Icon name="more" />
+              </Menu>
+            </>
+          )}
+        </div>
+        <Row icon={{ color: props.color }}>
+          <h2>{occurrence.title || t('event.untitled')}</h2>
+          <p className="when">
+            {formatCard(occurrence.when, props.timeZone)}
+            {props.day && <small>{lunarSpoken(props.day)}</small>}
+          </p>
+        </Row>
+        {place && (
+          <Row icon="pin">
+            <p>{place}</p>
+          </Row>
         )}
-        {props.calendarName && <p className="muted">{props.calendarName}</p>}
+        {guests.length > 0 && (
+          <Row icon="people">
+            <p>
+              {t('guest.count', { count: guests.length })}
+              {attendees.length > 0 &&
+                ` · ${t('guest.accepted', { count: accepted })}`}
+            </p>
+            <ul className="peek-guests" aria-label={t('guest.title')}>
+              {guests.map((g) => {
+                const reply = attendees.find((a) => a.email === g.email);
+                return (
+                  <li key={g.email} data-attendee={g.email}>
+                    <span>{g.name || g.email}</span>
+                    {reply && (
+                      <>
+                        <span
+                          className={`mark ${reply.answer}`}
+                          aria-hidden="true"
+                        >
+                          {MARK[reply.answer]}
+                        </span>
+                        <span className="sr-only">
+                          {t(`answer.${reply.answer}`)}
+                        </span>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Row>
+        )}
+        {event?.description && (
+          <Row icon="text">
+            <p className="desc">{event.description}</p>
+          </Row>
+        )}
+        {props.calendarName && (
+          <Row icon="today">
+            <p className="muted">{props.calendarName}</p>
+          </Row>
+        )}
         {offline && <p className="notice">{t('offline.readOnly')}</p>}
         {!offline && !props.canEdit && !invited && (
           <p className="notice">{t('event.readOnly')}</p>
         )}
         {invited && !offline && (
-          <>
+          <footer className="peek-reply">
+            <span>{t('reply.ask')}</span>
             <Rsvp
               api={api}
               eventId={eventId}
@@ -204,27 +272,6 @@ export function EventPopover(props: {
                 {t('propose.open')}
               </button>
             )}
-          </>
-        )}
-        {!offline && event && (
-          <footer className="actions">
-            {editable && (
-              <button
-                type="button"
-                className="ghost danger"
-                onClick={props.onDelete}
-              >
-                {t('event.delete')}
-              </button>
-            )}
-            <button
-              type="button"
-              className={editable ? 'primary' : 'ghost'}
-              data-autofocus
-              onClick={props.onEdit}
-            >
-              {t(editable ? 'action.edit' : 'event.details')}
-            </button>
           </footer>
         )}
       </div>

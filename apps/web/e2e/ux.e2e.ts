@@ -46,7 +46,7 @@ test('quick create: click a slot, type, press Enter', async ({ page }) => {
   await signIn(page, 'Tuần');
   await thursday(page);
   const quick = popover(page, 'Tạo nhanh');
-  await expect(quick).toContainText('03/12/2026');
+  await expect(quick).toContainText('Thứ Năm, 3 tháng 12');
   await expect(quick.getByLabel('Tiêu đề')).toBeFocused();
   await page.keyboard.type('Gặp nhà cung cấp');
   await page.keyboard.press('Enter');

@@ -21,37 +21,43 @@ export function PeopleSearch(props: {
   const [found, setFound] = useState<User[] | null>(null);
   const [active, setActive] = useState(0);
   const full = followed.length >= PEOPLE_LIMIT;
+  // Focus alone lists colleagues, so no name has to be known.
+  const [browsing, setBrowsing] = useState(false);
   useEffect(() => {
     const search = text.trim();
     setFound(null);
-    if (!search) return;
+    if (!search && !browsing) return;
     let stale = false;
-    const timer = setTimeout(() => {
-      api.people(search).then(
-        (list) => {
-          if (stale) return;
-          setActive(0);
-          setFound(
-            list.filter(
-              (u) =>
-                u.id !== props.userId && followed.every((f) => f.id !== u.id),
-            ),
-          );
-        },
-        () => !stale && setFound([]),
-      );
-    }, 200);
+    const timer = setTimeout(
+      () => {
+        api.people(search).then(
+          (list) => {
+            if (stale) return;
+            setActive(0);
+            setFound(
+              list.filter(
+                (u) =>
+                  u.id !== props.userId && followed.every((f) => f.id !== u.id),
+              ),
+            );
+          },
+          () => !stale && setFound([]),
+        );
+      },
+      search ? 200 : 0,
+    );
     return () => {
       stale = true;
       clearTimeout(timer);
     };
-  }, [api, text, followed]);
+  }, [api, text, followed, browsing]);
 
   const pick = (user: User) => {
     onChange(follow(followed, user));
     setText('');
   };
-  const options = found?.slice(0, 6) ?? [];
+  // The list scrolls; this only bounds a very large organisation.
+  const options = found?.slice(0, 50) ?? [];
 
   return (
     <section className="people">
@@ -72,12 +78,19 @@ export function PeopleSearch(props: {
           }
           disabled={full || props.disabled}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onFocus={() => setBrowsing(true)}
+          onClick={() => setBrowsing(true)}
+          onBlur={() => setBrowsing(false)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setBrowsing(true);
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && text) {
+            if (e.key === 'Escape' && (text || options.length)) {
               e.preventDefault();
               e.stopPropagation();
               setText('');
+              setBrowsing(false);
             }
             if (!options.length) return;
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

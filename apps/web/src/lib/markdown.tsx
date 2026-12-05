@@ -45,15 +45,25 @@ export function markdown(source: string): ReactNode[] {
     } else if (/^(-|\d+\.) /.test(first)) {
       const List = first.startsWith('-') ? 'ul' : 'ol';
       const items: string[] = [];
+      /** Indented list lines, rendered under their item. */
+      const nested: string[][] = [];
       for (const line of lines) {
         const item = /^(?:-|\d+\.) (.*)$/.exec(line);
-        if (item) items.push(item[1]!);
+        const child = /^\s+((?:-|\d+\.) .*)$/.exec(line);
+        if (item) {
+          items.push(item[1]!);
+          nested.push([]);
+        } else if (child) nested.at(-1)!.push(child[1]!);
+        else if (nested.at(-1)!.length) nested.at(-1)!.push(`  ${line.trim()}`);
         else items[items.length - 1] += ` ${line.trim()}`;
       }
       out.push(
         <List key={key}>
           {items.map((item, i) => (
-            <li key={i}>{inline(item)}</li>
+            <li key={i}>
+              {inline(item)}
+              {nested[i]!.length > 0 && markdown(nested[i]!.join('\n'))}
+            </li>
           ))}
         </List>,
       );
