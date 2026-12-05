@@ -9,6 +9,18 @@ permissions:
   contents: read
 
 jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api-rs
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - run: cargo +1.95 fmt --check
+      - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.95 test --locked
+
   workspace:
     runs-on: ubuntu-latest
     steps:
@@ -49,8 +61,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Verify invitation, update and cancellation in Mailpit
-        run: python3 apps/api/scripts/check-mail.py
-      - name: Playwright smoke against Compose
+        run: python3 apps/api-rs/scripts/check-mail.py
+      - name: Contract and Playwright against Compose
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit

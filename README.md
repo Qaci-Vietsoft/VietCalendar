@@ -14,26 +14,26 @@ Demo accounts use the password `VietCalendarDemo`. Sign in as `admin@vietcalenda
 
 ## Local development
 
-Use Node.js 22.13 or newer and Corepack. Stop the Compose app if it is running before starting the development API on the same port.
+Use Node.js 22.13 or newer, Corepack, and Rust 1.95 or newer. Stop the Compose app if it is running before starting the development API on the same port.
 
 ```sh
 corepack enable
 pnpm install --frozen-lockfile
 docker compose up -d --wait postgres mailpit
-pnpm dev
+cargo run --locked --manifest-path apps/api-rs/Cargo.toml
 ```
 
-Open [Vite](http://localhost:5173). It proxies `/healthz` and `/api/v1` to Fastify. Development uses the Compose PostgreSQL database by default and runs migrations and seed before starting both watchers. Set `DATABASE_URL` to use a different database.
+Run `pnpm dev` in a second terminal and open [Vite](http://localhost:5173). Vite proxies `/healthz` and `/api/v1` to Axum on port 3000. The server runs migrations and the demo seed before accepting requests. Set `DATABASE_URL` to use a different PostgreSQL database or `SEED_DEMO=0` to skip demo data.
 
-| Host port | Service                                        |
-| --------- | ---------------------------------------------- |
-| 3000      | Fastify API and, in Compose, the built web app |
-| 5173      | Vite development server                        |
-| 5432      | PostgreSQL                                     |
-| 1025      | Mailpit SMTP                                   |
-| 8025      | Mailpit web UI                                 |
+| Host port | Service                                     |
+| --------- | ------------------------------------------- |
+| 3000      | Axum API and, in Compose, the built web app |
+| 5173      | Vite development server                     |
+| 5432      | PostgreSQL                                  |
+| 1025      | Mailpit SMTP                                |
+| 8025      | Mailpit web UI                              |
 
-All published ports bind to loopback. Inside Compose, connect to SMTP at `mailpit:1025`.
+All published ports bind to loopback. Inside Compose, connect to SMTP at `mailpit:1025`. Use `APP_PORT`, `POSTGRES_PORT`, `SMTP_PORT`, and `MAILPIT_PORT` to override host mappings. Set `PUBLIC_URL` to the browser-facing origin when changing the app port so email links open the right server.
 
 The built app (not the Vite dev server) installs as a PWA. A service worker keeps the app shell and the browser keeps read-only snapshots of what the signed-in account has viewed; signing out or switching account erases them.
 
@@ -41,6 +41,8 @@ The built app (not the Vite dev server) installs as a PWA. A service worker keep
 
 Run `pnpm gen` after changing `docs/api-contract.yaml` and commit the resulting files under `packages/shared/src/generated/`. CI checks for drift. Run `pnpm lint`, `pnpm test`, and `pnpm build` from the workspace root.
 
-With the Compose app running, `pnpm --filter @vietcalendar/web e2e` runs the browser tests (they read invitation links from Mailpit; set `MAILPIT_URL` if it is not on port 8025) (first run `pnpm --filter @vietcalendar/web exec playwright install chromium`; set `E2E_BASE_URL` to target another server). `pnpm --filter @vietcalendar/web screenshots` refreshes `apps/web/screenshots/`.
+Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked` from `apps/api-rs`.
 
-Add ordered SQL migrations under `apps/api/migrations/`. Keep applied migrations immutable and write repeatable demo data in `apps/api/seed.sql`.
+With the Compose app running, install the browser engines with `pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit`, then run `pnpm qa:contract` and `pnpm --filter @vietcalendar/web e2e`. Set `E2E_BASE_URL` and `MAILPIT_URL` to test alternate ports. `pnpm --filter @vietcalendar/web screenshots` refreshes `apps/web/screenshots/`.
+
+Add ordered SQL migrations under `apps/api-rs/migrations/` and register them in `apps/api-rs/src/db.rs`. Keep applied migrations immutable and write repeatable demo data in `apps/api-rs/seed.sql`.

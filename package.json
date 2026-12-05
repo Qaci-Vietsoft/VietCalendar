@@ -7,7 +7,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @vietcalendar/shared build && pnpm --filter @vietcalendar/api migrate && pnpm --filter @vietcalendar/api seed && pnpm -r --parallel dev",
+    "dev": "pnpm --filter @vietcalendar/shared build && pnpm -r --parallel dev",
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "lint": "eslint . && prettier --check .",

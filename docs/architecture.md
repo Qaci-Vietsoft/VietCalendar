@@ -1,11 +1,11 @@
 # Local architecture
 
-Use a pnpm TypeScript workspace. React with Vite serves a small client-side PWA with install manifest, icons, service worker, Vietnamese translation catalog and Intl formatting. Responsive calendar interactions and offline reads need client state; this local demo has no server rendering requirement. Fastify runs the JSON API and serves the built client from the same origin. PostgreSQL supports transactional reservations, range indexes and durable jobs. Mailpit captures SMTP locally.
+React and Vite serve a small client-side PWA with an install manifest, icons, a service worker, a Vietnamese translation catalog and Intl formatting. The web app and generated API client live in a pnpm TypeScript workspace. The Rust Axum server runs the JSON API and serves the built client from the same origin. PostgreSQL supports transactional reservations, range indexes and durable jobs. Mailpit captures SMTP locally.
 
 | Planned path | Responsibility |
 | --- | --- |
 | apps/web | Views, form state, drag interactions, account-scoped IndexedDB snapshots |
-| apps/api | HTTP, authorization, SQL migrations, seed, background email and alarm delivery |
+| apps/api-rs | HTTP, authorization, SQL migrations, seed, background email and alarm delivery |
 | packages/shared | Generated OpenAPI client/types, pure time and lunar functions, fixtures |
 | docs/api-contract.yaml | Authoritative wire types for mocks and server validation |
 

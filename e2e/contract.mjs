@@ -322,7 +322,7 @@ for (const [method, path, url, payload] of [...successes.values()]) {
   await check(method, path, url, payload, 401);
 }
 
-// The routes the API registers for M1 (see apps/api/src/routes.ts).
+// This contract run exercises the M1 operations.
 const implemented =
   /^\/(auth\/\w+|me(\/settings)?|calendars(\/\{id\}(\/acl)?)?|events(\/\{id\})?|occurrences|almanac|directory\/(people|groups)|adjustments(\/\{id\})?)$/;
 const operations = Object.entries(spec.paths)

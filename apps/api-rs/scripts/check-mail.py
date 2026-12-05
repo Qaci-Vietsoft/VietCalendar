@@ -1,5 +1,6 @@
 """Exercise the invitation lifecycle against the Compose API and Mailpit."""
 import json
+import os
 import re
 import time
 from email import policy
@@ -8,8 +9,8 @@ from http.cookiejar import CookieJar
 from urllib.request import Request, build_opener, HTTPCookieProcessor, urlopen
 
 api = build_opener(HTTPCookieProcessor(CookieJar()))
-base = "http://127.0.0.1:3000/api/v1"
-mail = "http://127.0.0.1:8025/api/v1"
+base = os.getenv("E2E_BASE_URL", "http://127.0.0.1:3000") + "/api/v1"
+mail = os.getenv("MAILPIT_URL", "http://127.0.0.1:8025") + "/api/v1"
 
 
 def request(method, path, body=None):
@@ -19,12 +20,14 @@ def request(method, path, body=None):
         return json.loads(response.read() or "null")
 
 
-def capture(subject, sequence, method):
+def capture(subject, sequence, method, recipient=None):
     for _ in range(100):
         for row in json.load(urlopen(mail + "/messages"))["messages"]:
             if row["Subject"] != subject:
                 continue
             msg = BytesParser(policy=policy.default).parsebytes(urlopen(mail + "/message/" + row["ID"] + "/raw").read())
+            if recipient and recipient not in [address.addr_spec for address in msg["To"].addresses]:
+                continue
             for part in msg.walk():
                 if part.get_content_type() != "text/calendar":
                     continue
@@ -56,12 +59,13 @@ now = time.time()
 window = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3600)), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 21 * 86400))
 slots = request("GET", f"/public/tu-van/slots?start={window[0]}&end={window[1]}")
 assert slots, "Seeded schedule has no open slots"
-booking = request("POST", "/public/tu-van/bookings", {"start": slots[0]["start"], "name": "Khách Mailpit", "email": "visitor@example.test"})
+visitor = f"visitor-{time.time_ns()}@example.test"
+booking = request("POST", "/public/tu-van/bookings", {"start": slots[0]["start"], "name": "Khách Mailpit", "email": visitor})
 manage = "/bookings/" + booking["manageUrl"].split("/bookings/")[1]
-uid, text = capture("Tư vấn 30 phút", 0, "REQUEST")
+uid, text = capture("Tư vấn 30 phút", 0, "REQUEST", visitor)
 assert booking["manageUrl"] in text
 request("DELETE", manage)
-assert capture("Tư vấn 30 phút", 1, "CANCEL")[0] == uid
+assert capture("Tư vấn 30 phút", 1, "CANCEL", visitor)[0] == uid
 assert request("GET", manage)["status"] == "cancelled"
 
 # An email reminder becomes due within the alarm loop's 15-second tick and reaches Mailpit once.

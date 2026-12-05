@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: vietcalendar
       POSTGRES_PASSWORD: vietcalendar
     ports:
-      - '127.0.0.1:5432:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -28,8 +28,8 @@ services:
   mailpit:
     image: axllent/mailpit:v1.27
     ports:
-      - '127.0.0.1:1025:1025'
-      - '127.0.0.1:8025:8025'
+      - '127.0.0.1:${SMTP_PORT:-1025}:1025'
+      - '127.0.0.1:${MAILPIT_PORT:-8025}:8025'
 
   app:
     build: .
@@ -44,15 +44,10 @@ services:
       mailpit:
         condition: service_started
     ports:
-      - '127.0.0.1:3000:3000'
+      - '127.0.0.1:${APP_PORT:-3000}:3000'
     healthcheck:
       test:
-        [
-          'CMD',
-          'node',
-          '-e',
-          "fetch('http://127.0.0.1:3000/healthz').then(r => { if (!r.ok) process.exitCode = 1 })",
-        ]
+        ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1:3000/healthz']
       interval: 2s
       timeout: 3s
       retries: 30
