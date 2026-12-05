@@ -15,6 +15,7 @@ export default defineConfig({
     'offline.e2e.ts',
     'm4.e2e.ts',
     'ux.e2e.ts',
+    'final-qa.e2e.ts',
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
