@@ -11,6 +11,7 @@ context: |
   Compose startup: docker compose up --build -d --wait
   App: http://localhost:3000. Mailpit: http://localhost:8025.
   See README.md for development setup and verification commands.
+  Roadmap: see docs/roadmap.md for the public MVP inventory, milestones and open owner decisions (draft; no change proposals yet).
 
 rules:
   proposal:
