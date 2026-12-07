@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm qa:openapi
+      - name: Validate OpenSpec
+        run: OPENSPEC_TELEMETRY=0 npm exec --yes --package=@fission-ai/openspec@2.3.0 -- openspec validate --all --strict
       - run: pnpm gen
       - name: Check generated client and types
         run: test -z "$(git status --porcelain -- packages/shared/src/generated)"

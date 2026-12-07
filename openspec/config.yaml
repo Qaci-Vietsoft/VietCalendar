@@ -1,0 +1,13 @@
+schema: spec-driven
+context: |
+  VietCalendar is a Vietnamese-first local calendar PoC for families, coworkers,
+  resource coordinators, appointment hosts, external guests and administrators.
+  The Rust Axum API (apps/api-rs) uses sqlx and PostgreSQL and serves the
+  React/Vite PWA (apps/web). Local mail is captured by Mailpit.
+  Use Vietnamese labels, Monday-start weeks and the Asia/Ho_Chi_Minh default.
+  Keep civil dates and exclusive all-day ends distinct from timed instants.
+  docs/api-contract.yaml is the API source of truth for /api/v1. In specs,
+  reference paths relative to that prefix and keep schemas in OpenAPI.
+  Compose startup: docker compose up --build -d --wait
+  App: http://localhost:3000. Mailpit: http://localhost:8025.
+  See README.md for development setup and verification commands.
