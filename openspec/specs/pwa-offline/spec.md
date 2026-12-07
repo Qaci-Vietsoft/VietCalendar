@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Installability and read-only offline calendar access.
+Owns PWA app-shell caching, read-only offline calendar snapshots and account-scoped snapshot cleanup. Excludes online API mutations and device-local UI theme or lunar mode preferences.
 
 ## Requirements
 

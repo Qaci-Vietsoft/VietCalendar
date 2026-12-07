@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Local email/password accounts and cookie sessions.
+Owns local email/password registration, cookie session authentication and persisted user account settings. Excludes calendar sharing permissions and device-local UI state.
 
 ## Requirements
 
@@ -23,3 +23,12 @@ Logout via `/auth/logout` SHALL end access to authenticated account data.
 
 - **WHEN** the user signs out and subsequently requests `/me` without a valid session
 - **THEN** the request is rejected as unauthenticated.
+
+### Requirement: Account settings
+
+Authenticated users SHALL be able to read and update persisted preferences (`timezone`, `locale`, `theme`, `showSolarTerms`, `showAuspicious`, `workingHours`, `hiddenCalendarIds`) through `GET` and `PUT` `/me/settings`.
+
+#### Scenario: Persist account preferences
+
+- **WHEN** a user updates settings via `PUT /me/settings` and reloads or signs in again
+- **THEN** `GET /me/settings` returns the updated timezone, almanac flags, theme, working hours and hidden calendars.

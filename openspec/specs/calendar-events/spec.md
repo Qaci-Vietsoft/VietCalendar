@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Calendar dates, event lifecycles, recurrence and interchange.
+Owns calendar view projections, event lifecycles, event kinds, recurrence expansion, occurrence search and iCalendar interchange. Excludes invitation RSVP workflows and exclusive resource locking.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ The calendar SHALL provide day, week, month, year and agenda views over selected
 
 ### Requirement: Timed and all-day events
 
-Users with edit access SHALL be able to create, move, resize and delete events using `/events` and `/events/{id}` as applicable.
+Users with edit access SHALL be able to create, move, resize and delete events of kind `event`, `focus` or `outOfOffice` using `/events` and `/events/{id}` as applicable, where `outOfOffice` events SHALL always count as busy regardless of the `busy` flag.
 
 #### Scenario: Save an all-day span
 
@@ -28,6 +28,11 @@ Users with edit access SHALL be able to create, move, resize and delete events u
 
 - **WHEN** a weekly meeting crosses an offset change in its event timezone
 - **THEN** each valid occurrence retains the scheduled local start and elapsed duration.
+
+#### Scenario: Out-of-office busyness
+
+- **WHEN** an event is saved with `kind` set to `outOfOffice`
+- **THEN** availability and conflict checks treat it as busy even if `busy` is false.
 
 ### Requirement: Recurrence edit scopes
 
@@ -45,18 +50,18 @@ The system SHALL support RRULE recurrence and edits or cancellations of one occu
 
 ### Requirement: Occurrence search
 
-The system SHALL search visible calendars over the selected range by title, location and description, subject to access rights.
+The system SHALL search calendars where the viewer has at least `details` access over the selected range by title, location and description, omitting `busy`-only calendars completely from `/occurrences?search=...`.
 
 #### Scenario: Search without accents
 
-- **WHEN** the user searches `/occurrences` with unaccented Vietnamese text
-- **THEN** matching accented text is found without revealing private details.
+- **WHEN** the user searches `/occurrences?search=...` with unaccented Vietnamese text
+- **THEN** matching accented text from `details`-accessible calendars is found while `busy`-only calendars are omitted completely.
 
 ### Requirement: Calendar interchange
 
-The system SHALL support its iCalendar subset through `/calendars/{id}/import` and `/calendars/{id}/export`.
+The system SHALL support its iCalendar subset through `/calendars/{id}/import` and `/calendars/{id}/export`, preserving `VALARM` reminders and `X-VIETCALENDAR-LUNAR`, `X-VIETCALENDAR-KIND` and `X-VIETCALENDAR-TZID` properties, and enforcing import limits of 5 MiB request body size and 500 event components.
 
 #### Scenario: Round-trip supported events
 
-- **WHEN** an authorized user exports timed, date-only or recurring events with exceptions and imports the file
-- **THEN** supported dates, zones and exceptions are retained and reimporting existing UIDs skips duplicates.
+- **WHEN** an authorized user exports timed, date-only or recurring events with exceptions, alarms and `X-VIETCALENDAR-*` properties and imports the file within the 5 MiB / 500-event limits
+- **THEN** supported dates, zones, kinds, alarms and exceptions are retained and reimporting existing UIDs skips duplicates.

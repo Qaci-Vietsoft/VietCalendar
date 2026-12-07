@@ -11,3 +11,12 @@ context: |
   Compose startup: docker compose up --build -d --wait
   App: http://localhost:3000. Mailpit: http://localhost:8025.
   See README.md for development setup and verification commands.
+
+rules:
+  proposal:
+    - Reference affected capabilities under ## Capabilities and affected packages or endpoints under ## Impact.
+    - Keep proposals focused on observable behavior and verification scope.
+  specs:
+    - Use RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
+    - Keep /api/v1 paths relative to that prefix and label browser routes explicitly (e.g., web route `/book/{slug}`).
+    - Keep schema definitions in docs/api-contract.yaml and preserve Vietnamese UI terminology where applicable.

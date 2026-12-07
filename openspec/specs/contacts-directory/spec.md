@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Private contacts and organization-wide invitee discovery.
+Owns private user contacts and organization-wide directory discovery for people, groups and departments. Excludes meeting invitation delivery and calendar sharing grants.
 
 ## Requirements
 
 ### Requirement: Personal contacts
 
-Users SHALL be able to maintain private contacts through `/contacts` and `/contacts/{id}`.
+Users SHALL be able to maintain private contacts through `/contacts` and `/contacts/{id}`, with filtering performed via case-insensitive substring matching (without Vietnamese diacritic folding).
 
 #### Scenario: Read another account's contacts
 
@@ -17,7 +17,7 @@ Users SHALL be able to maintain private contacts through `/contacts` and `/conta
 
 ### Requirement: Directory selection
 
-Guest selection SHALL support personal contacts and organization people, groups and departments via `/directory/people`, `/directory/groups` and `/directory/departments`.
+Guest selection SHALL support personal contacts and organization people, groups and departments via `/directory/people`, `/directory/groups` and `/directory/departments`, using case-insensitive substring matching (without Vietnamese diacritic folding).
 
 #### Scenario: Select overlapping recipients
 
