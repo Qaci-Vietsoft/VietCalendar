@@ -4,7 +4,7 @@ VietCalendar is the calendar application in the **VietSoft** productivity suite,
 
 This roadmap replaces the earlier standalone public-MVP plan. See:
 - [F-Eco Alignment & Gap Analysis](f-eco-alignment.md) — requirement-by-requirement status against the VietSoft specification.
-- [ADR 0001: F-Eco Desktop Architecture](adr/0001-f-eco-desktop-architecture.md) — Tauri 2 desktop shell + hosted Rust/PostgreSQL server + F-Eco SSO & TUF packaging.
+- [ADR 0002: Native Rust + egui Desktop Client](adr/0002-egui-desktop-client.md) — native Rust + `egui`/`eframe` desktop client + shared `vietcal-core` + hosted Rust/PostgreSQL server + F-Eco SSO & TUF packaging (supersedes [ADR 0001](adr/0001-f-eco-desktop-architecture.md)).
 
 ---
 
@@ -21,6 +21,19 @@ VietCalendar currently ships as a Rust Axum + PostgreSQL API (`apps/api-rs`), sh
 
 ---
 
+## Desktop Client Milestones (`apps/desktop` — Rust + `egui`)
+
+The native Rust + `egui`/`eframe` desktop client (`add-egui-desktop-client`) is delivered in four incremental milestones before completing the remaining Wave-1 proposals:
+
+| Milestone | Scope | Done means |
+| --- | --- | --- |
+| **D1** | Extract `crates/vietcal-core` (shared with `apps/api-rs`) and `crates/vietcal-client` (from `docs/api-contract.yaml`); F-SDK launch-code/PKCE login + OS keychain; UI v2 light/dark tokens & Vietnamese fonts; read-only Week/Month/Day/Agenda/Year views with lunar dates & mini-month | User signs in, switches all 5 views and themes, views live server events with accurate Vietnamese lunar dates, and headless `egui_kittest` passes on Windows/macOS/Linux |
+| **D2** | Quick-create popover (`Enter` to save), full event editor (timezones, RRULE & lunar recurrence, `this`/`following`/`all`), time-grid drag-to-create/move/resize with 15-min snap & `Ctrl/Cmd+Z` undo, keyboard shortcuts, first-run tour, and offline Vietnamese manual (`?`) | User creates, edits, drags, resizes, undoes, and deletes single and recurring events against `apps/api-rs` with verified Vietnamese IME input on Windows and macOS |
+| **D3** | Invitations & RSVP (Yes/No/Maybe + alternative time), `Tìm người` colleague search & side-by-side overlay (up to 5 people), room picker, `.ics` import/export, and native OS notifications with local alarm scheduler & click-to-focus | User invites colleagues, overlays schedules in `Tìm người`, answers invites, and receives timely native OS reminders on Windows and macOS |
+| **D4** | Per-subject SQLite offline cache in `FECO_APP_DATA_DIR`, offline mutation queue with FIFO replay & `409` conflict UI, local event version history & restore, `vietcalendar://` deep link, and signed `f-app.toml` + `f-dev pack` F-Launcher package (no built-in updater) | Disconnecting network allows offline browsing/editing with clean reconnect sync and history restore, and `f-dev validate`/`pack` produces signed Windows/macOS packages for F-Launcher |
+
+---
+
 ## Wave 1 — Must (F-Eco Desktop Release)
 
 Active OpenSpec change proposals in `openspec/changes/`:
@@ -28,8 +41,8 @@ Active OpenSpec change proposals in `openspec/changes/`:
 | Change ID | Scope | Target |
 | --- | --- | --- |
 | `add-feco-sso` | F-Eco OIDC SSO via F-SDK (launch code + PKCE), server-side token validation, pairwise `sub` → user/org mapping, webhooks (`user.revoked`, `user.deleted`), local-auth dev flag | Auth & multi-org isolation |
-| `add-desktop-shell` | Tauri 2 desktop shell wrapping `apps/web`, `FECO_APP_DATA_DIR` storage, OS keychain token store, offline read/write cache & local edit history, TUF-only updates | Desktop distribution |
-| `add-device-notifications` | Native OS desktop notifications (Tauri plugin + local offline alarm trigger), production SMTP TLS/Auth email reminders, and F-Eco notification integration | Reminders & alerts |
+| `add-egui-desktop-client` | Native Rust + `egui`/`eframe` desktop client (`apps/desktop`) + `crates/vietcal-core` & `crates/vietcal-client`, UI v2 parity, `FECO_APP_DATA_DIR` SQLite offline cache & local edit history, OS keychain token store, TUF-only updates (milestones D1–D4) | Desktop distribution |
+| `add-device-notifications` | Native OS desktop notifications from Rust (local offline alarm scheduler + click-to-focus), production SMTP TLS/Auth email reminders, and F-Eco notification integration | Reminders & alerts |
 | `add-invite-approval` | Hold invitations from unknown/external senders for explicit user approval before adding to calendar | Anti-spam & trust |
 | `add-birthdays-canchi` | Can Chi (Thiên Can / Địa Chi) in almanac, solar & lunar birthdays with short/leap-month rules, and 2026–2030 lunar reference verification | Vietnamese calendar |
 | `add-signed-holiday-source` | Ed25519-signed yearly Vietnamese holiday and make-up working-day bundle (including Tết 2027) with signature verification | Holiday accuracy |

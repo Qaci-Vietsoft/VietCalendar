@@ -1,0 +1,8 @@
+[package]
+name = "vietcal-core"
+description = "Shared domain logic for VietCalendar (lunar calendar, holidays, recurrence, time, ICS)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]

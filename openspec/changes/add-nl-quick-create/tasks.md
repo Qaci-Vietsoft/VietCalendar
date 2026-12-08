@@ -5,6 +5,6 @@
 
 ## 2. Desktop local-model bridge and QuickCreate UI
 
-- [ ] 2.1 Add desktop settings and OS keychain storage for user-supplied API keys or local model endpoint configuration in `apps/desktop` and `SettingsDialog.tsx`.
+- [ ] 2.1 Add desktop and web settings plus OS keychain storage for user-supplied API keys or local model endpoint configuration in `apps/desktop` and `apps/web/src/components/SettingsDialog.tsx`.
 - [ ] 2.2 Add natural-language input mode with preview-and-confirm flow in `apps/web/src/components/QuickCreate.tsx`.
 - [ ] 2.3 Add unit tests for Vietnamese phrase parsing, malformed model output rejection, and fallback to deterministic parsing.

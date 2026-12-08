@@ -19,5 +19,5 @@ Wave 1 requires seamless handoff between VietCalendar and VietMail (sending invi
 ## Impact
 
 - `apps/api-rs`: `POST /invites/import-ics`, outbound `METHOD=REPLY` builder in `mail.rs`, Windows TZID mapping & compatibility tests in `ics.rs`.
-- `apps/desktop`: custom protocol deep-link handler (`vietcalendar://`) forwarding invite tokens to `apps/web`.
+- `apps/desktop`: custom protocol deep-link handler (`vietcalendar://`) opening the invite directly in the `egui` desktop client.
 - `docs/api-contract.yaml` and `packages/shared`: `/invites/import-ics` schema.

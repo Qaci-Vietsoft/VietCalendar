@@ -21,6 +21,20 @@ jobs:
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - run: cargo +1.95 fmt --all --check
+      - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo +1.95 test --workspace --locked
+      - run: cargo +1.95 build --workspace --locked
+
   workspace:
     runs-on: ubuntu-latest
     steps:

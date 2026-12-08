@@ -1,8 +1,10 @@
 # ADR 0001: F-Eco Desktop Architecture for VietCalendar
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR 0002: Native Rust + egui Desktop Client](0002-egui-desktop-client.md)
 - **Date:** 2026-12-08
 - **Decision Makers:** VietCalendar Owner, VietSoft / F-Eco Architecture
+
+> **Superseded:** On 2026-12-08, the owner decided to build the VietCalendar desktop application as a native Rust + `egui`/`eframe` client rather than a Tauri 2 WebView shell. See [ADR 0002](0002-egui-desktop-client.md) for the active desktop architecture. The shared backend (`apps/api-rs`), F-Eco SSO model, `FECO_APP_DATA_DIR` storage, and TUF-only packaging rules remain in effect and are carried forward in ADR 0002.
 
 ---
 

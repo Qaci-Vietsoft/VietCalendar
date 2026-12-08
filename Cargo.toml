@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vietcal-core",
+    "apps/desktop",
+]
+# apps/api-rs remains a standalone manifest during the scaffold so Dockerfile and
+# existing backend CI stay untouched. Milestone D1 extracts lunar/rrule/time/ics
+# into crates/vietcal-core and folds apps/api-rs into this workspace.
+exclude = [
+    "apps/api-rs",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"

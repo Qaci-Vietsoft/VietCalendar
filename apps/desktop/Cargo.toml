@@ -1,0 +1,10 @@
+[package]
+name = "vietcalendar-desktop"
+description = "Native Rust + egui desktop client for VietCalendar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "wgpu", "x11"] }
+vietcal-core = { path = "../../crates/vietcal-core" }

@@ -2,7 +2,7 @@
 
 ### Requirement: Desktop offline mutations and local version history
 
-When running in the desktop shell without network connectivity, users SHALL be able to view cached ranges, queue event create/edit/delete mutations locally in `FECO_APP_DATA_DIR`, replay queued mutations upon reconnect with conflict detection, and inspect or restore prior local revisions of an event.
+When running in the native desktop client without network connectivity, users SHALL be able to view cached ranges (with local recurrence expansion), queue event create/edit/delete mutations locally in `FECO_APP_DATA_DIR`, replay queued mutations upon reconnect with conflict detection, and inspect or restore prior local revisions of an event.
 
 #### Scenario: Create and edit offline then reconnect
 

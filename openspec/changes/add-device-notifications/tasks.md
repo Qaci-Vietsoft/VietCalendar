@@ -5,7 +5,7 @@
 
 ## 2. Native desktop notifications (`apps/desktop`)
 
-- [ ] 2.1 Enable Tauri notification plugin and schedule local OS notifications for upcoming cached occurrences (refreshing on sync and surviving offline periods).
+- [ ] 2.1 Implement the Rust native OS notification adapter and background `tokio` alarm scheduler in `apps/desktop` for upcoming cached occurrences (refreshing on sync and surviving offline periods).
 - [ ] 2.2 Handle notification click to focus the VietCalendar window and open the target event occurrence.
 
 ## 3. F-Eco notification integration and Settings UI
