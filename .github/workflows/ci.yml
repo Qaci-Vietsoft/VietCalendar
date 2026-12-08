@@ -99,10 +99,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: api-rust-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +1.95 fmt --check
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
@@ -124,6 +120,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
       - uses: Swatinem/rust-cache@v2
+        if: runner.os == 'Windows'
         with:
           shared-key: desktop-rust-${{ runner.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -177,6 +174,7 @@ jobs:
       SMTP_PORT: '0'
       MAILPIT_PORT: '0'
       APP_PORT: '0'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
       - uses: actions/checkout@v4
       - run: docker compose up --build --wait
@@ -199,7 +197,27 @@ jobs:
       - name: Verify backend review regressions
         run: python3 apps/api-rs/scripts/check-review.py
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @vietcalendar/web exec playwright install chromium webkit
+      - name: Install Playwright browsers and WebKit libraries
+        shell: bash
+        run: |
+          # Ubuntu 22.04 packages missing from the runner. Extract them locally.
+          libraries="$GITHUB_WORKSPACE/.playwright-libraries"
+          mkdir -p "$libraries"
+          (
+            cd "$libraries"
+            apt-get download libgstreamer-plugins-bad1.0-0 libavif13 libgav1-0 libyuv0
+            for package in ./*.deb; do
+              dpkg-deb -x "$package" .
+            done
+          )
+          library_dir="$libraries/usr/lib/x86_64-linux-gnu"
+          LD_LIBRARY_PATH="$library_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            pnpm --filter @vietcalendar/web exec playwright install chromium webkit
+          webkit_launcher="$(pnpm --filter @vietcalendar/web exec node -p 'require("@playwright/test").webkit.executablePath()')"
+          # WebKit resets LD_LIBRARY_PATH to its bundled library directories.
+          for browser_lib in "$(dirname "$webkit_launcher")"/minibrowser-*/lib; do
+            cp -a "$library_dir"/lib{gstcodecparsers-1.0,avif,gav1,yuv}.so.* "$browser_lib/"
+          done
       - name: Contract and Playwright against Compose
         run: |
           pnpm qa:contract
