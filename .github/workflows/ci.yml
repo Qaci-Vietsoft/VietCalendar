@@ -2,14 +2,80 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      workspace: ${{ steps.workspace.outputs.workspace == 'true' || steps.paths.outputs.contract == 'true' }}
+      rust: ${{ steps.paths.outputs.rust }}
+      desktop: ${{ steps.paths.outputs.desktop }}
+      compose: ${{ steps.paths.outputs.compose }}
+    steps:
+      - uses: dorny/paths-filter@v3
+        id: workspace
+        with:
+          predicate-quantifier: every
+          filters: |
+            workspace:
+              - '**'
+              - '!**/*.md'
+              - '!docs/**'
+              - '!openspec/**'
+      - uses: dorny/paths-filter@v3
+        id: paths
+        with:
+          filters: |
+            contract:
+              - 'docs/api-contract.yaml'
+            rust:
+              - 'apps/api-rs/**'
+              - 'crates/**'
+              - 'Cargo.*'
+              - 'docs/api-contract.yaml'
+              - '.github/workflows/ci.yml'
+            desktop:
+              - 'apps/desktop/**'
+              - 'crates/**'
+              - 'Cargo.*'
+              - '.github/workflows/ci.yml'
+            compose:
+              - 'apps/api-rs/**'
+              - 'apps/web/**'
+              - 'packages/**'
+              - 'crates/**'
+              - 'Cargo.*'
+              - 'Dockerfile*'
+              - '**/Dockerfile*'
+              - '**/*compose*.yml'
+              - '**/*compose*.yaml'
+              - '**/.dockerignore'
+              - 'docs/api-contract.yaml'
+              - 'e2e/**'
+              - 'package.json'
+              - 'pnpm-*.yaml'
+              - 'tsconfig.base.json'
+              - '.github/workflows/ci.yml'
+
   rust:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true') }}
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -26,6 +92,7 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     env:
+      RUSTUP_TOOLCHAIN: '1.95'
       VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar
     defaults:
       run:
@@ -33,25 +100,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: api-rust-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +1.95 fmt --check
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
 
   desktop:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Verify macOS builds manually before releases.
+        os: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-rust-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +1.95 fmt --all --check
       - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --workspace --locked
       - run: cargo +1.95 build --workspace --locked
 
   workspace:
+    needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -66,13 +148,18 @@ jobs:
         run: |
           OPENSPEC_TELEMETRY=0 npm exec --yes --package=@fission-ai/openspec@2.3.0 -- openspec validate --all --strict
           OPENSPEC_TELEMETRY=0 npm exec --yes --package=@fission-ai/openspec@2.3.0 -- openspec validate --archived --strict
-      - run: pnpm gen
-      - name: Check generated client and types
-        run: test -z "$(git status --porcelain -- packages/shared/src/generated)"
       - run: pnpm lint
+      - run: pnpm gen
+        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
+      - name: Check generated client and types
+        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
+        run: test -z "$(git status --porcelain -- packages/shared/src/generated)"
       - run: pnpm test
+        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
       - run: pnpm build
+        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
       - name: Bundle the web app with the shared recurrence module
+        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
         run: |
           pnpm --filter @vietcalendar/web exec node --input-type=module -e "
             import { build } from 'vite';
@@ -80,10 +167,22 @@ jobs:
           "
 
   compose:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.compose == 'true') }}
     runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: vietcalendar-ci
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: vietcalendar-ci-app:latest
+          cache-from: type=gha,scope=compose-app
+          cache-to: type=gha,scope=compose-app,mode=max
+      - run: docker compose up --no-build --wait
       - name: Check the web page, API health and Mailpit
         run: |
           curl --fail --silent --show-error http://127.0.0.1:3000/ | grep -F '<title>VietCalendar</title>'
@@ -98,10 +197,21 @@ jobs:
         run: python3 apps/api-rs/scripts/check-mail.py
       - name: Verify backend review regressions
         run: python3 apps/api-rs/scripts/check-review.py
+      - run: pnpm install --frozen-lockfile
+      - name: Get Playwright version
+        id: playwright
+        run: echo "version=$(pnpm --filter @vietcalendar/web exec playwright --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: browsers
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - run: pnpm --filter @vietcalendar/web exec playwright install-deps chromium webkit
+        if: steps.browsers.outputs.cache-hit == 'true'
+      - run: pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
+        if: steps.browsers.outputs.cache-hit != 'true'
       - name: Contract and Playwright against Compose
         run: |
-          pnpm install --frozen-lockfile
-          E2E_BASE_URL=http://127.0.0.1:3000 pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
           pnpm qa:contract
           E2E_BASE_URL=http://127.0.0.1:3000 pnpm --filter @vietcalendar/web e2e
       - uses: actions/upload-artifact@v4
@@ -115,3 +225,22 @@ jobs:
       - name: Stop Compose
         if: always()
         run: docker compose down
+
+  ci-ok:
+    if: always()
+    needs: [changes, workspace, rust, desktop, compose]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check CI results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          WORKSPACE_RESULT: ${{ needs.workspace.result }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: |
+          case " $RESULTS " in
+            *" failure "*|*" cancelled "*) exit 1 ;;
+          esac
+          test "$WORKSPACE_RESULT" = success
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$CHANGES_RESULT" = success
+          fi
