@@ -52,6 +52,8 @@ async fn desktop_exchange_and_account_linking() {
     let expires = chrono::Utc::now().timestamp() + 120;
     let token = jwt(&issuer, "vietcalendar", expires);
     let valid_token = token.clone();
+    let returning_token = jwt(&issuer, "vietcalendar-new", expires);
+    let distinct_audience_token = jwt(&issuer, "vietcalendar-new", expires + 1);
     let discovery = json!({"issuer":issuer,"jwks_uri":format!("{issuer}/keys")});
     let marker = &db::token()[..24];
     let other_email = format!("other-{marker}@example.com");
@@ -69,9 +71,14 @@ async fn desktop_exchange_and_account_linking() {
     ];
     let mut profiles = [
         (valid_token, json!({"sub":format!("first-{marker}"),"name":"F-Eco user","email":first_email,"email_verified":true})),
+        ("opaque-known".into(), json!({"sub":format!("first-{marker}")})),
+        ("opaque-legacy".into(), json!({"sub":format!("legacy-{marker}")})),
+        (returning_token.clone(), json!({"sub":format!("returning-{marker}"),"email":first_email.to_uppercase(),"email_verified":true})),
+        (distinct_audience_token.clone(), json!({"sub":format!("first-{marker}"),"email":other_email,"email_verified":true})),
         ("opaque-other".into(), json!({"sub":format!("other-{marker}"),"name":"Other user","email":other_email,"email_verified":true})),
         ("opaque-local".into(), json!({"sub":format!("local-{marker}"),"email":local.email,"email_verified":true})),
-        ("opaque-unverified".into(), json!({"sub":format!("unverified-{marker}"),"email":local.email,"email_verified":false})),
+        ("opaque-local-new".into(), json!({"sub":format!("local-new-{marker}"),"email":local.email,"email_verified":true})),
+        ("opaque-unverified".into(), json!({"sub":format!("unverified-{marker}"),"email":first_email,"email_verified":false})),
     ].into_iter().collect::<HashMap<String, Value>>();
     // The profile endpoint would accept these tokens if exchange skipped verification.
     for invalid in &invalid_tokens {
@@ -151,8 +158,66 @@ async fn desktop_exchange_and_account_linking() {
     let directory = signed_in.people(None).await.unwrap();
     assert_eq!(directory, vec![one.user.clone()]);
 
+    sqlx::query("INSERT INTO feco_identity(issuer,audience,subject,user_id) VALUES($1,'',$2,$3)")
+        .bind(&issuer)
+        .bind(format!("legacy-{marker}"))
+        .bind(&one.user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let feco_new = Feco::new(
+        issuer.clone(),
+        &issuer,
+        "vietcalendar-new".into(),
+        None,
+        None,
+    )
+    .unwrap();
+    let (new_listener, new_url) = listen().await;
+    let new_app = router(
+        ApiState {
+            feco: Some(Arc::new(feco_new)),
+            ..state.clone()
+        },
+        None,
+    )
+    .unwrap();
+    let new_task = tokio::spawn(async { axum::serve(new_listener, new_app).await.unwrap() });
+    let new_client = Client::new(&new_url).unwrap();
+    for (api, profile) in [
+        (&client, "opaque-legacy"),
+        (&new_client, &returning_token),
+        (&client, "opaque-known"),
+    ] {
+        let session = api.exchange_feco(profile, false).await.unwrap();
+        assert_eq!(session.user, one.user);
+        let returning = client.clone().with_session(session.access_token);
+        assert_eq!(returning.me().await.unwrap(), one.user);
+        assert_eq!(returning.calendars().await.unwrap()[0].id, calendars[0].id);
+    }
+    let audiences: Vec<String> = sqlx::query_scalar(
+        "SELECT audience FROM feco_identity WHERE issuer=$1 AND user_id=$2 ORDER BY audience",
+    )
+    .bind(&issuer)
+    .bind(&one.user.id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        audiences,
+        ["vietcalendar", "vietcalendar", "vietcalendar-new"]
+    );
+
     let other = client.exchange_feco("opaque-other", false).await.unwrap();
     assert_ne!(other.user.id, one.user.id);
+    assert_eq!(
+        new_client
+            .exchange_feco(&distinct_audience_token, false)
+            .await
+            .unwrap()
+            .user,
+        other.user
+    );
     assert_eq!(
         client
             .clone()
@@ -174,22 +239,32 @@ async fn desktop_exchange_and_account_linking() {
     );
 
     let local_session = client.register(&local).await.unwrap();
-    assert_eq!(
-        status(
-            client
-                .exchange_feco("opaque-local", false)
-                .await
-                .err()
-                .unwrap()
-        ),
-        StatusCode::CONFLICT
-    );
     let local_client = client.clone().with_session(local_session.access_token);
+    let conflict = local_client
+        .exchange_feco(&token, true)
+        .await
+        .err()
+        .unwrap();
+    let Error::Http {
+        status: conflict_status,
+        detail: Some(detail),
+    } = conflict
+    else {
+        panic!("Expected a structured conflict, got {conflict:?}");
+    };
+    assert_eq!(conflict_status, StatusCode::CONFLICT);
+    assert_eq!(detail.code, "HTTP_409");
+    assert!(detail.message.contains("đã được liên kết"));
     let linked = local_client
         .exchange_feco("opaque-local", true)
         .await
         .unwrap();
     assert_eq!(linked.user, local_session.user);
+    let automatic = client
+        .exchange_feco("opaque-local-new", false)
+        .await
+        .unwrap();
+    assert_eq!(automatic.user, local_session.user);
     assert_eq!(
         client
             .exchange_feco("opaque-local", false)
@@ -226,6 +301,7 @@ async fn desktop_exchange_and_account_linking() {
         StatusCode::FORBIDDEN
     );
     disabled_task.abort();
+    new_task.abort();
     api_task.abort();
     issuer_task.abort();
 }

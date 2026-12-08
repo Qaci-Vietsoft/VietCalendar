@@ -279,49 +279,73 @@ impl Feco {
         let mut tx = pool.begin().await?;
         let db = &mut *tx;
         q!(db, "SELECT pg_advisory_xact_lock(1341614676)::text AS lock");
-        let existing = q!(
+        let identity = q!(
             db,
-            format!(
-                "SELECT {} FROM app_user WHERE feco_issuer=$1 AND feco_subject=$2",
-                routes::USER
-            ),
+            "SELECT audience,user_id FROM feco_identity
+             WHERE issuer=$1 AND subject=$2 AND audience IN ($3,'')
+             ORDER BY (audience=$3) DESC LIMIT 1",
             self.issuer,
-            profile.sub
+            profile.sub,
+            self.audience
         )
         .first();
         let local = if let Some(token) = link_session {
-            Some(q!(db, "SELECT id,email,feco_subject,password_hash IS NOT NULL AS local_password FROM app_user JOIN session ON user_id=id
+            Some(q!(db, "SELECT id,password_hash IS NOT NULL AS local_password FROM app_user JOIN session ON user_id=id
                 WHERE token=digest($1::text,'sha256') AND expires>now()", token)
                 .first().ok_or_else(|| error(401, "Sign in locally to link your account"))?)
         } else {
             None
         };
-        let user = if let Some(existing) = existing {
+        let select_user = format!("SELECT {} FROM app_user WHERE id=$1", routes::USER);
+        let user = if let Some(identity) = identity {
             if local
                 .as_ref()
-                .is_some_and(|local| local["id"] != existing["id"])
+                .is_some_and(|local| local["id"] != identity["user_id"])
             {
-                return Err(error(409, "F-Eco identity is already linked"));
+                return Err(error(
+                    409,
+                    "Tài khoản F-Eco đã được liên kết với một tài khoản VietCalendar khác.",
+                ));
             }
-            existing
+            if identity["audience"] == "" {
+                q!(
+                    db,
+                    "UPDATE feco_identity SET audience=$3 WHERE issuer=$1 AND subject=$2 AND audience=''",
+                    self.issuer,
+                    profile.sub,
+                    self.audience
+                );
+            }
+            q!(db, select_user, identity["user_id"]).first().unwrap()
         } else {
             let email = profile
                 .email
                 .map(|v| v.trim().to_lowercase())
                 .filter(|v| profile.email_verified && v.len() <= 254 && valid_email(v))
                 .ok_or_else(|| error(403, "F-Eco must provide a verified email"))?;
-            if let Some(local) = local {
-                if local["email"] != email
-                    || local["local_password"] != true
-                    || !local["feco_subject"].is_null()
-                {
-                    return Err(error(
-                        409,
-                        "Local account cannot be linked to this F-Eco identity",
-                    ));
-                }
-                q!(db, format!("UPDATE app_user SET feco_issuer=$1,feco_subject=$2 WHERE id=$3 RETURNING {}", routes::USER),
-                    self.issuer, profile.sub, local["id"]).first().unwrap()
+            // app_user enforces lowercase email and has a unique index on it.
+            let matching_user = q!(
+                db,
+                format!(
+                    "SELECT {} FROM app_user WHERE email=lower($1)",
+                    routes::USER
+                ),
+                email
+            )
+            .first();
+            if local.as_ref().is_some_and(|local| {
+                local["local_password"] != true
+                    || matching_user
+                        .as_ref()
+                        .is_none_or(|user| user["id"] != local["id"])
+            }) {
+                return Err(error(
+                    409,
+                    "Hãy đăng nhập bằng tài khoản VietCalendar có mật khẩu và cùng email với tài khoản F-Eco.",
+                ));
+            }
+            let user = if let Some(user) = matching_user {
+                user
             } else {
                 let name = profile
                     .name
@@ -334,18 +358,16 @@ impl Feco {
                 let user = q!(
                     db,
                     format!(
-                        "INSERT INTO app_user(org_id,name,email,feco_issuer,feco_subject)
-                    VALUES($1,$2,$3,$4,$5) RETURNING {}",
+                        "INSERT INTO app_user(org_id,name,email) VALUES($1,$2,lower($3))
+                         ON CONFLICT (email) DO NOTHING RETURNING {}",
                         routes::USER
                     ),
                     org["id"],
                     name,
-                    email,
-                    self.issuer,
-                    profile.sub
+                    email
                 )
                 .first()
-                .unwrap();
+                .ok_or_else(|| error(409, "Email F-Eco vừa được đăng ký trên VietCalendar. Vui lòng thử đăng nhập lại."))?;
                 q!(
                     db,
                     "INSERT INTO calendar(owner_id,name,color,org_default,is_primary)
@@ -353,7 +375,23 @@ impl Feco {
                     user["id"]
                 );
                 user
+            };
+            let linked = q!(
+                db,
+                "INSERT INTO feco_identity(issuer,audience,subject,user_id) VALUES($1,$2,$3,$4)
+                ON CONFLICT DO NOTHING",
+                self.issuer,
+                self.audience,
+                profile.sub,
+                user["id"]
+            );
+            if linked.count == 0 {
+                return Err(error(
+                    409,
+                    "Liên kết tài khoản F-Eco vừa thay đổi. Vui lòng thử đăng nhập lại.",
+                ));
             }
+            user
         };
         let token = routes::session(db, &user).await?;
         tx.commit().await?;

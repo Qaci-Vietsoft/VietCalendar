@@ -69,6 +69,8 @@ pub async fn auth(pool: &sqlx::PgPool, register: bool, input: &Value) -> Result<
     let mut tx = pool.begin().await?;
     let db = &mut *tx;
     let user = if register {
+        // Serialize local registration with F-Eco account creation and linking.
+        q!(db, "SELECT pg_advisory_xact_lock(1341614676)::text AS lock");
         let user = q!(
             db,
             format!(
