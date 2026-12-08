@@ -17,6 +17,7 @@ pub fn configure_vietnamese_fonts(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(fonts);
+    ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
 }
 
 fn load_vietnamese_font_bytes() -> Option<(String, Vec<u8>)> {

@@ -301,3 +301,64 @@ fn live_e2e_week_view_screenshot() {
     img.save(out_dir.join("week-live.png"))
         .expect("save week-live.png");
 }
+
+#[test]
+#[ignore = "requires isolated local VietCalendar compose server (e.g. http://127.0.0.1:3171)"]
+fn live_e2e_d2_quick_create_and_undo() {
+    let server_url = std::env::var("VIETCALENDAR_E2E_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:3171".to_string());
+    let now = chrono::Local::now();
+    let today = now.date_naive();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                today,
+                now.time(),
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "admin@vietcalendar.local".to_string();
+            app.login_password = "VietCalendarDemo".to_string();
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() > 0 && !s.is_loading()
+    });
+    assert!(harness.state().source_error().is_none());
+
+    // Dismiss first-run tour if open
+    if harness.state().tour.open {
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+    }
+
+    let initial_count = harness.state().occurrence_count(today, today);
+
+    // Quick-create via C + Vietnamese title + Enter
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("Kiểm thử D2 E2E".to_string()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    run_until(&mut harness, |s| {
+        !s.is_loading() && s.occurrence_count(today, today) == initial_count + 1
+    });
+    assert!(harness.state().source_error().is_none());
+    assert_eq!(harness.state().undo_count(), 1);
+
+    // Undo via "Hoàn tác" snackbar button
+    harness.get_by_label("Hoàn tác").click();
+    run_until(&mut harness, |s| {
+        !s.is_loading() && s.occurrence_count(today, today) == initial_count
+    });
+    assert!(harness.state().source_error().is_none());
+}

@@ -19,6 +19,11 @@ async function visitor(browser: Browser, path: string) {
   await page.goto(path);
   return page;
 }
+const day = (page: Page, index: number) =>
+  page
+    .getByRole('radiogroup', { name: 'Chọn ngày' })
+    .getByRole('radio')
+    .nth(index);
 const time = (page: Page, index: number) =>
   page
     .getByRole('radiogroup', { name: 'Chọn giờ' })
@@ -48,6 +53,9 @@ test('a guest books, reschedules and cancels from the mailed link', async ({
 
   const guest = await visitor(browser, `/book/${slug}`);
   const rival = await visitor(browser, `/book/${slug}`);
+  // Pick the second available day so late-afternoon runs still have >= 4 slots.
+  await day(guest, 1).click();
+  await day(rival, 1).click();
   const first = await time(guest, 0).innerText();
   await time(rival, 0).click();
   await time(guest, 0).click();
@@ -68,6 +76,7 @@ test('a guest books, reschedules and cancels from the mailed link', async ({
   await expect(when).toContainText(`${first}–`);
 
   await guest.getByRole('button', { name: 'Đổi giờ' }).click();
+  await day(guest, 1).click();
   const next = await time(guest, 3).innerText();
   await time(guest, 3).click();
   await guest.getByRole('button', { name: /^Đổi sang/ }).click();
@@ -76,6 +85,7 @@ test('a guest books, reschedules and cancels from the mailed link', async ({
   await expect(when).toContainText(`${next}–`);
   // The old time is open to others again.
   await rival.reload();
+  await day(rival, 1).click();
   await expect(time(rival, 0)).toHaveText(first);
 
   guest.on('dialog', (dialog) => void dialog.accept());

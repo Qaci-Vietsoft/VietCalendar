@@ -6,6 +6,12 @@ use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 use egui::{Align2, CornerRadius, FontId, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
 
+#[derive(Default)]
+pub struct MonthViewResult {
+    pub clicked_date: Option<NaiveDate>,
+    pub clicked_event: Option<(Occurrence, Rect)>,
+}
+
 pub fn show_month_view(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
@@ -14,8 +20,8 @@ pub fn show_month_view(
     anchor_date: NaiveDate,
     today: NaiveDate,
     lunar_mode: LunarDisplayMode,
-) -> Option<NaiveDate> {
-    let mut clicked_date = None;
+) -> MonthViewResult {
+    let mut result = MonthViewResult::default();
     let avail = ui.available_size();
     let avail_w = avail.x.max(320.0);
     let avail_h = avail.y.max(300.0);
@@ -149,21 +155,22 @@ pub fn show_month_view(
         };
 
         let cell_clip = p.with_clip_rect(cell_rect.shrink2(vec2(2.0, 2.0)));
+        let mut event_clicked_in_cell = false;
         for (slot, occ) in day_occs.iter().take(visible_count).enumerate() {
             let y = start_y + slot as f32 * (item_h + 2.0);
             let bg = calendars
                 .get(occ.calendar_id.as_str())
                 .map(|cal| tokens.resolve_calendar_color(&cal.color))
                 .unwrap_or(tokens.cal_jade);
+            let item_rect = Rect::from_min_size(
+                pos2(cell_rect.left() + 4.0, y),
+                vec2((col_w - 10.0).max(12.0), item_h),
+            );
 
             if occ.is_all_day() {
-                let chip_rect = Rect::from_min_size(
-                    pos2(cell_rect.left() + 4.0, y),
-                    vec2((col_w - 10.0).max(12.0), item_h),
-                );
-                cell_clip.rect_filled(chip_rect, CornerRadius::same(4), bg);
+                cell_clip.rect_filled(item_rect, CornerRadius::same(4), bg);
                 cell_clip.text(
-                    pos2(chip_rect.left() + 6.0, chip_rect.center().y),
+                    pos2(item_rect.left() + 6.0, item_rect.center().y),
                     Align2::LEFT_CENTER,
                     &occ.title,
                     FontId::proportional(11.5),
@@ -187,6 +194,16 @@ pub fn show_month_view(
                     tokens.ink,
                 );
             }
+            let item_resp = ui.interact(
+                item_rect,
+                ui.scope_id()
+                    .with(("month_occ", day, &occ.instance_key, slot)),
+                egui::Sense::click(),
+            );
+            if item_resp.clicked() {
+                result.clicked_event = Some(((*occ).clone(), item_rect));
+                event_clicked_in_cell = true;
+            }
         }
 
         if has_overflow {
@@ -206,10 +223,10 @@ pub fn show_month_view(
             ui.scope_id().with(("month_cell", day)),
             egui::Sense::click(),
         );
-        if resp.clicked() {
-            clicked_date = Some(day);
+        if resp.clicked() && !event_clicked_in_cell {
+            result.clicked_date = Some(day);
         }
     }
 
-    clicked_date
+    result
 }

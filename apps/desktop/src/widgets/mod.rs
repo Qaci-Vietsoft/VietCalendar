@@ -1,3 +1,7 @@
+pub mod editor;
+pub mod help;
+pub mod popovers;
+
 use crate::data::{Calendar, CalendarGroup};
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
@@ -8,7 +12,6 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
 
-#[derive(Default)]
 pub struct HeaderAction {
     pub toggle_sidebar: bool,
     pub go_today: bool,
@@ -20,6 +23,31 @@ pub struct HeaderAction {
     pub set_lunar_mode: Option<LunarDisplayMode>,
     pub sign_out: bool,
     pub refresh: bool,
+    pub open_manual: Option<&'static str>,
+    pub open_shortcuts: bool,
+    pub start_tour: bool,
+    pub view_btn_rect: Rect,
+}
+
+impl Default for HeaderAction {
+    fn default() -> Self {
+        Self {
+            toggle_sidebar: false,
+            go_today: false,
+            prev_period: false,
+            next_period: false,
+            set_view: None,
+            toggle_lunar: false,
+            toggle_theme: false,
+            set_lunar_mode: None,
+            sign_out: false,
+            refresh: false,
+            open_manual: None,
+            open_shortcuts: false,
+            start_tour: false,
+            view_btn_rect: Rect::NOTHING,
+        }
+    }
 }
 
 pub struct HeaderState<'a> {
@@ -32,6 +60,7 @@ pub struct HeaderState<'a> {
     pub is_authenticated: bool,
     pub view_menu_open: &'a mut bool,
     pub settings_menu_open: &'a mut bool,
+    pub help_menu_open: &'a mut bool,
     pub status_hint: &'a mut Option<String>,
 }
 
@@ -50,11 +79,13 @@ pub fn show_header(
         is_authenticated,
         view_menu_open,
         settings_menu_open,
+        help_menu_open,
         status_hint,
     } = state;
     let mut action = HeaderAction::default();
     let mut view_btn_rect = Rect::NOTHING;
     let mut settings_btn_rect = Rect::NOTHING;
+    let mut help_btn_rect = Rect::NOTHING;
 
     Frame::new()
         .fill(tokens.surface)
@@ -219,21 +250,23 @@ pub fn show_header(
                     if settings_resp.clicked() {
                         *settings_menu_open = !*settings_menu_open;
                         *view_menu_open = false;
+                        *help_menu_open = false;
                     }
 
-                    // Help button placeholder
-                    if icon_button(
+                    // Help button (? menu)
+                    let help_resp = icon_button(
                         ui,
                         40.0,
                         Icon::Help,
                         tokens.muted,
                         tokens.field,
-                        "Trợ giúp (sắp ra mắt ở D2)",
-                    )
-                    .clicked()
-                    {
-                        *status_hint =
-                            Some("Hướng dẫn sử dụng & phím tắt sẽ có ở bản D2.".to_string());
+                        "Trợ giúp (?)",
+                    );
+                    help_btn_rect = help_resp.rect;
+                    if help_resp.clicked() {
+                        *help_menu_open = !*help_menu_open;
+                        *view_menu_open = false;
+                        *settings_menu_open = false;
                     }
 
                     // Bell button with unread red dot
@@ -475,6 +508,60 @@ pub fn show_header(
         }
     }
 
+    action.view_btn_rect = view_btn_rect;
+
+    // Help dropdown popup (?)
+    if *help_menu_open {
+        let pos = pos2(
+            (help_btn_rect.right() - 220.0).max(8.0),
+            help_btn_rect.bottom() + 4.0,
+        );
+        let area_resp = egui::Area::new(ui.scope_id().with("help_dropdown_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(tokens.surface)
+                    .stroke(Stroke::new(1.0, tokens.line))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(4, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(216.0);
+                        let items: &[(&str, &str)] = &[
+                            ("Hướng dẫn sử dụng", "manual"),
+                            ("Phím tắt (?)", "shortcuts"),
+                            ("Có gì mới", "whatsnew"),
+                            ("Xem lại giới thiệu", "tour"),
+                        ];
+                        for (label, id) in items {
+                            let btn = egui::Button::new(
+                                RichText::new(*label).size(13.5).color(tokens.ink),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(208.0, 30.0));
+                            if ui.add(btn).clicked() {
+                                match *id {
+                                    "manual" => action.open_manual = Some("bat-dau"),
+                                    "shortcuts" => action.open_shortcuts = true,
+                                    "whatsnew" => action.open_manual = Some("co-gi-moi"),
+                                    "tour" => action.start_tour = true,
+                                    _ => {}
+                                }
+                                *help_menu_open = false;
+                            }
+                        }
+                    });
+            });
+
+        if ui.input(|i| i.pointer.any_click())
+            && !area_resp.response.hovered()
+            && !help_btn_rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+        {
+            *help_menu_open = false;
+        }
+    }
+
     action
 }
 
@@ -513,12 +600,30 @@ pub struct SidebarState<'a> {
     pub status_hint: &'a mut Option<String>,
 }
 
+pub struct SidebarResult {
+    pub picked_date: Option<NaiveDate>,
+    pub create_clicked: bool,
+    pub create_btn_rect: Rect,
+    pub people_box_rect: Rect,
+}
+
+impl Default for SidebarResult {
+    fn default() -> Self {
+        Self {
+            picked_date: None,
+            create_clicked: false,
+            create_btn_rect: Rect::NOTHING,
+            people_box_rect: Rect::NOTHING,
+        }
+    }
+}
+
 pub fn show_sidebar(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
     state: SidebarState<'_>,
-) -> Option<NaiveDate> {
-    let mut picked_date = None;
+) -> SidebarResult {
+    let mut result = SidebarResult::default();
 
     Frame::new()
         .fill(tokens.surface)
@@ -578,12 +683,10 @@ pub fn show_sidebar(
                 Icon::ChevronDown,
                 tokens.muted,
             );
-            if create_resp
-                .on_hover_text("Tạo sự kiện (chỉ xem ở bản D1)")
-                .clicked()
-            {
-                *state.status_hint =
-                    Some("Tạo sự kiện nhanh sẽ có ở bản D2 (bản D1 chỉ xem).".to_string());
+            create_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo"));
+            result.create_btn_rect = create_rect;
+            if create_resp.on_hover_text("Tạo sự kiện nhanh (C)").clicked() {
+                result.create_clicked = true;
             }
 
             ui.add_space(14.0);
@@ -709,14 +812,14 @@ pub fn show_sidebar(
                 );
                 if resp.clicked() {
                     *state.selected_date = day;
-                    picked_date = Some(day);
+                    result.picked_date = Some(day);
                 }
             }
 
             ui.add_space(10.0);
 
-            // Tìm người placeholder box
-            Frame::new()
+            // Tìm người box
+            let people_frame = Frame::new()
                 .fill(tokens.field)
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::symmetric(10, 6))
@@ -734,6 +837,7 @@ pub fn show_sidebar(
                         );
                     });
                 });
+            result.people_box_rect = people_frame.response.rect;
 
             ui.add_space(10.0);
 
@@ -783,7 +887,7 @@ pub fn show_sidebar(
             );
         });
 
-    picked_date
+    result
 }
 
 fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {

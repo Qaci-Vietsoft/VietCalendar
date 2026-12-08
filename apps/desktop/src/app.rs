@@ -3,21 +3,35 @@ use crate::auth::{
     spawn_dev_login, spawn_feco_pkce_login, spawn_startup_auth,
 };
 use crate::data::{
-    Calendar, CalendarSource, InMemoryFixtureSource, Occurrence, VietCalClientSource,
+    Calendar, CalendarSource, EffectiveRole, InMemoryFixtureSource, MutationOutcome, Occurrence,
+    VietCalClientSource, When, event_to_input, format_local_rfc3339, occurrence_to_fallback_event,
 };
 use crate::lunar::LunarDisplayMode;
 use crate::theme::{ThemeMode, ThemeTokens, apply_theme};
 use crate::views::agenda::show_agenda_view;
 use crate::views::month::show_month_view;
-use crate::views::time_grid::{TimeGridOptions, show_time_grid};
+use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, show_time_grid};
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
+use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
+use crate::widgets::help::{
+    ManualState, TourAnchors, TourState, load_tour_seen, save_tour_seen, show_manual_window,
+    show_shortcuts_dialog, show_tour_overlay,
+};
+use crate::widgets::popovers::{
+    EventPopoverAction, EventPopoverState, QuickCreateAction, QuickCreateState, ScopeActionKind,
+    ScopeDialogResult, ScopeDialogState, show_event_popover, show_quick_create_popover,
+    show_scope_dialog,
+};
 use crate::widgets::{HeaderState, SidebarState, show_header, show_sidebar};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
-use egui::{Align2, CornerRadius, FontId, Frame, Key, Margin, RichText, Stroke, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Frame, Key, Margin, Rect, RichText, Stroke, vec2,
+};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use tokio::runtime::Runtime;
+use vietcal_client::{Event as ApiEvent, EventInput, Scope, Timed as ApiTimed, When as ApiWhen};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthUiState {
@@ -26,6 +40,43 @@ pub enum AuthUiState {
     SignIn,
     Submitting,
     SignedIn,
+}
+
+#[derive(Debug, Clone)]
+enum UndoEntry {
+    Created {
+        event_id: String,
+    },
+    Updated {
+        event_id: String,
+        scope: Scope,
+        instance_key: Option<String>,
+        previous: ApiEvent,
+    },
+    Deleted {
+        previous: ApiEvent,
+    },
+}
+
+#[derive(Debug, Clone)]
+enum PendingScopePayload {
+    Edit {
+        event_id: String,
+        instance_key: Option<String>,
+        input: Box<EventInput>,
+        previous: Option<Box<ApiEvent>>,
+    },
+    Delete {
+        event_id: String,
+        instance_key: Option<String>,
+        previous: Option<Box<ApiEvent>>,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct PendingScopeAction {
+    dialog: ScopeDialogState,
+    payload: PendingScopePayload,
 }
 
 pub struct VietCalendarApp {
@@ -53,12 +104,27 @@ pub struct VietCalendarApp {
     pub sidebar_open: bool,
     view_menu_open: bool,
     settings_menu_open: bool,
+    help_menu_open: bool,
     auto_scroll_to_now: bool,
     people_query: String,
     my_calendars_open: bool,
     other_calendars_open: bool,
     status_hint: Option<String>,
     fonts_configured: bool,
+
+    // D2 authoring, drag, undo & help state
+    quick_create: Option<QuickCreateState>,
+    event_popover: Option<EventPopoverState>,
+    event_editor: Option<EventEditorState>,
+    scope_dialog: Option<PendingScopeAction>,
+    time_grid_drag: TimeGridDragState,
+    undo_stack: Vec<UndoEntry>,
+    undo_snackbar: Option<String>,
+    suppress_next_undo_push: bool,
+    pub shortcuts_open: bool,
+    pub manual: ManualState,
+    pub tour: TourState,
+    tour_anchors: TourAnchors,
 }
 
 impl Default for VietCalendarApp {
@@ -106,12 +172,25 @@ impl VietCalendarApp {
             sidebar_open: true,
             view_menu_open: false,
             settings_menu_open: false,
+            help_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
             other_calendars_open: true,
             status_hint: None,
             fonts_configured: false,
+            quick_create: None,
+            event_popover: None,
+            event_editor: None,
+            scope_dialog: None,
+            time_grid_drag: TimeGridDragState::default(),
+            undo_stack: Vec::new(),
+            undo_snackbar: None,
+            suppress_next_undo_push: false,
+            shortcuts_open: false,
+            manual: ManualState::default(),
+            tour: TourState::default(),
+            tour_anchors: TourAnchors::default(),
         }
     }
 
@@ -160,12 +239,28 @@ impl VietCalendarApp {
             sidebar_open: true,
             view_menu_open: false,
             settings_menu_open: false,
+            help_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
             other_calendars_open: true,
             status_hint: None,
             fonts_configured: false,
+            quick_create: None,
+            event_popover: None,
+            event_editor: None,
+            scope_dialog: None,
+            time_grid_drag: TimeGridDragState::default(),
+            undo_stack: Vec::new(),
+            undo_snackbar: None,
+            suppress_next_undo_push: false,
+            shortcuts_open: false,
+            manual: ManualState::default(),
+            tour: TourState {
+                open: !load_tour_seen(),
+                step: 0,
+            },
+            tour_anchors: TourAnchors::default(),
         }
     }
 
@@ -253,12 +348,193 @@ impl VietCalendarApp {
             .collect()
     }
 
+    pub fn occurrence_count(&self, start: NaiveDate, end: NaiveDate) -> usize {
+        self.source.list_occurrences(start, end).len()
+    }
+
+    pub fn undo_count(&self) -> usize {
+        self.undo_stack.len()
+    }
+
+    pub fn has_quick_create(&self) -> bool {
+        self.quick_create.is_some()
+    }
+
+    pub fn has_event_popover(&self) -> bool {
+        self.event_popover.is_some()
+    }
+
+    pub fn has_event_editor(&self) -> bool {
+        self.event_editor.is_some()
+    }
+
+    pub fn has_scope_dialog(&self) -> bool {
+        self.scope_dialog.is_some()
+    }
+
+    fn default_writable_calendar_id(&self) -> String {
+        self.calendars
+            .iter()
+            .find(|c| {
+                matches!(
+                    c.effective_role,
+                    EffectiveRole::Edit | EffectiveRole::Manage
+                )
+            })
+            .or_else(|| self.calendars.first())
+            .map(|c| c.id.clone())
+            .unwrap_or_else(|| "cal-me".to_string())
+    }
+
+    fn open_quick_create_at(
+        &mut self,
+        day: NaiveDate,
+        start_min: i32,
+        end_min: i32,
+        anchor_rect: Rect,
+    ) {
+        self.event_popover = None;
+        self.quick_create = Some(QuickCreateState::new(
+            day,
+            start_min,
+            end_min,
+            anchor_rect,
+            self.default_writable_calendar_id(),
+        ));
+    }
+
+    fn open_event_popover(&mut self, occ: Occurrence, anchor_rect: Rect, ctx: &egui::Context) {
+        self.quick_create = None;
+        let cached = self.source.get_cached_event(&occ.event_id);
+        if cached.is_none() {
+            self.source
+                .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
+        }
+        self.event_popover = Some(EventPopoverState {
+            occ,
+            full_event: cached,
+            anchor_rect,
+        });
+    }
+
+    fn perform_undo(&mut self, ctx: &egui::Context) {
+        let Some(entry) = self.undo_stack.pop() else {
+            return;
+        };
+        self.suppress_next_undo_push = true;
+        self.undo_snackbar = None;
+        match entry {
+            UndoEntry::Created { event_id } => {
+                self.source
+                    .delete_event(&event_id, Scope::All, None, None, ctx);
+            }
+            UndoEntry::Updated {
+                event_id,
+                scope,
+                instance_key,
+                previous,
+            } => {
+                self.source.update_event(
+                    &event_id,
+                    scope,
+                    instance_key.as_deref(),
+                    event_to_input(&previous),
+                    None,
+                    ctx,
+                );
+            }
+            UndoEntry::Deleted { previous } => {
+                self.source.create_event(event_to_input(&previous), ctx);
+            }
+        }
+        self.status_hint = Some("Đã hoàn tác.".to_string());
+    }
+
+    fn poll_source_events(&mut self) {
+        while let Some(ev) = self.source.take_fetched_event() {
+            if let Some(pop) = &mut self.event_popover
+                && pop.occ.event_id == ev.id
+            {
+                pop.full_event = Some(ev.clone());
+            }
+            if let Some(ed) = &mut self.event_editor
+                && ed.editing_event_id.as_deref() == Some(ev.id.as_str())
+            {
+                ed.had_repeat_originally = ev.repeat.is_some();
+                ed.original_event = Some(ev);
+            }
+        }
+
+        while let Some(outcome) = self.source.take_mutation() {
+            if self.suppress_next_undo_push {
+                self.suppress_next_undo_push = false;
+                continue;
+            }
+            match outcome {
+                MutationOutcome::Created(ev) => {
+                    self.undo_stack.push(UndoEntry::Created { event_id: ev.id });
+                    self.undo_snackbar = Some("Đã tạo sự kiện".to_string());
+                }
+                MutationOutcome::Updated {
+                    scope,
+                    previous,
+                    current,
+                } => {
+                    if let Some(prev) = previous {
+                        self.undo_stack.push(UndoEntry::Updated {
+                            event_id: current.id,
+                            scope,
+                            instance_key: None,
+                            previous: *prev,
+                        });
+                        self.undo_snackbar = Some("Đã cập nhật sự kiện".to_string());
+                    }
+                }
+                MutationOutcome::Deleted { previous, .. } => {
+                    if let Some(prev) = previous {
+                        self.undo_stack.push(UndoEntry::Deleted { previous: *prev });
+                        self.undo_snackbar = Some("Đã xóa sự kiện".to_string());
+                    }
+                }
+            }
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || !self.is_signed_in() {
+        if !self.is_signed_in() {
             return;
         }
+        // Ctrl/Cmd+Z undo works when no text input has focus
+        if !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z))
+        {
+            self.perform_undo(ctx);
+            return;
+        }
+
+        let modal_open = self.quick_create.is_some()
+            || self.event_popover.is_some()
+            || self.event_editor.is_some()
+            || self.scope_dialog.is_some()
+            || self.manual.open
+            || self.shortcuts_open;
+
+        if ctx.egui_wants_keyboard_input() || modal_open {
+            return;
+        }
+
+        let mut open_qc = false;
         ctx.input(|i| {
-            if i.key_pressed(Key::L) {
+            let question_pressed = i.key_pressed(Key::Questionmark)
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::Text(t) if t == "?"));
+
+            if question_pressed {
+                self.shortcuts_open = true;
+            } else if i.key_pressed(Key::C) {
+                open_qc = true;
+            } else if i.key_pressed(Key::L) {
                 self.toggle_lunar();
             } else if i.key_pressed(Key::T) {
                 self.anchor_date = self.today;
@@ -276,16 +552,37 @@ impl VietCalendarApp {
                 self.view = CalendarView::Year;
             } else if i.key_pressed(Key::A) || i.key_pressed(Key::Num5) {
                 self.view = CalendarView::Agenda;
-            } else if i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::J) {
+            } else if i.key_pressed(Key::ArrowLeft)
+                || i.key_pressed(Key::K)
+                || i.key_pressed(Key::P)
+            {
                 self.shift_period(-1);
-            } else if i.key_pressed(Key::ArrowRight) || i.key_pressed(Key::K) {
+            } else if i.key_pressed(Key::ArrowRight)
+                || i.key_pressed(Key::J)
+                || i.key_pressed(Key::N)
+            {
                 self.shift_period(1);
+            } else if i.key_pressed(Key::Slash) {
+                self.sidebar_open = true;
+                self.status_hint =
+                    Some("Gõ tên đồng nghiệp vào ô Tìm người ở thanh bên.".to_string());
             } else if i.key_pressed(Key::Escape) {
                 self.view_menu_open = false;
                 self.settings_menu_open = false;
+                self.help_menu_open = false;
                 self.status_hint = None;
+                self.undo_snackbar = None;
             }
         });
+
+        if open_qc {
+            self.open_quick_create_at(
+                self.anchor_date,
+                9 * 60,
+                10 * 60,
+                Rect::from_min_size(egui::pos2(300.0, 220.0), vec2(180.0, 48.0)),
+            );
+        }
     }
 
     fn poll_auth(&mut self, ctx: &egui::Context) {
@@ -556,6 +853,7 @@ impl eframe::App for VietCalendarApp {
         if self.source.poll() {
             self.calendars = self.source.list_calendars();
         }
+        self.poll_source_events();
         let (vis_start, vis_end) = self.visible_range();
         self.source.ensure_range(vis_start, vis_end, &ctx);
 
@@ -586,9 +884,11 @@ impl eframe::App for VietCalendarApp {
                         is_authenticated,
                         view_menu_open: &mut self.view_menu_open,
                         settings_menu_open: &mut self.settings_menu_open,
+                        help_menu_open: &mut self.help_menu_open,
                         status_hint: &mut self.status_hint,
                     },
                 );
+                self.tour_anchors.view_btn = action.view_btn_rect;
                 if action.toggle_sidebar {
                     self.sidebar_open = !self.sidebar_open;
                 }
@@ -624,6 +924,17 @@ impl eframe::App for VietCalendarApp {
                 if action.sign_out {
                     self.sign_out();
                 }
+                if let Some(slug) = action.open_manual {
+                    self.manual.slug = slug.to_string();
+                    self.manual.open = true;
+                }
+                if action.open_shortcuts {
+                    self.shortcuts_open = true;
+                }
+                if action.start_tour {
+                    self.tour.step = 0;
+                    self.tour.open = true;
+                }
             });
 
         if !self.is_signed_in() {
@@ -637,7 +948,7 @@ impl eframe::App for VietCalendarApp {
                 .exact_size(256.0)
                 .frame(Frame::new().fill(tokens.surface))
                 .show(ui, |ui| {
-                    let picked = show_sidebar(
+                    let side = show_sidebar(
                         ui,
                         &tokens,
                         SidebarState {
@@ -652,8 +963,18 @@ impl eframe::App for VietCalendarApp {
                             status_hint: &mut self.status_hint,
                         },
                     );
-                    if let Some(d) = picked {
+                    self.tour_anchors.create_btn = side.create_btn_rect;
+                    self.tour_anchors.people_box = side.people_box_rect;
+                    if let Some(d) = side.picked_date {
                         self.anchor_date = d;
+                    }
+                    if side.create_clicked {
+                        self.open_quick_create_at(
+                            self.anchor_date,
+                            9 * 60,
+                            10 * 60,
+                            side.create_btn_rect,
+                        );
                     }
                 });
         }
@@ -694,6 +1015,22 @@ impl eframe::App for VietCalendarApp {
 
                 let cal_map: HashMap<&str, &Calendar> =
                     self.calendars.iter().map(|c| (c.id.as_str(), c)).collect();
+                self.tour_anchors.grid_center = ui.available_rect_before_wrap().center();
+
+                let draft_slot = self.quick_create.as_ref().map(|qc| {
+                    let color = cal_map
+                        .get(qc.calendar_id.as_str())
+                        .map(|c| tokens.resolve_calendar_color(&c.color))
+                        .unwrap_or(tokens.cal_jade);
+                    DraftSlot {
+                        day: qc.day,
+                        start_min: qc.start_min,
+                        end_min: qc.end_min,
+                        title: qc.title.clone(),
+                        color,
+                        all_day: qc.all_day,
+                    }
+                });
 
                 match self.view {
                     CalendarView::Day | CalendarView::Week => {
@@ -705,7 +1042,7 @@ impl eframe::App for VietCalendarApp {
                         };
                         let end = start + Duration::days(days_count as i64 - 1);
                         let occs = self.visible_occurrences(start, end);
-                        let consumed = show_time_grid(
+                        let grid_res = show_time_grid(
                             ui,
                             &tokens,
                             &cal_map,
@@ -717,10 +1054,66 @@ impl eframe::App for VietCalendarApp {
                                 now_time: self.now_time,
                                 lunar_mode: self.lunar_mode,
                                 auto_scroll_to_now: self.auto_scroll_to_now,
+                                draft: draft_slot.as_ref(),
                             },
+                            &mut self.time_grid_drag,
                         );
-                        if consumed {
+                        if grid_res.auto_scroll_consumed {
                             self.auto_scroll_to_now = false;
+                        }
+                        if let Some((occ, rect)) = grid_res.clicked_event {
+                            self.open_event_popover(occ, rect, &ctx);
+                        }
+                        if let Some((day, s, e, rect)) = grid_res.quick_create_slot {
+                            self.open_quick_create_at(day, s, e, rect);
+                        }
+                        if let Some(mv) = grid_res.move_event {
+                            let prev = self
+                                .source
+                                .get_cached_event(&mv.occ.event_id)
+                                .unwrap_or_else(|| occurrence_to_fallback_event(&mv.occ));
+                            let mut input = event_to_input(&prev);
+                            input.when = ApiWhen::Timed(ApiTimed {
+                                start: format_local_rfc3339(mv.new_start),
+                                end: format_local_rfc3339(mv.new_end),
+                                timezone: match &prev.when {
+                                    ApiWhen::Timed(t) => t.timezone.clone(),
+                                    ApiWhen::AllDay(a) => a.timezone.clone(),
+                                },
+                            });
+                            self.source.update_event(
+                                &mv.occ.event_id,
+                                Scope::This,
+                                Some(&mv.occ.instance_key),
+                                input,
+                                Some(prev),
+                                &ctx,
+                            );
+                        }
+                        if let Some(rz) = grid_res.resize_event {
+                            let prev = self
+                                .source
+                                .get_cached_event(&rz.occ.event_id)
+                                .unwrap_or_else(|| occurrence_to_fallback_event(&rz.occ));
+                            let mut input = event_to_input(&prev);
+                            if let When::Timed { start, .. } = rz.occ.when {
+                                input.when = ApiWhen::Timed(ApiTimed {
+                                    start: format_local_rfc3339(start),
+                                    end: format_local_rfc3339(rz.new_end),
+                                    timezone: match &prev.when {
+                                        ApiWhen::Timed(t) => t.timezone.clone(),
+                                        ApiWhen::AllDay(a) => a.timezone.clone(),
+                                    },
+                                });
+                                self.source.update_event(
+                                    &rz.occ.event_id,
+                                    Scope::This,
+                                    Some(&rz.occ.instance_key),
+                                    input,
+                                    Some(prev),
+                                    &ctx,
+                                );
+                            }
                         }
                     }
                     CalendarView::Month => {
@@ -734,7 +1127,7 @@ impl eframe::App for VietCalendarApp {
                         );
                         let occs =
                             self.visible_occurrences(grid_start, grid_start + Duration::days(41));
-                        if let Some(clicked) = show_month_view(
+                        let month_res = show_month_view(
                             ui,
                             &tokens,
                             &cal_map,
@@ -742,7 +1135,10 @@ impl eframe::App for VietCalendarApp {
                             self.anchor_date,
                             self.today,
                             self.lunar_mode,
-                        ) {
+                        );
+                        if let Some((occ, rect)) = month_res.clicked_event {
+                            self.open_event_popover(occ, rect, &ctx);
+                        } else if let Some(clicked) = month_res.clicked_date {
                             self.anchor_date = clicked;
                             self.mini_month_date = clicked;
                         }
@@ -752,7 +1148,7 @@ impl eframe::App for VietCalendarApp {
                             self.anchor_date,
                             self.anchor_date + Duration::days(30),
                         );
-                        show_agenda_view(
+                        if let Some((occ, rect)) = show_agenda_view(
                             ui,
                             &tokens,
                             &cal_map,
@@ -760,7 +1156,9 @@ impl eframe::App for VietCalendarApp {
                             self.anchor_date,
                             self.today,
                             self.lunar_mode,
-                        );
+                        ) {
+                            self.open_event_popover(occ, rect, &ctx);
+                        }
                     }
                     CalendarView::Year => {
                         if let Some(clicked) = show_year_view(
@@ -778,6 +1176,239 @@ impl eframe::App for VietCalendarApp {
                     }
                 }
             });
+
+        // Quick-create popover
+        if let Some(mut qc) = self.quick_create.take() {
+            match show_quick_create_popover(&ctx, &tokens, &self.calendars, &mut qc) {
+                QuickCreateAction::None => {
+                    self.quick_create = Some(qc);
+                }
+                QuickCreateAction::Save => {
+                    let input = qc.to_event_input("Asia/Ho_Chi_Minh");
+                    self.source.create_event(input, &ctx);
+                }
+                QuickCreateAction::MoreOptions => {
+                    self.event_editor = Some(EventEditorState::from_quick_create(&qc));
+                }
+                QuickCreateAction::Cancel => {}
+            }
+        }
+
+        // Event detail popover
+        if let Some(pop) = self.event_popover.take() {
+            match show_event_popover(&ctx, &tokens, &self.calendars, &pop) {
+                EventPopoverAction::None => {
+                    self.event_popover = Some(pop);
+                }
+                EventPopoverAction::Edit => {
+                    let ev = pop
+                        .full_event
+                        .unwrap_or_else(|| occurrence_to_fallback_event(&pop.occ));
+                    self.event_editor = Some(EventEditorState::from_event(
+                        &ev,
+                        Some(pop.occ.instance_key),
+                    ));
+                }
+                EventPopoverAction::Delete => {
+                    let ev = pop
+                        .full_event
+                        .or_else(|| self.source.get_cached_event(&pop.occ.event_id))
+                        .unwrap_or_else(|| occurrence_to_fallback_event(&pop.occ));
+                    let date = match &pop.occ.when {
+                        When::AllDay { start_date, .. } => *start_date,
+                        When::Timed { start, .. } => start.date(),
+                    };
+                    if ev.repeat.is_some() {
+                        self.scope_dialog = Some(PendingScopeAction {
+                            dialog: ScopeDialogState {
+                                action: ScopeActionKind::Delete,
+                                date,
+                                selected: Scope::This,
+                            },
+                            payload: PendingScopePayload::Delete {
+                                event_id: ev.id.clone(),
+                                instance_key: Some(pop.occ.instance_key),
+                                previous: Some(Box::new(ev)),
+                            },
+                        });
+                    } else {
+                        let ev_id = ev.id.clone();
+                        self.source.delete_event(
+                            &ev_id,
+                            Scope::All,
+                            Some(&pop.occ.instance_key),
+                            Some(ev),
+                            &ctx,
+                        );
+                    }
+                }
+                EventPopoverAction::Close => {}
+            }
+        }
+
+        // Full event editor
+        if let Some(mut ed) = self.event_editor.take() {
+            match show_event_editor(&ctx, &tokens, &self.calendars, &mut ed) {
+                EventEditorAction::None => {
+                    self.event_editor = Some(ed);
+                }
+                EventEditorAction::Save(input) => {
+                    let input = *input;
+                    if let Some(event_id) = ed.editing_event_id.clone() {
+                        if ed.had_repeat_originally {
+                            let date = NaiveDate::parse_from_str(ed.start_date.trim(), "%d/%m/%Y")
+                                .unwrap_or(self.anchor_date);
+                            self.scope_dialog = Some(PendingScopeAction {
+                                dialog: ScopeDialogState {
+                                    action: ScopeActionKind::Edit,
+                                    date,
+                                    selected: Scope::This,
+                                },
+                                payload: PendingScopePayload::Edit {
+                                    event_id,
+                                    instance_key: ed.instance_key.clone(),
+                                    input: Box::new(input),
+                                    previous: ed.original_event.clone().map(Box::new),
+                                },
+                            });
+                        } else {
+                            self.source.update_event(
+                                &event_id,
+                                Scope::All,
+                                ed.instance_key.as_deref(),
+                                input,
+                                ed.original_event.clone(),
+                                &ctx,
+                            );
+                        }
+                    } else {
+                        self.source.create_event(input, &ctx);
+                    }
+                }
+                EventEditorAction::Delete => {
+                    if let Some(event_id) = ed.editing_event_id.clone() {
+                        if ed.had_repeat_originally {
+                            let date = NaiveDate::parse_from_str(ed.start_date.trim(), "%d/%m/%Y")
+                                .unwrap_or(self.anchor_date);
+                            self.scope_dialog = Some(PendingScopeAction {
+                                dialog: ScopeDialogState {
+                                    action: ScopeActionKind::Delete,
+                                    date,
+                                    selected: Scope::This,
+                                },
+                                payload: PendingScopePayload::Delete {
+                                    event_id,
+                                    instance_key: ed.instance_key.clone(),
+                                    previous: ed.original_event.clone().map(Box::new),
+                                },
+                            });
+                        } else {
+                            self.source.delete_event(
+                                &event_id,
+                                Scope::All,
+                                ed.instance_key.as_deref(),
+                                ed.original_event.clone(),
+                                &ctx,
+                            );
+                        }
+                    }
+                }
+                EventEditorAction::Cancel => {}
+            }
+        }
+
+        // Scope dialog (this / following / all)
+        if let Some(mut pending) = self.scope_dialog.take() {
+            match show_scope_dialog(&ctx, &tokens, &mut pending.dialog) {
+                ScopeDialogResult::Pending => {
+                    self.scope_dialog = Some(pending);
+                }
+                ScopeDialogResult::Confirmed(scope) => match pending.payload {
+                    PendingScopePayload::Edit {
+                        event_id,
+                        instance_key,
+                        input,
+                        previous,
+                    } => {
+                        self.source.update_event(
+                            &event_id,
+                            scope,
+                            instance_key.as_deref(),
+                            *input,
+                            previous.map(|p| *p),
+                            &ctx,
+                        );
+                    }
+                    PendingScopePayload::Delete {
+                        event_id,
+                        instance_key,
+                        previous,
+                    } => {
+                        self.source.delete_event(
+                            &event_id,
+                            scope,
+                            instance_key.as_deref(),
+                            previous.map(|p| *p),
+                            &ctx,
+                        );
+                    }
+                },
+                ScopeDialogResult::Cancelled => {}
+            }
+        }
+
+        // Shortcuts & Offline Vietnamese Manual & First-run Tour
+        show_shortcuts_dialog(&ctx, &tokens, &mut self.shortcuts_open);
+        show_manual_window(&ctx, &tokens, &mut self.manual);
+        if show_tour_overlay(&ctx, &tokens, &mut self.tour, &self.tour_anchors) {
+            save_tour_seen();
+        }
+
+        // Undo snackbar ("Hoàn tác")
+        if let Some(msg) = self.undo_snackbar.clone() {
+            egui::Area::new(ui.scope_id().with("undo_snackbar"))
+                .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -16.0])
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    Frame::new()
+                        .fill(tokens.ink)
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(msg).size(13.0).color(tokens.surface));
+                                ui.add_space(8.0);
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Hoàn tác")
+                                                .size(13.0)
+                                                .strong()
+                                                .color(tokens.accent),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
+                                    )
+                                    .clicked()
+                                {
+                                    self.perform_undo(&ctx);
+                                }
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("×").size(14.0).color(tokens.surface),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
+                                    )
+                                    .clicked()
+                                {
+                                    self.undo_snackbar = None;
+                                }
+                            });
+                        });
+                });
+        }
 
         // Subtle status toast for placeholder actions
         if let Some(hint) = self.status_hint.clone() {

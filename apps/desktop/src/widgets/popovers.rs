@@ -1,0 +1,686 @@
+use crate::data::{Calendar, EffectiveRole, Occurrence, When, format_local_rfc3339};
+use crate::icons::{Icon, icon_button, paint_icon};
+use crate::lunar::solar_to_lunar;
+use crate::theme::ThemeTokens;
+use crate::views::{format_dd_mm_yyyy, weekday_full_vi};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use egui::{
+    Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, pos2, vec2,
+};
+use vietcal_client::{
+    AllDay as ApiAllDay, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat, Scope,
+    Timed as ApiTimed, When as ApiWhen,
+};
+
+#[derive(Debug, Clone)]
+pub struct QuickCreateState {
+    pub anchor_rect: Rect,
+    pub day: NaiveDate,
+    pub start_min: i32,
+    pub end_min: i32,
+    pub all_day: bool,
+    pub title: String,
+    pub location: String,
+    pub calendar_id: String,
+    pub kind: ApiEventKind,
+    pub focus_requested: bool,
+}
+
+impl QuickCreateState {
+    pub fn new(
+        day: NaiveDate,
+        start_min: i32,
+        end_min: i32,
+        anchor_rect: Rect,
+        default_calendar_id: String,
+    ) -> Self {
+        Self {
+            anchor_rect,
+            day,
+            start_min,
+            end_min,
+            all_day: false,
+            title: String::new(),
+            location: String::new(),
+            calendar_id: default_calendar_id,
+            kind: ApiEventKind::Event,
+            focus_requested: false,
+        }
+    }
+
+    pub fn to_event_input(&self, timezone: &str) -> EventInput {
+        let title = if self.title.trim().is_empty() {
+            "(Chưa có tiêu đề)".to_string()
+        } else {
+            self.title.trim().to_string()
+        };
+        let when = if self.all_day {
+            ApiWhen::AllDay(ApiAllDay {
+                start_date: self.day.format("%Y-%m-%d").to_string(),
+                end_date: (self.day + Duration::days(1))
+                    .format("%Y-%m-%d")
+                    .to_string(),
+                timezone: timezone.to_string(),
+            })
+        } else {
+            let start_dt = min_to_dt(self.day, self.start_min);
+            let end_dt = min_to_dt(self.day, self.end_min.max(self.start_min + 15));
+            ApiWhen::Timed(ApiTimed {
+                start: format_local_rfc3339(start_dt),
+                end: format_local_rfc3339(end_dt),
+                timezone: timezone.to_string(),
+            })
+        };
+        let location = {
+            let trimmed = self.location.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        EventInput {
+            calendar_id: self.calendar_id.clone(),
+            title,
+            when,
+            kind: self.kind,
+            busy: true,
+            guests: Vec::new(),
+            resource_ids: Vec::new(),
+            reminders: Vec::new(),
+            repeat: None,
+            description: None,
+            location,
+        }
+    }
+}
+
+pub enum QuickCreateAction {
+    None,
+    Save,
+    MoreOptions,
+    Cancel,
+}
+
+pub fn show_quick_create_popover(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    calendars: &[Calendar],
+    state: &mut QuickCreateState,
+) -> QuickCreateAction {
+    let mut action = QuickCreateAction::None;
+    let _anim = ctx.animate_bool_with_time(egui::Id::NULL.with("quick_create_anim"), true, 0.16);
+    let screen = ctx.content_rect();
+    let pop_w = 400.0;
+    let pop_h = 310.0;
+    let pos = clamp_popover_pos(state.anchor_rect, pop_w, pop_h, screen);
+
+    let area_resp = egui::Area::new(egui::Id::NULL.with("quick_create_popover"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.set_width(pop_w - 32.0);
+
+                    // Top right close button
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                32.0,
+                                Icon::Close,
+                                tokens.muted,
+                                tokens.field,
+                                "Đóng",
+                            )
+                            .clicked()
+                            {
+                                action = QuickCreateAction::Cancel;
+                            }
+                        });
+                    });
+
+                    // Title input (auto-focused once on open)
+                    let title_resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.title)
+                            .hint_text("Thêm tiêu đề")
+                            .desired_width(pop_w - 36.0)
+                            .font(egui::FontId::proportional(18.0)),
+                    );
+                    if !state.focus_requested {
+                        title_resp.request_focus();
+                        state.focus_requested = true;
+                    }
+
+                    ui.add_space(8.0);
+
+                    // Type tabs
+                    ui.horizontal(|ui| {
+                        for (kind, label) in [
+                            (ApiEventKind::Event, "Sự kiện"),
+                            (ApiEventKind::Focus, "Tập trung"),
+                            (ApiEventKind::OutOfOffice, "Vắng mặt"),
+                        ] {
+                            let active = state.kind == kind;
+                            let btn = egui::Button::new(
+                                RichText::new(label).size(12.5).color(if active {
+                                    tokens.accent
+                                } else {
+                                    tokens.muted
+                                }),
+                            )
+                            .fill(if active {
+                                tokens.accent_soft
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(6));
+                            if ui.add(btn).clicked() {
+                                state.kind = kind;
+                            }
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Time row
+                    ui.horizontal(|ui| {
+                        let (ir, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, Icon::Clock, tokens.muted);
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            let summary = if state.all_day {
+                                format!(
+                                    "{}, {} · Cả ngày",
+                                    weekday_full_vi(state.day.weekday()),
+                                    format_dd_mm_yyyy(state.day)
+                                )
+                            } else {
+                                format!(
+                                    "{}, {} · {:02}:{:02} – {:02}:{:02}",
+                                    weekday_full_vi(state.day.weekday()),
+                                    format_dd_mm_yyyy(state.day),
+                                    state.start_min / 60,
+                                    state.start_min % 60,
+                                    state.end_min / 60,
+                                    state.end_min % 60,
+                                )
+                            };
+                            ui.label(RichText::new(summary).size(13.0).color(tokens.ink));
+                            ui.checkbox(&mut state.all_day, "Cả ngày");
+                        });
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Location row
+                    ui.horizontal(|ui| {
+                        let (ir, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, Icon::Location, tokens.muted);
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.location)
+                                .hint_text("Thêm phòng hoặc địa điểm")
+                                .desired_width(pop_w - 72.0),
+                        );
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Calendar selector
+                    let writable: Vec<&Calendar> = calendars
+                        .iter()
+                        .filter(|c| {
+                            matches!(
+                                c.effective_role,
+                                EffectiveRole::Edit | EffectiveRole::Manage
+                            )
+                        })
+                        .collect();
+                    let current_cal = writable
+                        .iter()
+                        .find(|c| c.id == state.calendar_id)
+                        .or_else(|| writable.first())
+                        .copied();
+                    if let Some(cal) = current_cal {
+                        let cal_color = tokens.resolve_calendar_color(&cal.color);
+                        ui.horizontal(|ui| {
+                            let (sq, _) =
+                                ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                            ui.painter()
+                                .rect_filled(sq, CornerRadius::same(4), cal_color);
+                            ui.add_space(6.0);
+                            let cb = egui::ComboBox::from_id_salt("qc_calendar_combo")
+                                .selected_text(&cal.name)
+                                .show_ui(ui, |ui| {
+                                    for c in &writable {
+                                        ui.selectable_value(
+                                            &mut state.calendar_id,
+                                            c.id.clone(),
+                                            &c.name,
+                                        );
+                                    }
+                                });
+                            cb.response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Chọn lịch")
+                            });
+                        });
+                    }
+
+                    ui.add_space(14.0);
+
+                    // Footer: Thêm tùy chọn + Lưu
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let save_btn = egui::Button::new(
+                                RichText::new("Lưu").size(13.5).color(tokens.accent_ink),
+                            )
+                            .fill(tokens.accent)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(18))
+                            .min_size(vec2(72.0, 34.0));
+                            if ui.add(save_btn).clicked() {
+                                action = QuickCreateAction::Save;
+                            }
+
+                            ui.add_space(6.0);
+
+                            let more_btn = egui::Button::new(
+                                RichText::new("Thêm tùy chọn")
+                                    .size(13.5)
+                                    .color(tokens.accent),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(110.0, 34.0));
+                            if ui.add(more_btn).clicked() {
+                                action = QuickCreateAction::MoreOptions;
+                            }
+                        });
+                    });
+                });
+        });
+
+    if matches!(action, QuickCreateAction::None) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            action = QuickCreateAction::Cancel;
+        } else if ctx.input(|i| i.key_pressed(Key::Enter)) {
+            action = QuickCreateAction::Save;
+        } else if ctx.input(|i| i.pointer.any_click())
+            && !area_resp.response.hovered()
+            && !ctx.egui_is_using_pointer()
+        {
+            // Close only if click happened outside the popover and outside any ComboBox popup
+            let pos_click = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+            if !area_resp.response.rect.contains(pos_click)
+                && !state.anchor_rect.contains(pos_click)
+            {
+                action = QuickCreateAction::Cancel;
+            }
+        }
+    }
+
+    action
+}
+
+#[derive(Debug, Clone)]
+pub struct EventPopoverState {
+    pub occ: Occurrence,
+    pub full_event: Option<ApiEvent>,
+    pub anchor_rect: Rect,
+}
+
+pub enum EventPopoverAction {
+    None,
+    Edit,
+    Delete,
+    Close,
+}
+
+pub fn show_event_popover(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    calendars: &[Calendar],
+    state: &EventPopoverState,
+) -> EventPopoverAction {
+    let mut action = EventPopoverAction::None;
+    let _anim = ctx.animate_bool_with_time(egui::Id::NULL.with("event_popover_anim"), true, 0.16);
+    let screen = ctx.content_rect();
+    let pop_w = 400.0;
+    let pop_h = 260.0;
+    let pos = clamp_popover_pos(state.anchor_rect, pop_w, pop_h, screen);
+
+    let cal = calendars.iter().find(|c| c.id == state.occ.calendar_id);
+    let editable = cal.is_some_and(|c| {
+        matches!(
+            c.effective_role,
+            EffectiveRole::Edit | EffectiveRole::Manage
+        )
+    });
+    let cal_color = cal
+        .map(|c| tokens.resolve_calendar_color(&c.color))
+        .unwrap_or(tokens.cal_jade);
+
+    let area_resp = egui::Area::new(egui::Id::NULL.with("event_detail_popover"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::symmetric(16, 12))
+                .show(ui, |ui| {
+                    ui.set_width(pop_w - 32.0);
+
+                    // Tools row: Edit, Delete, Close
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                32.0,
+                                Icon::Close,
+                                tokens.muted,
+                                tokens.field,
+                                "Đóng",
+                            )
+                            .clicked()
+                            {
+                                action = EventPopoverAction::Close;
+                            }
+                            if editable {
+                                if icon_button(
+                                    ui,
+                                    32.0,
+                                    Icon::Trash,
+                                    tokens.muted,
+                                    tokens.field,
+                                    "Xóa",
+                                )
+                                .clicked()
+                                {
+                                    action = EventPopoverAction::Delete;
+                                }
+                                if icon_button(
+                                    ui,
+                                    32.0,
+                                    Icon::Edit,
+                                    tokens.muted,
+                                    tokens.field,
+                                    "Sửa",
+                                )
+                                .clicked()
+                                {
+                                    action = EventPopoverAction::Edit;
+                                }
+                            }
+                        });
+                    });
+
+                    // Title + date/time + lunar
+                    ui.horizontal(|ui| {
+                        let (sq, _) =
+                            ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+                        ui.painter()
+                            .rect_filled(sq, CornerRadius::same(4), cal_color);
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&state.occ.title).size(18.0).color(tokens.ink));
+                            let (when_line, lunar_date) = format_occ_when(&state.occ.when);
+                            ui.label(RichText::new(when_line).size(13.0).color(tokens.muted));
+                            let lunar = solar_to_lunar(lunar_date);
+                            ui.label(
+                                RichText::new(lunar.full_label())
+                                    .size(12.0)
+                                    .color(tokens.faint),
+                            );
+                        });
+                    });
+
+                    let loc = state
+                        .full_event
+                        .as_ref()
+                        .and_then(|e| e.location.as_deref())
+                        .or(state.occ.location.as_deref());
+                    if let Some(loc) = loc
+                        && !loc.is_empty()
+                    {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let (ir, _) =
+                                ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), ir, Icon::Location, tokens.muted);
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(loc).size(13.0).color(tokens.ink));
+                        });
+                    }
+
+                    if let Some(repeat) = state.full_event.as_ref().and_then(|e| e.repeat.as_ref())
+                    {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let (ir, _) =
+                                ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), ir, Icon::Repeat, tokens.muted);
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(describe_repeat(repeat))
+                                    .size(12.5)
+                                    .color(tokens.muted),
+                            );
+                        });
+                    }
+
+                    if let Some(desc) = state
+                        .full_event
+                        .as_ref()
+                        .and_then(|e| e.description.as_deref())
+                        && !desc.is_empty()
+                    {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let (ir, _) =
+                                ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), ir, Icon::AlignLeft, tokens.muted);
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(desc).size(13.0).color(tokens.ink));
+                        });
+                    }
+
+                    if let Some(c) = cal {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&c.name).size(12.0).color(tokens.faint));
+                    }
+                });
+        });
+
+    if matches!(action, EventPopoverAction::None) {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            action = EventPopoverAction::Close;
+        } else if ctx.input(|i| i.pointer.any_click()) {
+            let pos_click = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
+            if !area_resp.response.rect.contains(pos_click)
+                && !state.anchor_rect.contains(pos_click)
+            {
+                action = EventPopoverAction::Close;
+            }
+        }
+    }
+
+    action
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeActionKind {
+    Edit,
+    Delete,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScopeDialogState {
+    pub action: ScopeActionKind,
+    pub date: NaiveDate,
+    pub selected: Scope,
+}
+
+pub enum ScopeDialogResult {
+    Pending,
+    Confirmed(Scope),
+    Cancelled,
+}
+
+pub fn show_scope_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    state: &mut ScopeDialogState,
+) -> ScopeDialogResult {
+    let mut result = ScopeDialogResult::Pending;
+    let title = match state.action {
+        ScopeActionKind::Edit => "Áp dụng thay đổi cho",
+        ScopeActionKind::Delete => "Xóa sự kiện lặp lại",
+    };
+
+    egui::Window::new(title)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(340.0);
+            for (scope, label) in [
+                (Scope::This, "Chỉ sự kiện này"),
+                (Scope::Following, "Sự kiện này và các sự kiện sau"),
+                (Scope::All, "Tất cả sự kiện trong chuỗi"),
+            ] {
+                ui.radio_value(&mut state.selected, scope, label);
+            }
+            ui.add_space(8.0);
+            let date_str = format_dd_mm_yyyy(state.date);
+            let preview = match state.selected {
+                Scope::This => format!("Chỉ lần ngày {date_str} thay đổi."),
+                Scope::Following => format!("Từ ngày {date_str} trở đi; các lần trước giữ nguyên."),
+                Scope::All => "Toàn bộ chuỗi, kể cả các lần đã qua.".to_string(),
+            };
+            ui.label(RichText::new(preview).size(12.5).color(tokens.muted));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ok_btn = egui::Button::new(
+                        RichText::new("Xác nhận")
+                            .size(13.5)
+                            .color(tokens.accent_ink),
+                    )
+                    .fill(tokens.accent)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(18))
+                    .min_size(vec2(92.0, 32.0));
+                    if ui.add(ok_btn).clicked() {
+                        result = ScopeDialogResult::Confirmed(state.selected);
+                    }
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Hủy").size(13.5).color(tokens.ink))
+                                .fill(tokens.field)
+                                .stroke(Stroke::new(1.0, tokens.line))
+                                .corner_radius(CornerRadius::same(18))
+                                .min_size(vec2(72.0, 32.0)),
+                        )
+                        .clicked()
+                    {
+                        result = ScopeDialogResult::Cancelled;
+                    }
+                });
+            });
+        });
+
+    if matches!(result, ScopeDialogResult::Pending) && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        result = ScopeDialogResult::Cancelled;
+    }
+
+    result
+}
+
+pub fn describe_repeat(repeat: &Repeat) -> String {
+    match repeat {
+        Repeat::LunarRule(l) => match l.frequency {
+            vietcal_client::LunarFrequency::Monthly => {
+                format!("Hằng tháng âm lịch (ngày {})", l.day)
+            }
+            vietcal_client::LunarFrequency::Yearly => {
+                format!("Hằng năm âm lịch ({}/{})", l.day, l.month.unwrap_or(1))
+            }
+        },
+        Repeat::SolarRule(s) => match s.rrule.as_str() {
+            "FREQ=DAILY" => "Hằng ngày".to_string(),
+            "FREQ=WEEKLY" => "Hằng tuần".to_string(),
+            "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" => "Ngày làm việc (T2–T6)".to_string(),
+            "FREQ=MONTHLY" => "Hằng tháng".to_string(),
+            "FREQ=YEARLY" => "Hằng năm".to_string(),
+            other => format!("Lặp lại: {other}"),
+        },
+    }
+}
+
+fn format_occ_when(when: &When) -> (String, NaiveDate) {
+    match when {
+        When::AllDay { start_date, .. } => (
+            format!(
+                "{}, {} · Cả ngày",
+                weekday_full_vi(start_date.weekday()),
+                format_dd_mm_yyyy(*start_date)
+            ),
+            *start_date,
+        ),
+        When::Timed { start, end } => (
+            format!(
+                "{}, {} · {:02}:{:02} – {:02}:{:02}",
+                weekday_full_vi(start.weekday()),
+                format_dd_mm_yyyy(start.date()),
+                start.hour(),
+                start.minute(),
+                end.hour(),
+                end.minute()
+            ),
+            start.date(),
+        ),
+    }
+}
+
+fn min_to_dt(day: NaiveDate, minutes: i32) -> NaiveDateTime {
+    let clamped = minutes.clamp(0, 24 * 60);
+    let extra = clamped / (24 * 60);
+    let rem = clamped % (24 * 60);
+    let d = day + Duration::days(extra as i64);
+    let t = NaiveTime::from_hms_opt((rem / 60) as u32, (rem % 60) as u32, 0).unwrap();
+    NaiveDateTime::new(d, t)
+}
+
+fn clamp_popover_pos(anchor: Rect, w: f32, h: f32, screen: Rect) -> Pos2 {
+    let x = if anchor.right() + 10.0 + w <= screen.right() - 8.0 {
+        anchor.right() + 10.0
+    } else if anchor.left() - 10.0 - w >= screen.left() + 8.0 {
+        anchor.left() - 10.0 - w
+    } else {
+        (screen.center().x - w * 0.5)
+            .clamp(screen.left() + 8.0, (screen.right() - w - 8.0).max(8.0))
+    };
+    let y = anchor
+        .top()
+        .clamp(screen.top() + 8.0, (screen.bottom() - h - 8.0).max(8.0));
+    pos2(x, y)
+}

@@ -14,8 +14,9 @@ pub fn show_agenda_view(
     anchor_date: NaiveDate,
     today: NaiveDate,
     lunar_mode: LunarDisplayMode,
-) {
+) -> Option<(Occurrence, egui::Rect)> {
     let range_end = anchor_date + Duration::days(30);
+    let mut clicked_event = None;
 
     ScrollArea::vertical()
         .id_salt("agenda_scroll")
@@ -88,7 +89,7 @@ pub fn show_agenda_view(
                         ),
                     };
 
-                    ui.horizontal(|ui| {
+                    let row_resp = ui.horizontal(|ui| {
                         ui.add_space(24.0);
                         let (dot_rect, _) =
                             ui.allocate_exact_size(vec2(10.0, 20.0), egui::Sense::hover());
@@ -103,7 +104,17 @@ pub fn show_agenda_view(
                                 RichText::new(time_str).size(12.5).color(tokens.muted),
                             ),
                         );
-                        ui.label(RichText::new(&occ.title).size(13.5).color(tokens.ink));
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(&occ.title).size(13.5).color(tokens.ink),
+                                )
+                                .frame(false),
+                            )
+                            .clicked()
+                        {
+                            clicked_event = Some((occ.clone(), dot_rect));
+                        }
                         if let Some(loc) = &occ.location {
                             ui.label(
                                 RichText::new(format!("· {loc}"))
@@ -121,6 +132,7 @@ pub fn show_agenda_view(
                             );
                         }
                     });
+                    let _ = row_resp;
                 }
 
                 ui.add_space(6.0);
@@ -146,4 +158,6 @@ pub fn show_agenda_view(
                 });
             }
         });
+
+    clicked_event
 }

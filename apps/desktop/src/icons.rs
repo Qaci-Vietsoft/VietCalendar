@@ -19,6 +19,14 @@ pub enum Icon {
     People,
     Check,
     Sun,
+    Edit,
+    Trash,
+    Close,
+    Clock,
+    Location,
+    Repeat,
+    AlignLeft,
+    Globe,
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -159,6 +167,66 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             ] {
                 painter.line_segment([p(x1, y1), p(x2, y2)], stroke);
             }
+        }
+        Icon::Edit => {
+            let pts = [
+                p(4.0, 20.0),
+                p(8.0, 20.0),
+                p(19.0, 9.0),
+                p(15.0, 5.0),
+                p(4.0, 16.0),
+                p(4.0, 20.0),
+            ];
+            painter.add(egui::Shape::line(pts.to_vec(), stroke));
+        }
+        Icon::Trash => {
+            painter.line_segment([p(5.0, 7.0), p(19.0, 7.0)], stroke);
+            let top = [p(10.0, 7.0), p(10.0, 4.0), p(14.0, 4.0), p(14.0, 7.0)];
+            painter.add(egui::Shape::line(top.to_vec(), stroke));
+            let body = [p(7.0, 7.0), p(8.0, 20.0), p(16.0, 20.0), p(17.0, 7.0)];
+            painter.add(egui::Shape::line(body.to_vec(), stroke));
+        }
+        Icon::Close => {
+            painter.line_segment([p(6.0, 6.0), p(18.0, 18.0)], stroke);
+            painter.line_segment([p(18.0, 6.0), p(6.0, 18.0)], stroke);
+        }
+        Icon::Clock => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * s, stroke);
+            let hand = [p(12.0, 7.0), p(12.0, 12.0), p(15.0, 14.0)];
+            painter.add(egui::Shape::line(hand.to_vec(), stroke));
+        }
+        Icon::Location => {
+            let pin = [
+                p(12.0, 21.0),
+                p(7.0, 15.0),
+                p(5.5, 10.5),
+                p(7.5, 5.8),
+                p(12.0, 4.0),
+                p(16.5, 5.8),
+                p(18.5, 10.5),
+                p(17.0, 15.0),
+                p(12.0, 21.0),
+            ];
+            painter.add(egui::Shape::line(pin.to_vec(), stroke));
+            painter.circle_stroke(p(12.0, 10.0), 2.5 * s, stroke);
+        }
+        Icon::Repeat => {
+            let top = [p(4.0, 11.0), p(6.0, 7.0), p(18.0, 7.0), p(15.5, 4.5)];
+            painter.add(egui::Shape::line(top.to_vec(), stroke));
+            painter.line_segment([p(18.0, 7.0), p(15.5, 9.5)], stroke);
+            let bot = [p(20.0, 13.0), p(18.0, 17.0), p(6.0, 17.0), p(8.5, 19.5)];
+            painter.add(egui::Shape::line(bot.to_vec(), stroke));
+            painter.line_segment([p(6.0, 17.0), p(8.5, 14.5)], stroke);
+        }
+        Icon::AlignLeft => {
+            painter.line_segment([p(4.0, 7.0), p(20.0, 7.0)], stroke);
+            painter.line_segment([p(4.0, 12.0), p(20.0, 12.0)], stroke);
+            painter.line_segment([p(4.0, 17.0), p(14.0, 17.0)], stroke);
+        }
+        Icon::Globe => {
+            painter.circle_stroke(p(12.0, 12.0), 8.5 * s, stroke);
+            painter.line_segment([p(3.5, 12.0), p(20.5, 12.0)], stroke);
+            painter.line_segment([p(12.0, 3.5), p(12.0, 20.5)], stroke);
         }
     }
 }

@@ -1,9 +1,14 @@
 //! Calendar data types, `CalendarSource` trait, in-memory fixture, and `vietcal-client` backend.
 
 use crate::auth::format_client_error;
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 use tokio::runtime::Handle;
+use vietcal_client::{
+    AllDay as ApiAllDay, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat, Scope,
+    SolarRule, Timed as ApiTimed, When as ApiWhen,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectiveRole {
@@ -92,7 +97,81 @@ impl Occurrence {
     }
 }
 
-/// Abstract read-only source of calendars and occurrences.
+#[derive(Debug, Clone)]
+pub enum MutationOutcome {
+    Created(Box<ApiEvent>),
+    Updated {
+        scope: Scope,
+        previous: Option<Box<ApiEvent>>,
+        current: Box<ApiEvent>,
+    },
+    Deleted {
+        scope: Scope,
+        event_id: String,
+        previous: Option<Box<ApiEvent>>,
+    },
+}
+
+pub fn event_to_input(ev: &ApiEvent) -> EventInput {
+    EventInput {
+        calendar_id: ev.calendar_id.clone(),
+        title: ev.title.clone(),
+        when: ev.when.clone(),
+        kind: ev.kind,
+        busy: ev.busy,
+        guests: ev.guests.clone(),
+        resource_ids: ev.resource_ids.clone(),
+        reminders: ev.reminders.clone(),
+        repeat: ev.repeat.clone(),
+        description: ev.description.clone(),
+        location: ev.location.clone(),
+    }
+}
+
+pub fn occurrence_to_fallback_event(occ: &Occurrence) -> ApiEvent {
+    let when = match &occ.when {
+        When::AllDay {
+            start_date,
+            end_date_exclusive,
+        } => ApiWhen::AllDay(ApiAllDay {
+            start_date: start_date.format("%Y-%m-%d").to_string(),
+            end_date: end_date_exclusive.format("%Y-%m-%d").to_string(),
+            timezone: "Asia/Ho_Chi_Minh".to_string(),
+        }),
+        When::Timed { start, end } => ApiWhen::Timed(ApiTimed {
+            start: format_local_rfc3339(*start),
+            end: format_local_rfc3339(*end),
+            timezone: "Asia/Ho_Chi_Minh".to_string(),
+        }),
+    };
+    ApiEvent {
+        id: occ.event_id.clone(),
+        calendar_id: occ.calendar_id.clone(),
+        title: occ.title.clone(),
+        when,
+        kind: match occ.kind {
+            EventKind::Event => ApiEventKind::Event,
+            EventKind::Focus => ApiEventKind::Focus,
+            EventKind::OutOfOffice => ApiEventKind::OutOfOffice,
+        },
+        busy: occ.busy,
+        guests: Vec::new(),
+        resource_ids: Vec::new(),
+        reminders: Vec::new(),
+        repeat: None,
+        description: None,
+        location: occ.location.clone(),
+    }
+}
+
+pub fn format_local_rfc3339(dt: NaiveDateTime) -> String {
+    match Local.from_local_datetime(&dt).earliest() {
+        Some(ldt) => ldt.to_rfc3339(),
+        None => format!("{}+07:00", dt.format("%Y-%m-%dT%H:%M:%S")),
+    }
+}
+
+/// Abstract source of calendars, occurrences, and event mutations.
 pub trait CalendarSource {
     fn list_calendars(&self) -> Vec<Calendar>;
     fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence>;
@@ -108,6 +187,37 @@ pub trait CalendarSource {
         None
     }
     fn refresh(&mut self, _ctx: &egui::Context) {}
+
+    fn get_cached_event(&self, _event_id: &str) -> Option<ApiEvent> {
+        None
+    }
+    fn fetch_event(&mut self, _event_id: &str, _instance_key: Option<&str>, _ctx: &egui::Context) {}
+    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+        None
+    }
+    fn create_event(&mut self, _input: EventInput, _ctx: &egui::Context) {}
+    fn update_event(
+        &mut self,
+        _event_id: &str,
+        _scope: Scope,
+        _instance_key: Option<&str>,
+        _input: EventInput,
+        _previous: Option<ApiEvent>,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn delete_event(
+        &mut self,
+        _event_id: &str,
+        _scope: Scope,
+        _instance_key: Option<&str>,
+        _previous: Option<ApiEvent>,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn take_mutation(&mut self) -> Option<MutationOutcome> {
+        None
+    }
 }
 
 enum ClientMsg {
@@ -116,6 +226,8 @@ enum ClientMsg {
         range: (NaiveDate, NaiveDate),
         result: Result<Vec<Occurrence>, String>,
     },
+    FetchedEvent(Box<Result<ApiEvent, String>>),
+    Mutated(Box<Result<MutationOutcome, String>>),
 }
 
 /// Live `vietcal-client` backed `CalendarSource`.
@@ -125,10 +237,14 @@ pub struct VietCalClientSource {
     rt: Handle,
     calendars: Vec<Calendar>,
     occurrences: Vec<Occurrence>,
+    events_cache: HashMap<String, ApiEvent>,
+    fetched_events: VecDeque<ApiEvent>,
+    mutations: VecDeque<MutationOutcome>,
     loaded_range: Option<(NaiveDate, NaiveDate)>,
     in_flight_range: Option<(NaiveDate, NaiveDate)>,
     loading_calendars: bool,
     loading_occurrences: bool,
+    mutating: bool,
     error: Option<String>,
     tx: mpsc::Sender<ClientMsg>,
     rx: mpsc::Receiver<ClientMsg>,
@@ -148,10 +264,14 @@ impl VietCalClientSource {
             rt,
             calendars: Vec::new(),
             occurrences: Vec::new(),
+            events_cache: HashMap::new(),
+            fetched_events: VecDeque::new(),
+            mutations: VecDeque::new(),
             loaded_range: None,
             in_flight_range: None,
             loading_calendars: false,
             loading_occurrences: false,
+            mutating: false,
             error: None,
             tx,
             rx,
@@ -272,13 +392,53 @@ impl CalendarSource for VietCalClientSource {
                         }
                     }
                 }
+                ClientMsg::FetchedEvent(res) => match *res {
+                    Ok(ev) => {
+                        self.events_cache.insert(ev.id.clone(), ev.clone());
+                        self.fetched_events.push_back(ev);
+                    }
+                    Err(err) => {
+                        self.error = Some(err);
+                    }
+                },
+                ClientMsg::Mutated(res) => match *res {
+                    Ok(outcome) => {
+                        self.mutating = false;
+                        self.error = None;
+                        match &outcome {
+                            MutationOutcome::Created(ev) => {
+                                self.events_cache.insert(ev.id.clone(), (**ev).clone());
+                            }
+                            MutationOutcome::Updated { current, .. } => {
+                                self.events_cache
+                                    .insert(current.id.clone(), (**current).clone());
+                            }
+                            MutationOutcome::Deleted {
+                                scope: Scope::All,
+                                event_id,
+                                ..
+                            } => {
+                                self.events_cache.remove(event_id);
+                            }
+                            MutationOutcome::Deleted { .. } => {}
+                        }
+                        // Force re-fetch of visible occurrences on next frame
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                        self.mutations.push_back(outcome);
+                    }
+                    Err(err) => {
+                        self.mutating = false;
+                        self.error = Some(err);
+                    }
+                },
             }
         }
         calendars_changed
     }
 
     fn is_loading(&self) -> bool {
-        self.loading_calendars || self.loading_occurrences
+        self.loading_calendars || self.loading_occurrences || self.mutating
     }
 
     fn error(&self) -> Option<&str> {
@@ -292,6 +452,112 @@ impl CalendarSource for VietCalClientSource {
         if self.calendars.is_empty() {
             self.fetch_calendars(ctx);
         }
+    }
+
+    fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
+        self.events_cache.get(event_id).cloned()
+    }
+
+    fn fetch_event(&mut self, event_id: &str, instance_key: Option<&str>, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let instance_key = instance_key.map(str::to_string);
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .event(&event_id, instance_key.as_deref())
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::FetchedEvent(Box::new(res)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+        self.fetched_events.pop_front()
+    }
+
+    fn create_event(&mut self, input: EventInput, ctx: &egui::Context) {
+        self.mutating = true;
+        self.error = None;
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .create_event(&input)
+                .await
+                .map(|ev| MutationOutcome::Created(Box::new(ev)))
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn update_event(
+        &mut self,
+        event_id: &str,
+        scope: Scope,
+        instance_key: Option<&str>,
+        input: EventInput,
+        previous: Option<ApiEvent>,
+        ctx: &egui::Context,
+    ) {
+        self.mutating = true;
+        self.error = None;
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let instance_key = instance_key.map(str::to_string);
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .update_event(&event_id, scope, instance_key.as_deref(), &input)
+                .await
+                .map(|current| MutationOutcome::Updated {
+                    scope,
+                    previous: previous.map(Box::new),
+                    current: Box::new(current),
+                })
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn delete_event(
+        &mut self,
+        event_id: &str,
+        scope: Scope,
+        instance_key: Option<&str>,
+        previous: Option<ApiEvent>,
+        ctx: &egui::Context,
+    ) {
+        self.mutating = true;
+        self.error = None;
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let instance_key = instance_key.map(str::to_string);
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .delete_event(&event_id, scope, instance_key.as_deref())
+                .await
+                .map(|()| MutationOutcome::Deleted {
+                    scope,
+                    event_id,
+                    previous: previous.map(Box::new),
+                })
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn take_mutation(&mut self) -> Option<MutationOutcome> {
+        self.mutations.pop_front()
     }
 }
 
@@ -366,6 +632,10 @@ fn parse_api_datetime(raw: &str) -> Option<NaiveDateTime> {
 pub struct InMemoryFixtureSource {
     calendars: Vec<Calendar>,
     occurrences: Vec<Occurrence>,
+    events: HashMap<String, ApiEvent>,
+    fetched_events: VecDeque<ApiEvent>,
+    mutations: VecDeque<MutationOutcome>,
+    next_id: usize,
 }
 
 impl InMemoryFixtureSource {
@@ -433,9 +703,25 @@ impl InMemoryFixtureSource {
             Self::push_week_events(&mut occurrences, current_monday, "cur");
         }
 
+        let mut events = HashMap::new();
+        for occ in &occurrences {
+            events
+                .entry(occ.event_id.clone())
+                .or_insert_with(|| occurrence_to_fallback_event(occ));
+        }
+        if let Some(standup) = events.get_mut("dec2026-m1") {
+            standup.repeat = Some(Repeat::SolarRule(SolarRule {
+                rrule: "FREQ=WEEKLY;BYDAY=MO,FR".to_string(),
+            }));
+        }
+
         Self {
             calendars,
             occurrences,
+            events,
+            fetched_events: VecDeque::new(),
+            mutations: VecDeque::new(),
+            next_id: 1,
         }
     }
 
@@ -832,4 +1118,184 @@ impl CalendarSource for InMemoryFixtureSource {
             .cloned()
             .collect()
     }
+
+    fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
+        self.events.get(event_id).cloned()
+    }
+
+    fn fetch_event(&mut self, event_id: &str, _instance_key: Option<&str>, _ctx: &egui::Context) {
+        if let Some(ev) = self.events.get(event_id).cloned() {
+            self.fetched_events.push_back(ev);
+        }
+    }
+
+    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+        self.fetched_events.pop_front()
+    }
+
+    fn create_event(&mut self, input: EventInput, _ctx: &egui::Context) {
+        let id = format!("local-ev-{}", self.next_id);
+        self.next_id += 1;
+        let ev = ApiEvent {
+            id: id.clone(),
+            calendar_id: input.calendar_id,
+            title: input.title,
+            when: input.when,
+            kind: input.kind,
+            busy: input.busy,
+            guests: input.guests,
+            resource_ids: input.resource_ids,
+            reminders: input.reminders,
+            repeat: input.repeat,
+            description: input.description,
+            location: input.location,
+        };
+        if let Some(occ) = event_to_occurrence(&ev, &id) {
+            self.occurrences.push(occ);
+        }
+        self.events.insert(id, ev.clone());
+        self.mutations
+            .push_back(MutationOutcome::Created(Box::new(ev)));
+    }
+
+    fn update_event(
+        &mut self,
+        event_id: &str,
+        scope: Scope,
+        instance_key: Option<&str>,
+        input: EventInput,
+        previous: Option<ApiEvent>,
+        _ctx: &egui::Context,
+    ) {
+        let prev = previous.or_else(|| self.events.get(event_id).cloned());
+        let updated = ApiEvent {
+            id: event_id.to_string(),
+            calendar_id: input.calendar_id,
+            title: input.title,
+            when: input.when,
+            kind: input.kind,
+            busy: input.busy,
+            guests: input.guests,
+            resource_ids: input.resource_ids,
+            reminders: input.reminders,
+            repeat: input.repeat,
+            description: input.description,
+            location: input.location,
+        };
+        self.events.insert(event_id.to_string(), updated.clone());
+
+        let target_date = instance_key
+            .and_then(|k| k.rsplit(':').next())
+            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+
+        for occ in &mut self.occurrences {
+            if occ.event_id != event_id {
+                continue;
+            }
+            let matches = match scope {
+                Scope::All => true,
+                Scope::This => instance_key.is_none_or(|k| occ.instance_key == k),
+                Scope::Following => match (target_date, occ_start_date(&occ.when)) {
+                    (Some(td), Some(od)) => od >= td,
+                    _ => true,
+                },
+            };
+            if matches {
+                occ.calendar_id = updated.calendar_id.clone();
+                occ.title = updated.title.clone();
+                occ.kind = map_kind(updated.kind);
+                occ.busy = updated.busy;
+                occ.location = updated.location.clone();
+                if (scope == Scope::All || instance_key.is_none_or(|k| occ.instance_key == k))
+                    && let Some(new_occ) = event_to_occurrence(&updated, &occ.instance_key)
+                {
+                    occ.when = new_occ.when;
+                }
+            }
+        }
+        self.mutations.push_back(MutationOutcome::Updated {
+            scope,
+            previous: prev.map(Box::new),
+            current: Box::new(updated),
+        });
+    }
+
+    fn delete_event(
+        &mut self,
+        event_id: &str,
+        scope: Scope,
+        instance_key: Option<&str>,
+        previous: Option<ApiEvent>,
+        _ctx: &egui::Context,
+    ) {
+        let prev = previous.or_else(|| self.events.get(event_id).cloned());
+        let target_date = instance_key
+            .and_then(|k| k.rsplit(':').next())
+            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+
+        self.occurrences.retain(|occ| {
+            if occ.event_id != event_id {
+                return true;
+            }
+            match scope {
+                Scope::All => false,
+                Scope::This => instance_key.is_some_and(|k| occ.instance_key != k),
+                Scope::Following => match (target_date, occ_start_date(&occ.when)) {
+                    (Some(td), Some(od)) => od < td,
+                    _ => false,
+                },
+            }
+        });
+        if scope == Scope::All {
+            self.events.remove(event_id);
+        }
+        self.mutations.push_back(MutationOutcome::Deleted {
+            scope,
+            event_id: event_id.to_string(),
+            previous: prev.map(Box::new),
+        });
+    }
+
+    fn take_mutation(&mut self) -> Option<MutationOutcome> {
+        self.mutations.pop_front()
+    }
+}
+
+fn occ_start_date(when: &When) -> Option<NaiveDate> {
+    match when {
+        When::AllDay { start_date, .. } => Some(*start_date),
+        When::Timed { start, .. } => Some(start.date()),
+    }
+}
+
+fn map_kind(kind: ApiEventKind) -> EventKind {
+    match kind {
+        ApiEventKind::Event => EventKind::Event,
+        ApiEventKind::Focus => EventKind::Focus,
+        ApiEventKind::OutOfOffice => EventKind::OutOfOffice,
+    }
+}
+
+fn event_to_occurrence(ev: &ApiEvent, instance_key: &str) -> Option<Occurrence> {
+    let when = match &ev.when {
+        ApiWhen::AllDay(a) => When::AllDay {
+            start_date: NaiveDate::parse_from_str(&a.start_date, "%Y-%m-%d").ok()?,
+            end_date_exclusive: NaiveDate::parse_from_str(&a.end_date, "%Y-%m-%d").ok()?,
+        },
+        ApiWhen::Timed(t) => When::Timed {
+            start: parse_api_datetime(&t.start)?,
+            end: parse_api_datetime(&t.end)?,
+        },
+    };
+    Some(Occurrence {
+        event_id: ev.id.clone(),
+        instance_key: instance_key.to_string(),
+        calendar_id: ev.calendar_id.clone(),
+        title: ev.title.clone(),
+        when,
+        kind: map_kind(ev.kind),
+        busy: ev.busy,
+        answer: AttendeeAnswer::Yes,
+        location: ev.location.clone(),
+    })
 }
