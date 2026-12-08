@@ -37,7 +37,7 @@ Milestones D1, D2, D3, and D4 (`add-egui-desktop-client` + `add-device-notificat
 
 ## 3. UI Structure & Tokens vs UI v2
 
-- **Matches `docs/ui-v2-spec.md`:** Flat `--surface` (`#ffffff` / `#121314`), `1px --line` hairlines, `--accent` jade (`#0f6e5c` / `#6cc9b0`), `--now` (`#c5372c` / `#ff8a7e`), solid title-first chips (`4px` radius, `1px` surface border on overlaps), Monday week start, `dd/mm/yyyy`, lunar Option A (`ÂL 1/11` / `15/11` + mini-month dotted underline).
+- **Matches `docs/ui-v2-spec.md`:** Flat `--surface` (`#ffffff` / `#121314`), `1px --line` hairlines, `--accent` jade (`#0f6e5c` / `#6cc9b0`), `--now` (`#c5372c` / `#ff8a7e`), solid title-first chips (`4px` radius, `1px` surface border on overlaps), Monday week start, `dd/mm/yyyy`, lunar Option A (`1/11` / `15/11` + mini-month dotted underline + full `"âm lịch"` tooltips and headers).
 - **Intentional differences / `egui` limits:**
   - Header adds the Moon toggle (`L`) directly; theme switch and 3-way lunar mode sit in `⚙` Settings.
   - `egui` single proportional font lacks automatic `400`/`500`/`600` weight switching and CSS `box-shadow` blur (menus/popovers use crisp `1px --line` borders).
@@ -75,3 +75,29 @@ Demo credentials: `admin@vietcalendar.local` / `VietCalendarDemo`.
 - **Vietnamese IME:** `egui` `TextEdit` receives `Event::Ime` (`Preedit`/`Commit`) and `Event::Text` via `egui-winit` 0.37. Focus is requested only once on popover/editor open (`focus_requested` guard) and global shortcuts are gated with `ctx.egui_wants_keyboard_input()`.
 - **F-Launcher packaging:** Run `./apps/desktop/scripts/package-feco.sh` (`host` or `all` targets) with `f-dev` on `PATH` (or `FDEV_BIN=...`) to build, validate `apps/desktop/f-app.toml`, and pack release bundles; Authenticode / Developer ID signing is applied in release CI before `f-dev publish`.
 - **Deep links:** `vietcalendar://event/<event_id>[?instanceKey=<key>]` via CLI argument, `VIETCALENDAR_DEEP_LINK`, or `VietCalendarApp::open_deep_link` focuses the window and opens the event popover.
+
+## 7. Thử với F-Eco trên máy
+
+Khi chạy F-Eco dev stack trên host (ví dụ cổng `8080`/`4444`) và muốn thử VietCalendar trong Docker trên Linux (cổng tách biệt `3201`/`8201`/`5601`, không đụng stack khác):
+
+1. Khởi chạy VietCalendar server với `host.docker.internal` và cờ dev cho HTTP issuer nội bộ (production mặc định luôn bắt buộc HTTPS cho issuer ngoài loopback):
+   ```sh
+   APP_PORT=3201 MAILPIT_PORT=8201 POSTGRES_PORT=5601 SMTP_PORT=1201 \
+     PUBLIC_URL=http://127.0.0.1:3201 \
+     FECO_ISSUER_URL=http://host.docker.internal:4444 \
+     FECO_SERVER_URL=http://host.docker.internal:8080 \
+     FECO_AUDIENCE=vietcalendar \
+     FECO_CLIENT_ID=vietcalendar-desktop \
+     FECO_ALLOW_INSECURE_HTTP=true \
+     FECO_INSECURE_HOSTS=host.docker.internal \
+     docker compose -p vietcal-feco-trial up --build --wait
+   ```
+2. Chạy desktop app (`apps/desktop/src/auth.rs` mặc định yêu cầu scope `openid offline_access profile email`, không cần đặt `FSDK_SCOPES`):
+   ```sh
+   VIETCALENDAR_SERVER_URL=http://127.0.0.1:3201 \
+     FECO_CLIENT_ID=vietcalendar-desktop \
+     FECO_ISSUER_URL=http://127.0.0.1:4444 \
+     FECO_SERVER_URL=http://127.0.0.1:8080 \
+     cargo run -p vietcalendar-desktop
+   ```
+   Bấm **Đăng nhập với F-Eco** để mở trình duyệt PKCE, cấp quyền `email`, và đổi token lấy phiên VietCalendar.

@@ -102,11 +102,13 @@ pub fn show_year_view(
 
                             let day_rect =
                                 egui::Rect::from_center_size(center, vec2(cell_w, cell_h));
-                            let resp = ui.interact(
-                                day_rect,
-                                ui.scope_id().with(("year_day", month, idx)),
-                                egui::Sense::click(),
-                            );
+                            let resp = ui
+                                .interact(
+                                    day_rect,
+                                    ui.scope_id().with(("year_day", month, idx)),
+                                    egui::Sense::click(),
+                                )
+                                .on_hover_text(solar_to_lunar(day).full_label());
                             if resp.clicked() {
                                 clicked_date = Some(day);
                             }

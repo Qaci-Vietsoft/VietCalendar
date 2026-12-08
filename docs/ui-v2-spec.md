@@ -116,7 +116,7 @@ Existing user-chosen calendar colours are kept. If white text on one is below 4.
 
 | Option | Grid and mini month | Elsewhere |
 | --- | --- | --- |
-| **A (recommended, drawn)** | "ÂL 1/11" or "15/11" in small grey only on mùng 1 and rằm; dotted underline in mini month | Full lunar date on hover, day view header and event popover |
+| **A (recommended, drawn)** | "1/11" or "15/11" in small grey only on mùng 1 and rằm; dotted underline in mini month | Full lunar date ("... âm lịch") on hover, day view header and event popover |
 | B | Small grey lunar day on every date in month view only; week and mini month as in A | Same as A |
 | C | Nothing | Hover and popover only |
 

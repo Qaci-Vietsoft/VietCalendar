@@ -46,7 +46,6 @@ export function AgendaView(props: ViewProps) {
                   title={lunarLong(day)}
                 >
                   {' '}
-                  {isKeyDay(day) && day.lunarDay === 1 ? 'ÂL ' : ''}
                   {isKeyDay(day)
                     ? lunarShort(day)
                     : `${day.lunarDay}/${day.lunarMonth}`}

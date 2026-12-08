@@ -1100,9 +1100,6 @@ input[type='radio'] {
   background: var(--jade);
   color: var(--jade-ink);
 }
-.head-day .lunar::before {
-  content: 'ÂL ';
-}
 .gutter {
   font-size: 10.5px;
   color: var(--muted);
@@ -2320,9 +2317,6 @@ button:disabled {
     width: 28px;
     height: 28px;
     font-size: 16px;
-  }
-  .head-day .lunar::before {
-    content: '';
   }
   .time-scroll,
   .time-head,

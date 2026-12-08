@@ -366,7 +366,7 @@ test('the agenda shows lunar dates on mùng 1 and rằm only @mobile', async ({
   const shown = page.locator('.agenda h3 .lunar:visible');
   await expect(shown.first()).toBeVisible();
   for (const text of await shown.allInnerTexts())
-    expect(text.trim()).toMatch(/^(ÂL 1\/\d+N?|15\/\d+N?)$/);
+    expect(text.trim()).toMatch(/^(1\/\d+N?|15\/\d+N?)$/);
 });
 
 const lunarButton = (page: Page) =>

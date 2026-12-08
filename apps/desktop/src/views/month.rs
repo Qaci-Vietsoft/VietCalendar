@@ -129,7 +129,7 @@ pub fn show_month_view(
             p.text(
                 pos2(cell_rect.right() - 6.0, cell_rect.top() + 14.0),
                 Align2::RIGHT_CENTER,
-                lunar.short_label(false),
+                lunar.short_label(),
                 FontId::proportional(10.0),
                 tokens.faint,
             );

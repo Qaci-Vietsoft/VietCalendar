@@ -93,7 +93,7 @@ The desktop client reproduces the approved UI v2 layout, visual tokens, and inte
 - **Week & Day views:** Custom `egui::ScrollArea` + `egui::Painter` time grid (`56px` hour gutter, `48px` hour rows, `84px` day header, all-day strip, red now-line with dot). Overlapping timed events compute column tracks and render solid-fill rounded chips with a 1px surface-colour separator.
 - **Month view:** 7-column custom painted grid; all-day items render as solid bars, timed items as colour dot + time + title, with `+N mục khác` overflow popover.
 - **Agenda (List) & Year views:** Scrollable grouped list for Agenda; 12 compact mini-months in a responsive 3×4 or 4×3 grid for Year.
-- **Lunar display:** Default mode shows `ÂL 1/11` / `15/11` in faint text on mùng 1 and rằm only, with full lunar date (+ Can Chi in Wave 1) on hover tooltips, day view header, and event popover. Setting in `⚙ → Lịch âm` switches between *Mùng 1 và rằm* / *Mọi ngày* / *Ẩn*.
+- **Lunar display:** Default mode shows `1/11` / `15/11` in faint text on mùng 1 and rằm only, with full lunar date (`Mùng 1 tháng 11 âm lịch`, + Can Chi in Wave 1) on hover tooltips, day view header, and event popover. Setting in `⚙ → Lịch âm` switches between *Mùng 1 và rằm* / *Mọi ngày* / *Ẩn*.
 
 ### Popovers, Drag/Resize & Undo
 - **Quick-create & Event popovers:** Rendered with `egui::Area` (`Order::Foreground`, 400px width, clamped to viewport bounds, dismissed on outside click or `Esc`). Quick-create auto-focuses the title `TextEdit`, saves on `Enter`, and offers "Thêm tùy chọn" to open the full event editor dialog/viewport.

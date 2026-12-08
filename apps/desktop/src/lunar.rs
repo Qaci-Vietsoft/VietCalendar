@@ -15,14 +15,10 @@ impl LunarDate {
         self.day == 1 || self.day == 15
     }
 
-    /// Compact label for grid cells / day headers (`ÂL 1/11`, `15/11`, or `1/11N` if leap).
-    pub fn short_label(self, with_prefix: bool) -> String {
+    /// Compact label for grid cells / day headers (`1/11`, `15/11`, or `1/11N` if leap).
+    pub fn short_label(self) -> String {
         let leap_suffix = if self.leap { "N" } else { "" };
-        if with_prefix {
-            format!("ÂL {}/{}{}", self.day, self.month, leap_suffix)
-        } else {
-            format!("{}/{}{}", self.day, self.month, leap_suffix)
-        }
+        format!("{}/{}{}", self.day, self.month, leap_suffix)
     }
 
     /// Full Vietnamese lunar label (`Mùng 1 tháng 11 âm lịch`, `Rằm tháng 11 âm lịch`, etc.).
@@ -108,5 +104,14 @@ mod tests {
 
         let tet_2027 = solar_to_lunar(d(2027, 2, 6));
         assert_eq!((tet_2027.year, tet_2027.month, tet_2027.day), (2027, 1, 1));
+    }
+
+    #[test]
+    fn labels_never_abbreviate_am_lich() {
+        let dec9 = solar_to_lunar(d(2026, 12, 9));
+        assert_eq!(dec9.short_label(), "1/11");
+        assert_eq!(dec9.full_label(), "Mùng 1 tháng 11 âm lịch");
+        assert!(!dec9.short_label().contains("ÂL"));
+        assert!(!dec9.full_label().contains("ÂL"));
     }
 }

@@ -652,13 +652,13 @@ pub fn show_event_editor(
                         RepeatPreset::LunarMonthly | RepeatPreset::LunarYearly => {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                let d_lbl = ui.label("Ngày ÂL:");
+                                let d_lbl = ui.label("Ngày âm lịch:");
                                 ui.add(
                                     egui::DragValue::new(&mut state.repeat.lunar_day).range(1..=30),
                                 )
                                 .labelled_by(d_lbl.id);
                                 if state.repeat.preset == RepeatPreset::LunarYearly {
-                                    let m_lbl = ui.label("Tháng ÂL:");
+                                    let m_lbl = ui.label("Tháng âm lịch:");
                                     ui.add(
                                         egui::DragValue::new(&mut state.repeat.lunar_month)
                                             .range(1..=12),

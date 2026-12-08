@@ -6,6 +6,20 @@ use vietcal_client::{Client, Credentials, User};
 
 const KEYRING_SERVICE: &str = "vietcalendar-desktop";
 const KEYRING_USER: &str = "feco-refresh-token";
+pub const DEFAULT_FECO_SCOPES: &str = "openid offline_access profile email";
+
+pub fn feco_config_from_env() -> fsdk::Result<fsdk::Config> {
+    let cfg = fsdk::Config::from_env()?;
+    let custom_scopes = std::env::var("FSDK_SCOPES").ok();
+    Ok(apply_default_scopes(cfg, custom_scopes.as_deref()))
+}
+
+fn apply_default_scopes(cfg: fsdk::Config, custom_scopes: Option<&str>) -> fsdk::Config {
+    match custom_scopes.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(scopes) => cfg.scopes(scopes),
+        None => cfg.scopes(DEFAULT_FECO_SCOPES),
+    }
+}
 
 pub fn default_server_url() -> String {
     std::env::var("VIETCALENDAR_SERVER_URL")
@@ -19,7 +33,7 @@ pub fn has_feco_launch_code() -> bool {
 }
 
 pub fn has_feco_oidc_env() -> bool {
-    fsdk::Config::from_env().is_ok()
+    feco_config_from_env().is_ok()
 }
 
 pub trait TokenStore: Send + Sync {
@@ -117,7 +131,7 @@ async fn try_startup_auth(
     token_store: &dyn TokenStore,
 ) -> Result<Option<AuthSession>, String> {
     if let Some(launch) = fsdk::Launch::from_env() {
-        let cfg = fsdk::Config::from_env().map_err(|e| format!("Cấu hình F-Eco chưa đủ: {e}"))?;
+        let cfg = feco_config_from_env().map_err(|e| format!("Cấu hình F-Eco chưa đủ: {e}"))?;
         let feco_session = fsdk::session_from_launch(&cfg, &launch)
             .await
             .map_err(format_fsdk_error)?;
@@ -127,7 +141,7 @@ async fn try_startup_auth(
     }
 
     if let Some(refresh_token) = token_store.load_refresh_token()
-        && let Ok(cfg) = fsdk::Config::from_env()
+        && let Ok(cfg) = feco_config_from_env()
     {
         match fsdk::Session::resume(&cfg, &refresh_token).await {
             Ok(feco_session) => {
@@ -165,7 +179,7 @@ async fn do_feco_pkce_login(
     server_url: &str,
     token_store: &dyn TokenStore,
 ) -> Result<AuthSession, String> {
-    let cfg = fsdk::Config::from_env().map_err(|_| {
+    let cfg = feco_config_from_env().map_err(|_| {
         "Thiếu biến môi trường F-Eco (FECO_CLIENT_ID, FECO_ISSUER_URL, FECO_SERVER_URL)."
             .to_string()
     })?;
@@ -277,5 +291,28 @@ pub fn format_client_error(err: vietcal_client::Error) -> String {
         vietcal_client::Error::MissingSession => {
             "Máy chủ không trả về mã phiên đăng nhập.".to_string()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_feco_config_requests_email_scope() {
+        let base = fsdk::Config::new(
+            "vietcalendar",
+            "http://127.0.0.1:4444",
+            "http://127.0.0.1:8080",
+        )
+        .unwrap();
+        let cfg = apply_default_scopes(base.clone(), None);
+        assert_eq!(cfg.scopes, "openid offline_access profile email");
+
+        let blank = apply_default_scopes(base.clone(), Some("   "));
+        assert_eq!(blank.scopes, "openid offline_access profile email");
+
+        let custom = apply_default_scopes(base, Some("openid email"));
+        assert_eq!(custom.scopes, "openid email");
     }
 }

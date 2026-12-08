@@ -18,6 +18,7 @@ pub struct Feco {
     client_id: Option<String>,
     introspection: Option<Url>,
     client: Client,
+    insecure_hosts: Vec<String>,
     keys: Mutex<Option<(Instant, JwkSet)>>,
     requests: Semaphore,
 }
@@ -45,7 +46,22 @@ fn unavailable() -> Error {
     error(503, "F-Eco authentication unavailable")
 }
 
-fn endpoint(value: &str) -> anyhow::Result<Url> {
+fn parse_insecure_hosts(allow_insecure_flag: Option<&str>, hosts_csv: Option<&str>) -> Vec<String> {
+    let enabled = allow_insecure_flag
+        .map(str::trim)
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    if !enabled {
+        return Vec::new();
+    }
+    hosts_csv
+        .unwrap_or_default()
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect()
+}
+
+fn endpoint(value: &str, insecure_hosts: &[String]) -> anyhow::Result<Url> {
     let url = Url::parse(value)?;
     let loopback = match url.host() {
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -53,8 +69,22 @@ fn endpoint(value: &str) -> anyhow::Result<Url> {
         Some(url::Host::Domain("localhost")) => true,
         _ => false,
     };
+    let dev_allowlisted = match url.host() {
+        Some(url::Host::Domain(host)) => insecure_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(host)),
+        Some(url::Host::Ipv4(ip)) => {
+            let s = ip.to_string();
+            insecure_hosts.iter().any(|allowed| allowed == &s)
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            let s = ip.to_string();
+            insecure_hosts.iter().any(|allowed| allowed == &s)
+        }
+        None => false,
+    };
     anyhow::ensure!(
-        (url.scheme() == "https" || (url.scheme() == "http" && loopback))
+        (url.scheme() == "https" || (url.scheme() == "http" && (loopback || dev_allowlisted)))
             && url.host().is_some()
             && url.username().is_empty()
             && url.password().is_none()
@@ -86,15 +116,21 @@ impl Feco {
             );
             return Ok(None);
         };
-        Ok(Some(Self::new(
+        let allow_insecure = env::var("FECO_ALLOW_INSECURE_HTTP").ok();
+        let insecure_hosts_csv = env::var("FECO_INSECURE_HOSTS").ok();
+        let insecure_hosts =
+            parse_insecure_hosts(allow_insecure.as_deref(), insecure_hosts_csv.as_deref());
+        Ok(Some(Self::new_with_insecure_hosts(
             issuer,
             &base.ok_or_else(|| anyhow::anyhow!("FECO_SERVER_URL is required"))?,
             audience.ok_or_else(|| anyhow::anyhow!("FECO_AUDIENCE is required"))?,
             client_id,
             introspection.as_deref(),
+            insecure_hosts,
         )?))
     }
 
+    #[cfg(test)]
     pub(crate) fn new(
         issuer: String,
         server: &str,
@@ -102,21 +138,45 @@ impl Feco {
         client_id: Option<String>,
         introspection: Option<&str>,
     ) -> anyhow::Result<Self> {
-        endpoint(&issuer)?;
+        Self::new_with_insecure_hosts(
+            issuer,
+            server,
+            audience,
+            client_id,
+            introspection,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn new_with_insecure_hosts(
+        issuer: String,
+        server: &str,
+        audience: String,
+        client_id: Option<String>,
+        introspection: Option<&str>,
+        insecure_hosts: Vec<String>,
+    ) -> anyhow::Result<Self> {
+        endpoint(&issuer, &insecure_hosts)?;
         Ok(Self {
-            discovery: endpoint(&format!(
-                "{}/.well-known/openid-configuration",
-                issuer.trim_end_matches('/')
-            ))?,
-            profile: endpoint(server)?.join("/v1/me")?,
+            discovery: endpoint(
+                &format!(
+                    "{}/.well-known/openid-configuration",
+                    issuer.trim_end_matches('/')
+                ),
+                &insecure_hosts,
+            )?,
+            profile: endpoint(server, &insecure_hosts)?.join("/v1/me")?,
             issuer,
             audience,
             client_id,
-            introspection: introspection.map(endpoint).transpose()?,
+            introspection: introspection
+                .map(|v| endpoint(v, &insecure_hosts))
+                .transpose()?,
             client: Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(8))
                 .build()?,
+            insecure_hosts,
             keys: Mutex::new(None),
             requests: Semaphore::new(8),
         })
@@ -149,7 +209,8 @@ impl Feco {
             if metadata.issuer != self.issuer {
                 return Err(unavailable());
             }
-            let jwks = endpoint(&metadata.jwks_uri).map_err(|_| unavailable())?;
+            let jwks =
+                endpoint(&metadata.jwks_uri, &self.insecure_hosts).map_err(|_| unavailable())?;
             *keys = Some((Instant::now(), Self::read(self.client.get(jwks)).await?));
         }
         let jwk = keys
@@ -297,5 +358,101 @@ impl Feco {
         let token = routes::session(db, &user).await?;
         tx.commit().await?;
         Ok(json!({"user":clean(user, &["departmentId"]),"accessToken":token}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Json, Router, routing::get};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+    use tokio::net::TcpListener;
+
+    const TEST_KEY: &str = "302e020100300506032b65700422042087f3831a5c923a92e669b2b21b30276fe95e5840e68faf45984cf8123f162c33";
+    const TEST_PUBLIC_KEY: &str = "UqMvgUDHbNGhAnWmw_sqEwwrFXsJcM7Pn9kkQLewq7k";
+
+    #[test]
+    fn non_https_dev_issuer_requires_explicit_flag_and_allowlist() {
+        // Production strict: non-loopback HTTP is rejected even if allowlist is non-empty without dev flag.
+        let strict_hosts = parse_insecure_hosts(None, Some("host.docker.internal"));
+        assert!(strict_hosts.is_empty());
+        assert!(endpoint("http://host.docker.internal:4444", &strict_hosts).is_err());
+
+        // Dev flag false -> still rejected.
+        let disabled_hosts = parse_insecure_hosts(Some("false"), Some("host.docker.internal"));
+        assert!(disabled_hosts.is_empty());
+        assert!(endpoint("http://host.docker.internal:4444", &disabled_hosts).is_err());
+
+        // Dev flag enabled + allowlisted host -> allowed; other non-https hosts remain rejected.
+        let dev_hosts =
+            parse_insecure_hosts(Some("true"), Some("host.docker.internal, auth.local"));
+        assert!(endpoint("http://host.docker.internal:4444", &dev_hosts).is_ok());
+        assert!(endpoint("http://auth.local:8080/api", &dev_hosts).is_ok());
+        assert!(endpoint("http://untrusted.example:4444", &dev_hosts).is_err());
+
+        // Feco::new (production default) rejects http://host.docker.internal, whereas new_with_insecure_hosts accepts it.
+        assert!(
+            Feco::new(
+                "http://host.docker.internal:4444".into(),
+                "http://host.docker.internal:8080/api",
+                "vietcalendar".into(),
+                None,
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            Feco::new_with_insecure_hosts(
+                "http://host.docker.internal:4444".into(),
+                "http://host.docker.internal:8080/api",
+                "vietcalendar".into(),
+                None,
+                None,
+                dev_hosts,
+            )
+            .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn mock_issuer_jwt_verification_succeeds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let issuer = format!("http://{}", listener.local_addr().unwrap());
+        let discovery = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/keys")});
+        let mock = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move || async move { Json(discovery) }),
+            )
+            .route(
+                "/keys",
+                get(|| async {
+                    Json(json!({"keys":[{"kty":"OKP","crv":"Ed25519","alg":"EdDSA","kid":"test-key","x":TEST_PUBLIC_KEY}]}))
+                }),
+            );
+        let task = tokio::spawn(async { axum::serve(listener, mock).await.unwrap() });
+
+        let feco = Feco::new_with_insecure_hosts(
+            issuer.clone(),
+            &issuer,
+            "vietcalendar".into(),
+            Some("vietcalendar".into()),
+            None,
+            parse_insecure_hosts(Some("1"), Some("host.docker.internal")),
+        )
+        .unwrap();
+
+        let mut header = Header::new(Algorithm::EdDSA);
+        header.kid = Some("test-key".into());
+        let exp = chrono::Utc::now().timestamp() + 120;
+        let token = encode(
+            &header,
+            &json!({"iss": issuer, "aud": "vietcalendar", "sub": "user-1", "exp": exp}),
+            &EncodingKey::from_ed_der(&hex::decode(TEST_KEY).unwrap()),
+        )
+        .unwrap();
+
+        feco.jwt(&token).await.unwrap();
+        task.abort();
     }
 }

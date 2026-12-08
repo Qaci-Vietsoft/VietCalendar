@@ -639,7 +639,7 @@ fn format_period_title(view: CalendarView, date: NaiveDate) -> String {
     match view {
         CalendarView::Year => format!("Năm {}", date.year()),
         CalendarView::Day => format!(
-            "{:02}/{:02}/{} · Tháng {}{} ÂL",
+            "{:02}/{:02}/{} · Tháng {}{} âm lịch",
             date.day(),
             date.month(),
             date.year(),
@@ -647,7 +647,7 @@ fn format_period_title(view: CalendarView, date: NaiveDate) -> String {
             leap
         ),
         _ => format!(
-            "Tháng {}, {} · Tháng {}{} ÂL",
+            "Tháng {}, {} · Tháng {}{} âm lịch",
             date.month(),
             date.year(),
             lunar.month,
@@ -880,11 +880,13 @@ pub fn show_sidebar(
                 }
 
                 let day_rect = Rect::from_center_size(center, vec2(cell_w, cell_h));
-                let resp = ui.interact(
-                    day_rect,
-                    ui.scope_id().with(("mini", day)),
-                    egui::Sense::click(),
-                );
+                let resp = ui
+                    .interact(
+                        day_rect,
+                        ui.scope_id().with(("mini", day)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text(solar_to_lunar(day).full_label());
                 if resp.clicked() {
                     *state.selected_date = day;
                     result.picked_date = Some(day);

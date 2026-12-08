@@ -311,7 +311,7 @@ test('the agenda marks lunar dates on mùng 1 and rằm only', async () => {
   });
   // Others stay in the page for "Mọi ngày"; the stylesheet hides them.
   for (const mark of marks.filter((m) => m.classList.contains('key')))
-    expect(mark.textContent!.trim()).toMatch(/^(ÂL 1\/\d+N?|15\/\d+N?)$/);
+    expect(mark.textContent!.trim()).toMatch(/^(1\/\d+N?|15\/\d+N?)$/);
   expect(marks.some((m) => !m.classList.contains('key'))).toBe(true);
   expect(document.querySelector('.agenda')!.textContent).not.toContain(
     'âm lịch',
