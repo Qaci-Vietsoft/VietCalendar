@@ -18,12 +18,18 @@ pub struct HeaderAction {
     pub toggle_lunar: bool,
     pub toggle_theme: bool,
     pub set_lunar_mode: Option<LunarDisplayMode>,
+    pub sign_out: bool,
+    pub refresh: bool,
 }
 
 pub struct HeaderState<'a> {
     pub current_view: CalendarView,
     pub anchor_date: NaiveDate,
     pub lunar_mode: LunarDisplayMode,
+    pub user_initials: &'a str,
+    pub user_name: Option<&'a str>,
+    pub server_url: &'a mut String,
+    pub is_authenticated: bool,
     pub view_menu_open: &'a mut bool,
     pub settings_menu_open: &'a mut bool,
     pub status_hint: &'a mut Option<String>,
@@ -38,6 +44,10 @@ pub fn show_header(
         current_view,
         anchor_date,
         lunar_mode,
+        user_initials,
+        user_name,
+        server_url,
+        is_authenticated,
         view_menu_open,
         settings_menu_open,
         status_hint,
@@ -131,18 +141,21 @@ pub fn show_header(
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(4.0);
 
-                    // Avatar AN
-                    let (av_rect, _) =
+                    // Avatar
+                    let (av_rect, av_resp) =
                         ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
                     ui.painter()
                         .circle_filled(av_rect.center(), 16.0, tokens.accent_soft);
                     ui.painter().text(
                         av_rect.center(),
                         Align2::CENTER_CENTER,
-                        "AN",
+                        user_initials,
                         FontId::proportional(12.5),
                         tokens.accent,
                     );
+                    if let Some(name) = user_name {
+                        av_resp.on_hover_text(name);
+                    }
 
                     ui.add_space(6.0);
 
@@ -418,6 +431,38 @@ pub fn show_header(
                                 *settings_menu_open = false;
                             }
                         }
+
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Máy chủ").size(12.0).color(tokens.muted));
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::TextEdit::singleline(server_url)
+                                .desired_width(210.0)
+                                .hint_text("http://127.0.0.1:3000"),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let refresh_btn = egui::Button::new(
+                                RichText::new("Tải lại").size(12.5).color(tokens.ink),
+                            )
+                            .fill(tokens.field)
+                            .stroke(Stroke::new(1.0, tokens.line));
+                            if ui.add(refresh_btn).clicked() {
+                                action.refresh = true;
+                                *settings_menu_open = false;
+                            }
+                            if is_authenticated {
+                                let out_btn = egui::Button::new(
+                                    RichText::new("Đăng xuất").size(12.5).color(tokens.now),
+                                )
+                                .fill(tokens.surface)
+                                .stroke(Stroke::new(1.0, tokens.line));
+                                if ui.add(out_btn).clicked() {
+                                    action.sign_out = true;
+                                    *settings_menu_open = false;
+                                }
+                            }
+                        });
                     });
             });
 

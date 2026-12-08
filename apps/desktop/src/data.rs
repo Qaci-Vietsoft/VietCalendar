@@ -1,6 +1,9 @@
-//! Read-only calendar data types and `CalendarSource` trait matching `docs/api-contract.yaml`.
+//! Calendar data types, `CalendarSource` trait, in-memory fixture, and `vietcal-client` backend.
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use crate::auth::format_client_error;
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
+use std::sync::mpsc;
+use tokio::runtime::Handle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectiveRole {
@@ -90,11 +93,273 @@ impl Occurrence {
 }
 
 /// Abstract read-only source of calendars and occurrences.
-///
-/// Milestone D1+ will provide a `crates/vietcal-client` + SQLite implementation.
 pub trait CalendarSource {
     fn list_calendars(&self) -> Vec<Calendar>;
     fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence>;
+    fn ensure_range(&mut self, _start: NaiveDate, _end: NaiveDate, _ctx: &egui::Context) {}
+    /// Drain any background fetch updates; returns `true` when the calendar list changed.
+    fn poll(&mut self) -> bool {
+        false
+    }
+    fn is_loading(&self) -> bool {
+        false
+    }
+    fn error(&self) -> Option<&str> {
+        None
+    }
+    fn refresh(&mut self, _ctx: &egui::Context) {}
+}
+
+enum ClientMsg {
+    Calendars(Result<Vec<Calendar>, String>),
+    Occurrences {
+        range: (NaiveDate, NaiveDate),
+        result: Result<Vec<Occurrence>, String>,
+    },
+}
+
+/// Live `vietcal-client` backed `CalendarSource`.
+pub struct VietCalClientSource {
+    client: vietcal_client::Client,
+    current_user_id: String,
+    rt: Handle,
+    calendars: Vec<Calendar>,
+    occurrences: Vec<Occurrence>,
+    loaded_range: Option<(NaiveDate, NaiveDate)>,
+    in_flight_range: Option<(NaiveDate, NaiveDate)>,
+    loading_calendars: bool,
+    loading_occurrences: bool,
+    error: Option<String>,
+    tx: mpsc::Sender<ClientMsg>,
+    rx: mpsc::Receiver<ClientMsg>,
+}
+
+impl VietCalClientSource {
+    pub fn new(
+        client: vietcal_client::Client,
+        current_user_id: String,
+        rt: Handle,
+        ctx: &egui::Context,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let mut src = Self {
+            client,
+            current_user_id,
+            rt,
+            calendars: Vec::new(),
+            occurrences: Vec::new(),
+            loaded_range: None,
+            in_flight_range: None,
+            loading_calendars: false,
+            loading_occurrences: false,
+            error: None,
+            tx,
+            rx,
+        };
+        src.fetch_calendars(ctx);
+        src
+    }
+
+    fn fetch_calendars(&mut self, ctx: &egui::Context) {
+        self.loading_calendars = true;
+        self.error = None;
+        let client = self.client.clone();
+        let user_id = self.current_user_id.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .calendars()
+                .await
+                .map(|cals| {
+                    cals.into_iter()
+                        .map(|c| map_calendar(c, &user_id))
+                        .collect()
+                })
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Calendars(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn fetch_occurrences(&mut self, start: NaiveDate, end: NaiveDate, ctx: &egui::Context) {
+        if self.calendars.is_empty() {
+            return;
+        }
+        self.loading_occurrences = true;
+        self.in_flight_range = Some((start, end));
+        self.error = None;
+
+        let client = self.client.clone();
+        let cal_ids: Vec<String> = self.calendars.iter().map(|c| c.id.clone()).collect();
+        let range = vietcal_client::Range {
+            start: format!("{start}T00:00:00+07:00"),
+            end: format!("{}T00:00:00+07:00", end + Duration::days(1)),
+        };
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .occurrences(&range, &cal_ids, None)
+                .await
+                .map(|occs| occs.into_iter().filter_map(map_occurrence).collect())
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Occurrences {
+                range: (start, end),
+                result: res,
+            });
+            ctx.request_repaint();
+        });
+    }
+}
+
+impl CalendarSource for VietCalClientSource {
+    fn list_calendars(&self) -> Vec<Calendar> {
+        self.calendars.clone()
+    }
+
+    fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence> {
+        self.occurrences
+            .iter()
+            .filter(|o| o.intersects_dates(start, end))
+            .cloned()
+            .collect()
+    }
+
+    fn ensure_range(&mut self, start: NaiveDate, end: NaiveDate, ctx: &egui::Context) {
+        if self.loading_calendars || self.calendars.is_empty() {
+            return;
+        }
+        let already_covered = self
+            .loaded_range
+            .is_some_and(|(ls, le)| ls <= start && le >= end);
+        let already_in_flight = self
+            .in_flight_range
+            .is_some_and(|(fs, fe)| fs <= start && fe >= end);
+        if !already_covered && !already_in_flight && self.error.is_none() {
+            self.fetch_occurrences(start, end, ctx);
+        }
+    }
+
+    fn poll(&mut self) -> bool {
+        let mut calendars_changed = false;
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                ClientMsg::Calendars(Ok(cals)) => {
+                    self.loading_calendars = false;
+                    self.calendars = cals;
+                    self.loaded_range = None;
+                    self.error = None;
+                    calendars_changed = true;
+                }
+                ClientMsg::Calendars(Err(err)) => {
+                    self.loading_calendars = false;
+                    self.error = Some(err);
+                }
+                ClientMsg::Occurrences { range, result } => {
+                    self.loading_occurrences = false;
+                    if self.in_flight_range == Some(range) {
+                        self.in_flight_range = None;
+                    }
+                    match result {
+                        Ok(occs) => {
+                            self.occurrences = occs;
+                            self.loaded_range = Some(range);
+                            self.error = None;
+                        }
+                        Err(err) => {
+                            self.error = Some(err);
+                        }
+                    }
+                }
+            }
+        }
+        calendars_changed
+    }
+
+    fn is_loading(&self) -> bool {
+        self.loading_calendars || self.loading_occurrences
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context) {
+        self.loaded_range = None;
+        self.in_flight_range = None;
+        self.error = None;
+        if self.calendars.is_empty() {
+            self.fetch_calendars(ctx);
+        }
+    }
+}
+
+fn map_calendar(c: vietcal_client::Calendar, current_user_id: &str) -> Calendar {
+    let is_mine = c.owner_id == current_user_id && c.resource_id.is_none();
+    Calendar {
+        id: c.id,
+        name: c.name,
+        color: c.color,
+        group: if is_mine {
+            CalendarGroup::Mine
+        } else {
+            CalendarGroup::Other
+        },
+        visible: c.resource_id.is_none(),
+        effective_role: match c.effective_role {
+            vietcal_client::Permission::None => EffectiveRole::None,
+            vietcal_client::Permission::Busy => EffectiveRole::Busy,
+            vietcal_client::Permission::Details => EffectiveRole::Details,
+            vietcal_client::Permission::Edit => EffectiveRole::Edit,
+            vietcal_client::Permission::Manage => EffectiveRole::Manage,
+        },
+    }
+}
+
+fn map_occurrence(o: vietcal_client::Occurrence) -> Option<Occurrence> {
+    let when = match o.when {
+        vietcal_client::When::AllDay(a) => {
+            let start_date = NaiveDate::parse_from_str(&a.start_date, "%Y-%m-%d").ok()?;
+            let end_date_exclusive = NaiveDate::parse_from_str(&a.end_date, "%Y-%m-%d").ok()?;
+            When::AllDay {
+                start_date,
+                end_date_exclusive,
+            }
+        }
+        vietcal_client::When::Timed(t) => {
+            let start = parse_api_datetime(&t.start)?;
+            let end = parse_api_datetime(&t.end)?;
+            When::Timed { start, end }
+        }
+    };
+    Some(Occurrence {
+        event_id: o.event_id,
+        instance_key: o.instance_key,
+        calendar_id: o.calendar_id,
+        title: o.title,
+        when,
+        kind: match o.kind {
+            vietcal_client::EventKind::Event => EventKind::Event,
+            vietcal_client::EventKind::Focus => EventKind::Focus,
+            vietcal_client::EventKind::OutOfOffice => EventKind::OutOfOffice,
+        },
+        busy: o.busy,
+        answer: match o.answer {
+            Some(vietcal_client::Answer::Yes) => AttendeeAnswer::Yes,
+            Some(vietcal_client::Answer::No) => AttendeeAnswer::No,
+            Some(vietcal_client::Answer::Maybe) => AttendeeAnswer::Maybe,
+            Some(vietcal_client::Answer::Pending) | None => AttendeeAnswer::Pending,
+        },
+        location: None,
+    })
+}
+
+fn parse_api_datetime(raw: &str) -> Option<NaiveDateTime> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return Some(dt.with_timezone(&Local).naive_local());
+    }
+    NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").ok()
 }
 
 /// In-memory fixture matching `docs/ui-v2/week.html` and `docs/ui-v2/month.html`.

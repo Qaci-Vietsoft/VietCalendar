@@ -1,0 +1,303 @@
+use chrono::{NaiveDate, NaiveTime};
+use egui_kittest::{Harness, kittest::Queryable};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use vietcalendar_desktop::VietCalendarApp;
+use vietcalendar_desktop::auth::{InMemoryTokenStore, TokenStore};
+
+async fn spawn_mock_server<F>(handler: F) -> String
+where
+    F: Fn(&str, &str) -> (u16, Vec<(&'static str, &'static str)>, String) + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let handler = Arc::new(handler);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                break;
+            };
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = socket.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+                let (status, extra_headers, body) = handler(method, path);
+                let reason = match status {
+                    200 => "OK",
+                    401 => "Unauthorized",
+                    _ => "Internal Server Error",
+                };
+                let mut resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for (k, v) in extra_headers {
+                    resp.push_str(&format!("{k}: {v}\r\n"));
+                }
+                resp.push_str("\r\n");
+                resp.push_str(&body);
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+fn run_until(harness: &mut Harness<'_, VietCalendarApp>, pred: impl Fn(&VietCalendarApp) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        harness.step();
+        if pred(harness.state()) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!(
+        "condition not met within timeout: signed_in={}, loading={}, cals={}, auth_err={:?}, src_err={:?}",
+        harness.state().is_signed_in(),
+        harness.state().is_loading(),
+        harness.state().calendar_count(),
+        harness.state().auth_error(),
+        harness.state().source_error(),
+    );
+}
+
+#[test]
+fn dev_login_loads_calendars_and_occurrences_from_mock_server() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server_url = rt.block_on(spawn_mock_server(|method, path| {
+        if method == "POST" && path == "/api/v1/auth/login" {
+            return (
+                200,
+                vec![("Set-Cookie", "vc_session=mock-vc-token; Path=/; HttpOnly")],
+                r#"{"id":"u1","name":"Nguyễn Minh An","email":"admin@vietcalendar.local","orgRole":"admin"}"#
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path == "/api/v1/calendars" {
+            return (
+                200,
+                vec![],
+                r##"[
+                    {"id":"c1","name":"Lịch cá nhân","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u1"},
+                    {"id":"c2","name":"Nhóm Sản phẩm","color":"#4b55b8","orgDefault":"details","effectiveRole":"edit","ownerId":"u2"}
+                ]"##
+                .to_string(),
+            );
+        }
+        if method == "GET" && path.starts_with("/api/v1/occurrences") {
+            return (
+                200,
+                vec![],
+                r#"[{
+                    "answer":"yes",
+                    "eventId":"e1",
+                    "instanceKey":"e1:2026-12-09",
+                    "calendarId":"c1",
+                    "title":"Họp giao ban trực tiếp",
+                    "when":{"start":"2026-12-09T09:00:00+07:00","end":"2026-12-09T10:00:00+07:00","timezone":"Asia/Ho_Chi_Minh"},
+                    "kind":"event",
+                    "busy":true
+                }]"#
+                .to_string(),
+            );
+        }
+        (404, vec![], r#"{"code":"not_found","message":"Not found"}"#.to_string())
+    }));
+
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let now_time = NaiveTime::from_hms_opt(10, 0, 0).unwrap();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                today,
+                now_time,
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "admin@vietcalendar.local".to_string();
+            app.login_password = "VietCalendarDemo".to_string();
+            app
+        });
+
+    // Wait for startup auth check to land on SignIn screen
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() == 2 && !s.is_loading()
+    });
+    assert!(harness.state().source_error().is_none());
+}
+
+#[test]
+fn server_error_shows_vietnamese_error_and_retry_recovers() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let cal_calls = Arc::new(AtomicUsize::new(0));
+    let cal_calls_clone = cal_calls.clone();
+
+    let server_url = rt.block_on(spawn_mock_server(move |method, path| {
+        if method == "POST" && path == "/api/v1/auth/login" {
+            return (
+                200,
+                vec![("Set-Cookie", "vc_session=mock-vc-token; Path=/; HttpOnly")],
+                r#"{"id":"u1","name":"An","email":"an@example.test","orgRole":"member"}"#
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path == "/api/v1/calendars" {
+            let n = cal_calls_clone.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return (
+                    500,
+                    vec![],
+                    r#"{"code":"internal","message":"Database offline"}"#.to_string(),
+                );
+            }
+            return (
+                200,
+                vec![],
+                r##"[{"id":"c1","name":"Lịch chính","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u1"}]"##
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path.starts_with("/api/v1/occurrences") {
+            return (200, vec![], "[]".to_string());
+        }
+        (404, vec![], "{}".to_string())
+    }));
+
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let now_time = NaiveTime::from_hms_opt(10, 0, 0).unwrap();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                today,
+                now_time,
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "an@example.test".to_string();
+            app.login_password = "pw".to_string();
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.source_error().is_some()
+    });
+    assert!(
+        harness
+            .state()
+            .source_error()
+            .unwrap()
+            .contains("Máy chủ trả về lỗi 500")
+    );
+
+    harness.get_by_label("Thử lại").click();
+    run_until(&mut harness, |s| {
+        s.calendar_count() == 1 && !s.is_loading() && s.source_error().is_none()
+    });
+}
+
+#[test]
+fn feco_exchange_and_keychain_store_work_against_mock_server() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let server_url = rt.block_on(spawn_mock_server(|method, path| {
+        if method == "POST" && path == "/api/v1/auth/feco/exchange" {
+            return (
+                200,
+                vec![],
+                r#"{"accessToken":"vc-session-from-feco","user":{"id":"u-feco","name":"Trần Bình","email":"binh@feco.vn","orgRole":"member"}}"#
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path == "/api/v1/calendars" {
+            return (
+                200,
+                vec![],
+                r##"[{"id":"c-feco","name":"Lịch F-Eco","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u-feco"}]"##
+                    .to_string(),
+            );
+        }
+        (404, vec![], "{}".to_string())
+    }));
+
+    let store = InMemoryTokenStore::default();
+    store.save_refresh_token("rt-feco-123");
+    assert_eq!(store.load_refresh_token().as_deref(), Some("rt-feco-123"));
+
+    rt.block_on(async {
+        let client = vietcal_client::Client::new(&server_url).unwrap();
+        let session = client
+            .exchange_feco("feco-access-xyz", false)
+            .await
+            .unwrap();
+        assert_eq!(session.user.name, "Trần Bình");
+        let authed = client.with_session(session.access_token);
+        let cals = authed.calendars().await.unwrap();
+        assert_eq!(cals.len(), 1);
+        assert_eq!(cals[0].name, "Lịch F-Eco");
+    });
+}
+
+#[test]
+#[ignore = "requires isolated local VietCalendar compose server (e.g. http://127.0.0.1:3161)"]
+fn live_e2e_week_view_screenshot() {
+    let server_url = std::env::var("VIETCALENDAR_E2E_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:3161".to_string());
+    let now = chrono::Local::now();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                now.date_naive(),
+                now.time(),
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "admin@vietcalendar.local".to_string();
+            app.login_password = "VietCalendarDemo".to_string();
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() > 0 && !s.is_loading()
+    });
+    assert!(harness.state().source_error().is_none());
+    harness.step();
+    harness.step();
+
+    let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
+    std::fs::create_dir_all(&out_dir).expect("create screenshots dir");
+    let img = harness.render().expect("render live week view");
+    img.save(out_dir.join("week-live.png"))
+        .expect("save week-live.png");
+}

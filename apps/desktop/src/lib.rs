@@ -1,4 +1,5 @@
 pub mod app;
+pub mod auth;
 pub mod data;
 pub mod fonts;
 pub mod icons;

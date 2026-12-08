@@ -9,8 +9,13 @@ rust-version.workspace = true
 chrono = "0.4"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "wgpu", "x11"] }
 egui = "0.37.0"
+fsdk = { path = "vendor/fsdk" }
+keyring = "4.2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+vietcal-client = { path = "../../crates/vietcal-client" }
 vietcal-core = { path = "../../crates/vietcal-core" }
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
