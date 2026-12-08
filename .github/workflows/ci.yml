@@ -19,7 +19,7 @@ permissions:
 jobs:
   changes:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vietcal]
     permissions:
       pull-requests: read
     outputs:
@@ -76,7 +76,7 @@ jobs:
   rust:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vietcal]
     services:
       postgres:
         image: postgres:17-alpine
@@ -85,7 +85,7 @@ jobs:
           POSTGRES_USER: vietcalendar
           POSTGRES_PASSWORD: vietcalendar
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U vietcalendar"
           --health-interval 2s
@@ -93,7 +93,6 @@ jobs:
           --health-retries 30
     env:
       RUSTUP_TOOLCHAIN: '1.95'
-      VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar
     defaults:
       run:
         working-directory: apps/api-rs
@@ -107,6 +106,8 @@ jobs:
       - run: cargo +1.95 fmt --check
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
+        env:
+          VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
 
   desktop:
     needs: changes
@@ -115,8 +116,8 @@ jobs:
       fail-fast: false
       matrix:
         # Verify macOS builds manually before releases.
-        os: ${{ fromJSON((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
+        runner: ${{ fromJSON((github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '[["self-hosted", "vietcal"], ["windows-latest"]]' || '[["self-hosted", "vietcal"]]') }}
+    runs-on: ${{ matrix.runner }}
     env:
       RUSTUP_TOOLCHAIN: '1.95'
     steps:
@@ -134,7 +135,7 @@ jobs:
   workspace:
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vietcal]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -169,25 +170,25 @@ jobs:
   compose:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.compose == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vietcal]
     env:
-      COMPOSE_PROJECT_NAME: vietcalendar-ci
+      COMPOSE_PROJECT_NAME: vc-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      POSTGRES_PORT: '0'
+      SMTP_PORT: '0'
+      MAILPIT_PORT: '0'
+      APP_PORT: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          load: true
-          tags: vietcalendar-ci-app:latest
-          cache-from: type=gha,scope=compose-app
-          cache-to: type=gha,scope=compose-app,mode=max
-      - run: docker compose up --no-build --wait
+      - run: docker compose up --build --wait
+      - name: Export Compose endpoints
+        run: |
+          echo "E2E_BASE_URL=http://$(docker compose port app 3000)" >> "$GITHUB_ENV"
+          echo "MAILPIT_URL=http://$(docker compose port mailpit 8025)" >> "$GITHUB_ENV"
       - name: Check the web page, API health and Mailpit
         run: |
-          curl --fail --silent --show-error http://127.0.0.1:3000/ | grep -F '<title>VietCalendar</title>'
-          curl --fail --silent --show-error http://127.0.0.1:3000/healthz | grep -Fx '{"ok":true}'
-          curl --fail --silent --show-error --retry 5 --retry-connrefused http://127.0.0.1:8025/ --output /dev/null
+          curl --fail --silent --show-error "$E2E_BASE_URL/" | grep -F '<title>VietCalendar</title>'
+          curl --fail --silent --show-error "$E2E_BASE_URL/healthz" | grep -Fx '{"ok":true}'
+          curl --fail --silent --show-error --retry 5 --retry-connrefused "$MAILPIT_URL/" --output /dev/null
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -198,22 +199,11 @@ jobs:
       - name: Verify backend review regressions
         run: python3 apps/api-rs/scripts/check-review.py
       - run: pnpm install --frozen-lockfile
-      - name: Get Playwright version
-        id: playwright
-        run: echo "version=$(pnpm --filter @vietcalendar/web exec playwright --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        id: browsers
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - run: pnpm --filter @vietcalendar/web exec playwright install-deps chromium webkit
-        if: steps.browsers.outputs.cache-hit == 'true'
-      - run: pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
-        if: steps.browsers.outputs.cache-hit != 'true'
+      - run: pnpm --filter @vietcalendar/web exec playwright install chromium webkit
       - name: Contract and Playwright against Compose
         run: |
           pnpm qa:contract
-          E2E_BASE_URL=http://127.0.0.1:3000 pnpm --filter @vietcalendar/web e2e
+          pnpm --filter @vietcalendar/web e2e
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -224,12 +214,12 @@ jobs:
         run: docker compose logs
       - name: Stop Compose
         if: always()
-        run: docker compose down
+        run: docker compose down -v --rmi local
 
   ci-ok:
     if: always()
     needs: [changes, workspace, rust, desktop, compose]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, vietcal]
     steps:
       - name: Check CI results
         env:
