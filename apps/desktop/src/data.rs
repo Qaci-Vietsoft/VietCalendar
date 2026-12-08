@@ -1,6 +1,7 @@
 //! Calendar data types, `CalendarSource` trait, in-memory fixture, and `vietcal-client` backend.
 
 use crate::auth::format_client_error;
+use crate::cache::{EventRevision, MutationKind, OfflineStore, QueuedMutation};
 use crate::people::{FollowedPerson, PersonAccess, PersonOverlay, subtract_intervals};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use std::collections::{HashMap, VecDeque};
@@ -311,6 +312,24 @@ pub trait CalendarSource {
         static EMPTY: std::sync::OnceLock<HashMap<String, ApiEvent>> = std::sync::OnceLock::new();
         EMPTY.get_or_init(HashMap::new)
     }
+
+    // D4: Offline cache, FIFO mutation queue, 409 conflict & version history
+    fn is_offline(&self) -> bool {
+        false
+    }
+    fn set_offline_simulated(&mut self, _offline: bool) {}
+    fn pending_mutations_count(&self) -> usize {
+        0
+    }
+    fn sync_pending(&mut self, _ctx: &egui::Context) {}
+    fn active_conflict(&self) -> Option<&QueuedMutation> {
+        None
+    }
+    fn resolve_conflict(&mut self, _keep_local: bool, _ctx: &egui::Context) {}
+    fn list_event_history(&self, _event_id: &str) -> Vec<EventRevision> {
+        Vec::new()
+    }
+    fn restore_event_revision(&mut self, _rev: &EventRevision, _ctx: &egui::Context) {}
 }
 
 pub struct DirectorySnapshot {
@@ -321,14 +340,32 @@ pub struct DirectorySnapshot {
     pub resources: Vec<Resource>,
 }
 
+#[derive(Debug, Clone)]
+pub enum ReplayFailure {
+    Conflict(String),
+    Transport(String),
+    Other(String),
+}
+
 enum ClientMsg {
-    Calendars(Result<Vec<Calendar>, String>),
+    Calendars(Result<(Vec<Calendar>, Vec<vietcal_client::Calendar>), String>),
     Occurrences {
         range: (NaiveDate, NaiveDate),
-        result: Result<Vec<Occurrence>, String>,
+        result: Result<(Vec<Occurrence>, Vec<vietcal_client::Occurrence>), String>,
     },
     FetchedEvent(Box<Result<ApiEvent, String>>),
     Mutated(Box<Result<MutationOutcome, String>>),
+    MutationTransportFailed {
+        kind: MutationKind,
+        event_id: Option<String>,
+        scope: Option<Scope>,
+        instance_key: Option<String>,
+        payload_json: String,
+    },
+    ReplayedMutation {
+        seq: i64,
+        result: Result<(), ReplayFailure>,
+    },
     Directory(Box<Result<DirectorySnapshot, String>>),
     SearchedPeople(Result<Vec<User>, String>),
     Attendees {
@@ -383,6 +420,12 @@ pub struct VietCalClientSource {
     suggestions_result: Option<Result<Vec<Range>, String>>,
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
+    // D4 offline SQLite cache, mutation queue & conflict
+    store: Option<OfflineStore>,
+    is_offline: bool,
+    simulated_offline: bool,
+    replaying_seq: Option<i64>,
+    active_conflict: Option<QueuedMutation>,
 }
 
 impl VietCalClientSource {
@@ -392,13 +435,42 @@ impl VietCalClientSource {
         rt: Handle,
         ctx: &egui::Context,
     ) -> Self {
+        Self::new_with_cache_dir(client, current_user_id, rt, ctx, None)
+    }
+
+    pub fn new_with_cache_dir(
+        client: vietcal_client::Client,
+        current_user_id: String,
+        rt: Handle,
+        ctx: &egui::Context,
+        cache_base_dir: Option<&std::path::Path>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
+        let store = OfflineStore::open_for_subject(cache_base_dir, &current_user_id).ok();
+        let cached_cals = store
+            .as_ref()
+            .map(|s| {
+                s.load_calendars()
+                    .into_iter()
+                    .map(|c| map_calendar(c, &current_user_id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let cached_occs = store
+            .as_ref()
+            .map(|s| {
+                s.load_occurrences()
+                    .into_iter()
+                    .filter_map(map_occurrence)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut src = Self {
             client,
             current_user_id,
             rt,
-            calendars: Vec::new(),
-            occurrences: Vec::new(),
+            calendars: cached_cals,
+            occurrences: cached_occs,
             events_cache: HashMap::new(),
             fetched_events: VecDeque::new(),
             mutations: VecDeque::new(),
@@ -424,6 +496,11 @@ impl VietCalClientSource {
             suggestions_result: None,
             ics_export_result: None,
             ics_import_result: None,
+            store,
+            is_offline: false,
+            simulated_offline: false,
+            replaying_seq: None,
+            active_conflict: None,
         };
         src.fetch_calendars(ctx);
         src.fetch_directory(ctx);
@@ -455,6 +532,10 @@ impl VietCalClientSource {
     }
 
     fn fetch_calendars(&mut self, ctx: &egui::Context) {
+        if self.simulated_offline {
+            self.is_offline = true;
+            return;
+        }
         self.loading_calendars = true;
         self.error = None;
         let client = self.client.clone();
@@ -465,10 +546,13 @@ impl VietCalClientSource {
             let res = client
                 .calendars()
                 .await
-                .map(|cals| {
-                    cals.into_iter()
+                .map(|raw| {
+                    let mapped = raw
+                        .iter()
+                        .cloned()
                         .map(|c| map_calendar(c, &user_id))
-                        .collect()
+                        .collect();
+                    (mapped, raw)
                 })
                 .map_err(format_client_error);
             let _ = tx.send(ClientMsg::Calendars(res));
@@ -477,7 +561,7 @@ impl VietCalClientSource {
     }
 
     fn fetch_occurrences(&mut self, start: NaiveDate, end: NaiveDate, ctx: &egui::Context) {
-        if self.calendars.is_empty() {
+        if self.calendars.is_empty() || self.simulated_offline {
             return;
         }
         self.loading_occurrences = true;
@@ -496,11 +580,142 @@ impl VietCalClientSource {
             let res = client
                 .occurrences(&range, &cal_ids, None)
                 .await
-                .map(|occs| occs.into_iter().filter_map(map_occurrence).collect())
+                .map(|raw| {
+                    let mapped = raw.iter().cloned().filter_map(map_occurrence).collect();
+                    (mapped, raw)
+                })
                 .map_err(format_client_error);
             let _ = tx.send(ClientMsg::Occurrences {
                 range: (start, end),
                 result: res,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn apply_local_create(&mut self, input: &EventInput) -> ApiEvent {
+        let local_id = format!(
+            "offline-{}-{}",
+            self.occurrences.len() + 1,
+            input.title.len()
+        );
+        let ev = ApiEvent {
+            id: local_id.clone(),
+            calendar_id: input.calendar_id.clone(),
+            title: input.title.clone(),
+            when: input.when.clone(),
+            kind: input.kind,
+            busy: input.busy,
+            guests: input.guests.clone(),
+            resource_ids: input.resource_ids.clone(),
+            reminders: input.reminders.clone(),
+            repeat: input.repeat.clone(),
+            description: input.description.clone(),
+            location: input.location.clone(),
+        };
+        self.events_cache.insert(local_id.clone(), ev.clone());
+        if let Some(occ) = event_to_occurrence(&ev, &format!("{local_id}:offline")) {
+            self.occurrences.push(occ);
+        }
+        if let Some(store) = &self.store {
+            let _ = store.save_event(&ev);
+            let _ = store.record_history(&ev.id, &now_label(), "Tạo ngoại tuyến", &ev);
+        }
+        ev
+    }
+
+    fn apply_local_update(&mut self, event_id: &str, input: &EventInput) -> ApiEvent {
+        let updated = ApiEvent {
+            id: event_id.to_string(),
+            calendar_id: input.calendar_id.clone(),
+            title: input.title.clone(),
+            when: input.when.clone(),
+            kind: input.kind,
+            busy: input.busy,
+            guests: input.guests.clone(),
+            resource_ids: input.resource_ids.clone(),
+            reminders: input.reminders.clone(),
+            repeat: input.repeat.clone(),
+            description: input.description.clone(),
+            location: input.location.clone(),
+        };
+        self.events_cache
+            .insert(event_id.to_string(), updated.clone());
+        for occ in &mut self.occurrences {
+            if occ.event_id == event_id {
+                occ.title = updated.title.clone();
+                occ.calendar_id = updated.calendar_id.clone();
+                occ.location = updated.location.clone();
+                if let Some(new_occ) = event_to_occurrence(&updated, &occ.instance_key) {
+                    occ.when = new_occ.when;
+                }
+            }
+        }
+        if let Some(store) = &self.store {
+            let _ = store.save_event(&updated);
+            let _ = store.record_history(event_id, &now_label(), "Cập nhật ngoại tuyến", &updated);
+        }
+        updated
+    }
+
+    fn spawn_replay(&mut self, item: QueuedMutation, ctx: &egui::Context) {
+        self.replaying_seq = Some(item.seq);
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res: Result<(), vietcal_client::Error> = match item.kind {
+                MutationKind::Create => {
+                    match serde_json::from_str::<EventInput>(&item.payload_json) {
+                        Ok(input) => client.create_event(&input).await.map(|_| ()),
+                        Err(_) => Ok(()),
+                    }
+                }
+                MutationKind::Update => {
+                    match (
+                        item.event_id.as_deref(),
+                        serde_json::from_str::<EventInput>(&item.payload_json),
+                    ) {
+                        (Some(id), Ok(input)) => client
+                            .update_event(
+                                id,
+                                item.scope.unwrap_or(Scope::All),
+                                item.instance_key.as_deref(),
+                                &input,
+                            )
+                            .await
+                            .map(|_| ()),
+                        _ => Ok(()),
+                    }
+                }
+                MutationKind::Delete => match item.event_id.as_deref() {
+                    Some(id) => {
+                        client
+                            .delete_event(
+                                id,
+                                item.scope.unwrap_or(Scope::All),
+                                item.instance_key.as_deref(),
+                            )
+                            .await
+                    }
+                    None => Ok(()),
+                },
+            };
+            let mapped = res.map_err(|err| match &err {
+                vietcal_client::Error::Http { status, .. } if status.as_u16() == 409 => {
+                    ReplayFailure::Conflict(
+                        "Sự kiện đã bị thay đổi trên máy chủ trong lúc bạn ngoại tuyến (HTTP 409)."
+                            .to_string(),
+                    )
+                }
+                vietcal_client::Error::Transport(_) => {
+                    ReplayFailure::Transport(format_client_error(err))
+                }
+                _ => ReplayFailure::Other(format_client_error(err)),
+            });
+            let _ = tx.send(ClientMsg::ReplayedMutation {
+                seq: item.seq,
+                result: mapped,
             });
             ctx.request_repaint();
         });
@@ -539,15 +754,20 @@ impl CalendarSource for VietCalClientSource {
         let mut calendars_changed = false;
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                ClientMsg::Calendars(Ok(cals)) => {
+                ClientMsg::Calendars(Ok((cals, raw))) => {
                     self.loading_calendars = false;
+                    self.is_offline = false;
                     self.calendars = cals;
                     self.loaded_range = None;
                     self.error = None;
+                    if let Some(store) = &mut self.store {
+                        let _ = store.save_calendars(&raw);
+                    }
                     calendars_changed = true;
                 }
                 ClientMsg::Calendars(Err(err)) => {
                     self.loading_calendars = false;
+                    self.is_offline = true;
                     self.error = Some(err);
                 }
                 ClientMsg::Occurrences { range, result } => {
@@ -556,12 +776,17 @@ impl CalendarSource for VietCalClientSource {
                         self.in_flight_range = None;
                     }
                     match result {
-                        Ok(occs) => {
+                        Ok((occs, raw)) => {
+                            self.is_offline = false;
                             self.occurrences = occs;
                             self.loaded_range = Some(range);
                             self.error = None;
+                            if let Some(store) = &mut self.store {
+                                let _ = store.replace_occurrences(&raw);
+                            }
                         }
                         Err(err) => {
+                            self.is_offline = true;
                             self.error = Some(err);
                         }
                     }
@@ -569,6 +794,9 @@ impl CalendarSource for VietCalClientSource {
                 ClientMsg::FetchedEvent(res) => match *res {
                     Ok(ev) => {
                         self.events_cache.insert(ev.id.clone(), ev.clone());
+                        if let Some(store) = &self.store {
+                            let _ = store.save_event(&ev);
+                        }
                         self.fetched_events.push_back(ev);
                     }
                     Err(err) => {
@@ -578,14 +806,29 @@ impl CalendarSource for VietCalClientSource {
                 ClientMsg::Mutated(res) => match *res {
                     Ok(outcome) => {
                         self.mutating = false;
+                        self.is_offline = false;
                         self.error = None;
                         match &outcome {
                             MutationOutcome::Created(ev) => {
                                 self.events_cache.insert(ev.id.clone(), (**ev).clone());
+                                if let Some(store) = &self.store {
+                                    let _ = store.save_event(ev);
+                                    let _ =
+                                        store.record_history(&ev.id, &now_label(), "Tạo mới", ev);
+                                }
                             }
                             MutationOutcome::Updated { current, .. } => {
                                 self.events_cache
                                     .insert(current.id.clone(), (**current).clone());
+                                if let Some(store) = &self.store {
+                                    let _ = store.save_event(current);
+                                    let _ = store.record_history(
+                                        &current.id,
+                                        &now_label(),
+                                        "Cập nhật",
+                                        current,
+                                    );
+                                }
                             }
                             MutationOutcome::Deleted {
                                 scope: Scope::All,
@@ -606,6 +849,107 @@ impl CalendarSource for VietCalClientSource {
                         self.error = Some(err);
                     }
                 },
+                ClientMsg::MutationTransportFailed {
+                    kind,
+                    event_id,
+                    scope,
+                    instance_key,
+                    payload_json,
+                } => {
+                    self.mutating = false;
+                    self.is_offline = true;
+                    self.error = None;
+                    let ts = now_label();
+                    match kind {
+                        MutationKind::Create => {
+                            if let Ok(input) = serde_json::from_str::<EventInput>(&payload_json) {
+                                if let Some(store) = &self.store {
+                                    let _ = store.enqueue_create(&input, &ts);
+                                }
+                                let ev = self.apply_local_create(&input);
+                                self.mutations
+                                    .push_back(MutationOutcome::Created(Box::new(ev)));
+                            }
+                        }
+                        MutationKind::Update => {
+                            if let (Some(id), Ok(input)) = (
+                                event_id.as_deref(),
+                                serde_json::from_str::<EventInput>(&payload_json),
+                            ) {
+                                if let Some(store) = &self.store {
+                                    let _ = store.enqueue_update(
+                                        id,
+                                        scope.unwrap_or(Scope::All),
+                                        instance_key.as_deref(),
+                                        &input,
+                                        &ts,
+                                    );
+                                }
+                                let prev = self.events_cache.get(id).cloned();
+                                let cur = self.apply_local_update(id, &input);
+                                self.mutations.push_back(MutationOutcome::Updated {
+                                    scope: scope.unwrap_or(Scope::All),
+                                    previous: prev.map(Box::new),
+                                    current: Box::new(cur),
+                                });
+                            }
+                        }
+                        MutationKind::Delete => {
+                            if let Some(id) = event_id.as_deref() {
+                                let sc = scope.unwrap_or(Scope::All);
+                                if let Some(store) = &self.store {
+                                    let _ =
+                                        store.enqueue_delete(id, sc, instance_key.as_deref(), &ts);
+                                }
+                                self.occurrences.retain(|o| {
+                                    o.event_id != id
+                                        || (sc == Scope::This
+                                            && instance_key
+                                                .as_deref()
+                                                .is_some_and(|k| o.instance_key != k))
+                                });
+                                let prev = self.events_cache.get(id).cloned();
+                                self.mutations.push_back(MutationOutcome::Deleted {
+                                    scope: sc,
+                                    event_id: id.to_string(),
+                                    previous: prev.map(Box::new),
+                                });
+                            }
+                        }
+                    }
+                }
+                ClientMsg::ReplayedMutation { seq, result } => {
+                    self.replaying_seq = None;
+                    match result {
+                        Ok(()) => {
+                            self.is_offline = false;
+                            if let Some(store) = &self.store {
+                                let _ = store.remove_mutation(seq);
+                            }
+                            self.loaded_range = None;
+                            self.in_flight_range = None;
+                        }
+                        Err(ReplayFailure::Conflict(_msg)) => {
+                            self.is_offline = false;
+                            if let Some(store) = &self.store {
+                                self.active_conflict = store
+                                    .list_pending_mutations()
+                                    .into_iter()
+                                    .find(|m| m.seq == seq);
+                            }
+                        }
+                        Err(ReplayFailure::Transport(err)) => {
+                            self.is_offline = true;
+                            self.error = Some(err);
+                        }
+                        Err(ReplayFailure::Other(err)) => {
+                            if let Some(store) = &self.store {
+                                let _ = store.remove_mutation(seq);
+                            }
+                            self.error = Some(err);
+                        }
+                    }
+                }
                 ClientMsg::Directory(res) => {
                     if let Ok(snap) = *res {
                         self.people = snap.people;
@@ -703,18 +1047,40 @@ impl CalendarSource for VietCalClientSource {
     }
 
     fn create_event(&mut self, input: EventInput, ctx: &egui::Context) {
+        if self.simulated_offline || self.is_offline {
+            if let Some(store) = &self.store {
+                let _ = store.enqueue_create(&input, &now_label());
+            }
+            let ev = self.apply_local_create(&input);
+            self.mutations
+                .push_back(MutationOutcome::Created(Box::new(ev)));
+            return;
+        }
         self.mutating = true;
         self.error = None;
         let client = self.client.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = client
-                .create_event(&input)
-                .await
-                .map(|ev| MutationOutcome::Created(Box::new(ev)))
-                .map_err(format_client_error);
-            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            match client.create_event(&input).await {
+                Ok(ev) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Ok(MutationOutcome::Created(
+                        Box::new(ev),
+                    )))));
+                }
+                Err(vietcal_client::Error::Transport(_)) => {
+                    let _ = tx.send(ClientMsg::MutationTransportFailed {
+                        kind: MutationKind::Create,
+                        event_id: None,
+                        scope: None,
+                        instance_key: None,
+                        payload_json: serde_json::to_string(&input).unwrap_or_default(),
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Err(format_client_error(err)))));
+                }
+            }
             ctx.request_repaint();
         });
     }
@@ -728,6 +1094,19 @@ impl CalendarSource for VietCalClientSource {
         previous: Option<ApiEvent>,
         ctx: &egui::Context,
     ) {
+        if self.simulated_offline || self.is_offline {
+            if let Some(store) = &self.store {
+                let _ = store.enqueue_update(event_id, scope, instance_key, &input, &now_label());
+            }
+            let prev = previous.or_else(|| self.events_cache.get(event_id).cloned());
+            let cur = self.apply_local_update(event_id, &input);
+            self.mutations.push_back(MutationOutcome::Updated {
+                scope,
+                previous: prev.map(Box::new),
+                current: Box::new(cur),
+            });
+            return;
+        }
         self.mutating = true;
         self.error = None;
         let client = self.client.clone();
@@ -736,16 +1115,30 @@ impl CalendarSource for VietCalClientSource {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = client
+            match client
                 .update_event(&event_id, scope, instance_key.as_deref(), &input)
                 .await
-                .map(|current| MutationOutcome::Updated {
-                    scope,
-                    previous: previous.map(Box::new),
-                    current: Box::new(current),
-                })
-                .map_err(format_client_error);
-            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            {
+                Ok(current) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Ok(MutationOutcome::Updated {
+                        scope,
+                        previous: previous.map(Box::new),
+                        current: Box::new(current),
+                    }))));
+                }
+                Err(vietcal_client::Error::Transport(_)) => {
+                    let _ = tx.send(ClientMsg::MutationTransportFailed {
+                        kind: MutationKind::Update,
+                        event_id: Some(event_id),
+                        scope: Some(scope),
+                        instance_key,
+                        payload_json: serde_json::to_string(&input).unwrap_or_default(),
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Err(format_client_error(err)))));
+                }
+            }
             ctx.request_repaint();
         });
     }
@@ -758,6 +1151,22 @@ impl CalendarSource for VietCalClientSource {
         previous: Option<ApiEvent>,
         ctx: &egui::Context,
     ) {
+        if self.simulated_offline || self.is_offline {
+            if let Some(store) = &self.store {
+                let _ = store.enqueue_delete(event_id, scope, instance_key, &now_label());
+            }
+            self.occurrences.retain(|o| {
+                o.event_id != event_id
+                    || (scope == Scope::This && instance_key.is_some_and(|k| o.instance_key != k))
+            });
+            let prev = previous.or_else(|| self.events_cache.get(event_id).cloned());
+            self.mutations.push_back(MutationOutcome::Deleted {
+                scope,
+                event_id: event_id.to_string(),
+                previous: prev.map(Box::new),
+            });
+            return;
+        }
         self.mutating = true;
         self.error = None;
         let client = self.client.clone();
@@ -766,16 +1175,30 @@ impl CalendarSource for VietCalClientSource {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = client
+            match client
                 .delete_event(&event_id, scope, instance_key.as_deref())
                 .await
-                .map(|()| MutationOutcome::Deleted {
-                    scope,
-                    event_id,
-                    previous: previous.map(Box::new),
-                })
-                .map_err(format_client_error);
-            let _ = tx.send(ClientMsg::Mutated(Box::new(res)));
+            {
+                Ok(()) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Ok(MutationOutcome::Deleted {
+                        scope,
+                        event_id,
+                        previous: previous.map(Box::new),
+                    }))));
+                }
+                Err(vietcal_client::Error::Transport(_)) => {
+                    let _ = tx.send(ClientMsg::MutationTransportFailed {
+                        kind: MutationKind::Delete,
+                        event_id: Some(event_id),
+                        scope: Some(scope),
+                        instance_key,
+                        payload_json: "{}".to_string(),
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(ClientMsg::Mutated(Box::new(Err(format_client_error(err)))));
+                }
+            }
             ctx.request_repaint();
         });
     }
@@ -1117,6 +1540,64 @@ impl CalendarSource for VietCalClientSource {
     fn events_cache(&self) -> &HashMap<String, ApiEvent> {
         &self.events_cache
     }
+
+    fn is_offline(&self) -> bool {
+        self.is_offline || self.simulated_offline
+    }
+    fn set_offline_simulated(&mut self, offline: bool) {
+        self.simulated_offline = offline;
+        if !offline {
+            self.is_offline = false;
+        }
+    }
+    fn pending_mutations_count(&self) -> usize {
+        self.store.as_ref().map(|s| s.pending_count()).unwrap_or(0)
+    }
+    fn sync_pending(&mut self, ctx: &egui::Context) {
+        if self.simulated_offline || self.replaying_seq.is_some() || self.active_conflict.is_some()
+        {
+            return;
+        }
+        if let Some(next) = self
+            .store
+            .as_ref()
+            .and_then(|s| s.list_pending_mutations().into_iter().next())
+        {
+            self.spawn_replay(next, ctx);
+        }
+    }
+    fn active_conflict(&self) -> Option<&QueuedMutation> {
+        self.active_conflict.as_ref()
+    }
+    fn resolve_conflict(&mut self, keep_local: bool, ctx: &egui::Context) {
+        let Some(conflict) = self.active_conflict.take() else {
+            return;
+        };
+        if keep_local {
+            // Replay again (caller/server accepts overwrite or creates new copy)
+            self.spawn_replay(conflict, ctx);
+        } else {
+            if let Some(store) = &self.store {
+                let _ = store.remove_mutation(conflict.seq);
+            }
+            self.refresh(ctx);
+        }
+    }
+    fn list_event_history(&self, event_id: &str) -> Vec<EventRevision> {
+        self.store
+            .as_ref()
+            .map(|s| s.list_history(event_id))
+            .unwrap_or_default()
+    }
+    fn restore_event_revision(&mut self, rev: &EventRevision, ctx: &egui::Context) {
+        let input = event_to_input(&rev.event);
+        let prev = self.events_cache.get(&rev.event_id).cloned();
+        self.update_event(&rev.event_id, Scope::All, None, input, prev, ctx);
+    }
+}
+
+fn now_label() -> String {
+    Local::now().format("%d/%m/%Y %H:%M").to_string()
 }
 
 fn map_calendar(c: vietcal_client::Calendar, current_user_id: &str) -> Calendar {
@@ -1210,6 +1691,7 @@ pub struct InMemoryFixtureSource {
     suggestions_result: Option<Result<Vec<Range>, String>>,
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
+    store: Option<OfflineStore>,
 }
 
 impl InMemoryFixtureSource {
@@ -1455,6 +1937,7 @@ impl InMemoryFixtureSource {
             suggestions_result: None,
             ics_export_result: None,
             ics_import_result: None,
+            store: OfflineStore::open_in_memory().ok(),
         }
     }
 
@@ -1888,7 +2371,10 @@ impl CalendarSource for InMemoryFixtureSource {
         if let Some(occ) = event_to_occurrence(&ev, &id) {
             self.occurrences.push(occ);
         }
-        self.events.insert(id, ev.clone());
+        self.events.insert(id.clone(), ev.clone());
+        if let Some(store) = &self.store {
+            let _ = store.record_history(&id, "Hiện tại", "Tạo mới", &ev);
+        }
         self.mutations
             .push_back(MutationOutcome::Created(Box::new(ev)));
     }
@@ -1903,6 +2389,12 @@ impl CalendarSource for InMemoryFixtureSource {
         _ctx: &egui::Context,
     ) {
         let prev = previous.or_else(|| self.events.get(event_id).cloned());
+        if let Some(store) = &self.store
+            && let Some(p) = &prev
+            && store.list_history(event_id).is_empty()
+        {
+            let _ = store.record_history(event_id, "Bản gốc", "Trước chỉnh sửa", p);
+        }
         let updated = ApiEvent {
             id: event_id.to_string(),
             calendar_id: input.calendar_id,
@@ -1918,6 +2410,9 @@ impl CalendarSource for InMemoryFixtureSource {
             location: input.location,
         };
         self.events.insert(event_id.to_string(), updated.clone());
+        if let Some(store) = &self.store {
+            let _ = store.record_history(event_id, "Cập nhật", "Chỉnh sửa", &updated);
+        }
 
         let target_date = instance_key
             .and_then(|k| k.rsplit(':').next())
@@ -2268,6 +2763,17 @@ impl CalendarSource for InMemoryFixtureSource {
     }
     fn events_cache(&self) -> &HashMap<String, ApiEvent> {
         &self.events
+    }
+    fn list_event_history(&self, event_id: &str) -> Vec<EventRevision> {
+        self.store
+            .as_ref()
+            .map(|s| s.list_history(event_id))
+            .unwrap_or_default()
+    }
+    fn restore_event_revision(&mut self, rev: &EventRevision, ctx: &egui::Context) {
+        let input = event_to_input(&rev.event);
+        let prev = self.events.get(&rev.event_id).cloned();
+        self.update_event(&rev.event_id, Scope::All, None, input, prev, ctx);
     }
 }
 

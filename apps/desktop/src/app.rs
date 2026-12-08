@@ -2,6 +2,7 @@ use crate::auth::{
     AuthEvent, AuthSession, KeyringTokenStore, TokenStore, default_server_url, has_feco_oidc_env,
     spawn_dev_login, spawn_feco_pkce_login, spawn_startup_auth,
 };
+use crate::cache::wipe_account_cache;
 use crate::data::{
     AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, InMemoryFixtureSource,
     MutationOutcome, Occurrence, VietCalClientSource, When, event_to_input, format_local_rfc3339,
@@ -16,7 +17,10 @@ use crate::views::month::show_month_view;
 use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, show_time_grid};
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
-use crate::widgets::d3::{BellPanelAction, IcsDialogState, show_bell_panel, show_ics_dialog};
+use crate::widgets::d3::{
+    BellPanelAction, ConflictAction, HistoryAction, HistoryDialogState, IcsDialogState,
+    show_bell_panel, show_conflict_dialog, show_history_dialog, show_ics_dialog,
+};
 use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
 use crate::widgets::help::{
     ManualState, TourAnchors, TourState, load_tour_seen, save_tour_seen, show_manual_window,
@@ -139,6 +143,47 @@ pub struct VietCalendarApp {
     people_debounce_until: Option<std::time::Instant>,
     last_overlay_key: String,
     is_live_mode: bool,
+
+    // D4 offline history & deep links
+    pub history_dialog: HistoryDialogState,
+    pub pending_deep_link: Option<DeepLinkTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeepLinkTarget {
+    pub event_id: String,
+    pub instance_key: Option<String>,
+}
+
+pub fn parse_deep_link(uri: &str) -> Option<DeepLinkTarget> {
+    let rest = uri.trim().strip_prefix("vietcalendar://")?;
+    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let event_id = match segments.as_slice() {
+        ["event", id] | ["events", id] if !id.is_empty() => (*id).to_string(),
+        _ => return None,
+    };
+    let instance_key = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == "instanceKey" || *k == "instance_key")
+        .map(|(_, v)| v.to_string())
+        .filter(|v| !v.is_empty());
+    Some(DeepLinkTarget {
+        event_id,
+        instance_key,
+    })
+}
+
+fn startup_deep_link() -> Option<DeepLinkTarget> {
+    if let Ok(raw) = std::env::var("VIETCALENDAR_DEEP_LINK")
+        && let Some(target) = parse_deep_link(&raw)
+    {
+        return Some(target);
+    }
+    std::env::args()
+        .skip(1)
+        .find_map(|arg| parse_deep_link(&arg))
 }
 
 impl Default for VietCalendarApp {
@@ -213,6 +258,8 @@ impl VietCalendarApp {
             people_debounce_until: None,
             last_overlay_key: String::new(),
             is_live_mode: false,
+            history_dialog: HistoryDialogState::default(),
+            pending_deep_link: None,
         }
     }
 
@@ -291,7 +338,26 @@ impl VietCalendarApp {
             people_debounce_until: None,
             last_overlay_key: String::new(),
             is_live_mode: true,
+            history_dialog: HistoryDialogState::default(),
+            pending_deep_link: startup_deep_link(),
         }
+    }
+
+    pub fn open_deep_link(&mut self, uri: &str) -> bool {
+        if let Some(target) = parse_deep_link(uri) {
+            self.pending_deep_link = Some(target);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn set_offline_simulated(&mut self, offline: bool) {
+        self.source.set_offline_simulated(offline);
+    }
+
+    pub fn pending_mutations_count(&self) -> usize {
+        self.source.pending_mutations_count()
     }
 
     pub fn is_signed_in(&self) -> bool {
@@ -643,7 +709,7 @@ impl VietCalendarApp {
                             ctx,
                         ));
                     }
-                    self.calendars.clear();
+                    self.calendars = self.source.list_calendars();
                     self.session = Some(session);
                 }
                 AuthEvent::Failed(msg) => {
@@ -655,6 +721,9 @@ impl VietCalendarApp {
     }
 
     fn sign_out(&mut self) {
+        if let Some(session) = &self.session {
+            wipe_account_cache(None, &session.user.id);
+        }
         self.token_store.clear_refresh_token();
         self.session = None;
         self.calendars.clear();
@@ -903,6 +972,39 @@ impl eframe::App for VietCalendarApp {
         let (vis_start, vis_end) = self.visible_range();
         self.source.ensure_range(vis_start, vis_end, &ctx);
 
+        // Replay pending offline mutations FIFO when online
+        if !self.source.is_offline() && self.source.pending_mutations_count() > 0 {
+            self.source.sync_pending(&ctx);
+        }
+
+        // Handle pending vietcalendar:// deep link once signed in
+        if let Some(target) = self.pending_deep_link.clone()
+            && let Some(occ) = self
+                .source
+                .all_occurrences()
+                .iter()
+                .find(|o| {
+                    o.event_id == target.event_id
+                        && target
+                            .instance_key
+                            .as_deref()
+                            .is_none_or(|k| o.instance_key == k)
+                })
+                .cloned()
+        {
+            self.pending_deep_link = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            let target_date = match &occ.when {
+                When::AllDay { start_date, .. } => *start_date,
+                When::Timed { start, .. } => start.date(),
+            };
+            self.anchor_date = target_date;
+            self.mini_month_date = target_date;
+            let center = ctx.content_rect().center();
+            self.open_event_popover(occ, Rect::from_center_size(center, vec2(40.0, 24.0)), &ctx);
+        }
+
         // Local alarm scheduler & notification click-to-focus
         if self.is_live_mode {
             self.alarm_manager.check_and_fire(
@@ -1133,6 +1235,31 @@ impl eframe::App for VietCalendarApp {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(tokens.surface))
             .show(ui, |ui| {
+                // Offline / pending sync banner
+                let pending_count = self.source.pending_mutations_count();
+                if self.source.is_offline() || pending_count > 0 {
+                    Frame::new()
+                        .fill(tokens.field)
+                        .stroke(Stroke::new(1.0, tokens.line))
+                        .inner_margin(Margin::symmetric(12, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let msg = if self.source.is_offline() && pending_count > 0 {
+                                    format!("Ngoại tuyến · {pending_count} thay đổi chờ đồng bộ")
+                                } else if self.source.is_offline() {
+                                    "Chế độ ngoại tuyến (đang dùng bộ nhớ đệm cục bộ)".to_string()
+                                } else {
+                                    format!("Đang có {pending_count} thay đổi chờ đồng bộ")
+                                };
+                                ui.label(RichText::new(msg).size(12.5).color(tokens.ink));
+                                if !self.source.is_offline() && ui.button("Đồng bộ ngay").clicked()
+                                {
+                                    self.source.sync_pending(&ctx);
+                                }
+                            });
+                        });
+                }
+
                 // Loading / Error states in Vietnamese
                 if let Some(err) = self.source.error().map(str::to_string) {
                     Frame::new()
@@ -1415,6 +1542,13 @@ impl eframe::App for VietCalendarApp {
                         );
                     }
                 }
+                EventPopoverAction::History => {
+                    self.history_dialog = HistoryDialogState {
+                        open: true,
+                        event_id: pop.occ.event_id.clone(),
+                        event_title: pop.occ.title.clone(),
+                    };
+                }
                 EventPopoverAction::Close => {}
             }
         }
@@ -1499,6 +1633,45 @@ impl eframe::App for VietCalendarApp {
                     }
                 }
                 EventEditorAction::Cancel => {}
+            }
+        }
+
+        // D4: Local event version history viewer & restore
+        if self.history_dialog.open {
+            let revisions = self
+                .source
+                .list_event_history(&self.history_dialog.event_id);
+            match show_history_dialog(&ctx, &tokens, &self.history_dialog, &revisions) {
+                HistoryAction::None => {}
+                HistoryAction::Restore(rev) => {
+                    self.source.restore_event_revision(&rev, &ctx);
+                    self.history_dialog.open = false;
+                    self.status_hint =
+                        Some(format!("Đã khôi phục phiên bản \"{}\".", rev.event.title));
+                }
+                HistoryAction::Close => {
+                    self.history_dialog.open = false;
+                }
+            }
+        }
+
+        // D4: 409 Conflict resolution dialog
+        if let Some(conflict) = self.source.active_conflict().cloned() {
+            match show_conflict_dialog(&ctx, &tokens, &conflict) {
+                ConflictAction::None => {}
+                ConflictAction::KeepLocal => {
+                    self.source.resolve_conflict(true, &ctx);
+                }
+                ConflictAction::UseServer => {
+                    self.source.resolve_conflict(false, &ctx);
+                }
+                ConflictAction::OpenHistory(ev_id) => {
+                    self.history_dialog = HistoryDialogState {
+                        open: true,
+                        event_id: ev_id,
+                        event_title: "Phiên bản cục bộ".to_string(),
+                    };
+                }
             }
         }
 

@@ -1,6 +1,6 @@
-# Desktop Handoff (D1 + D2 + D3 -> D4)
+# Desktop Handoff (D1–D4 Complete)
 
-Milestones D1, D2, and D3 (`add-egui-desktop-client` + `add-device-notifications`) are complete in `apps/desktop`. This note covers the crate layout, data/auth flow, UI parity, tests, local E2E setup, IME notes, and D4 next steps.
+Milestones D1, D2, D3, and D4 (`add-egui-desktop-client` + `add-device-notifications`) are complete in `apps/desktop`. This note covers the crate layout, data/auth/offline flow, UI parity, tests, packaging, and local E2E setup.
 
 ## 1. Crate & Module Layout (`apps/desktop`)
 
@@ -8,7 +8,8 @@ Milestones D1, D2, and D3 (`add-egui-desktop-client` + `add-device-notifications
 - `src/lib.rs`: Exports modules for binary and integration tests.
 - `src/app.rs`: `VietCalendarApp` state, `tokio` multi-thread runtime owner, `AuthUiState`, keyboard shortcuts (`c, t, n/p, j/k, d/w/m/y/a, /, Esc, ?, L`, `Ctrl/Cmd+Z`), undo stack + `"Hoàn tác"` snackbar, header/sidebar/canvas/popover/editor orchestration.
 - `src/auth.rs`: Startup auth (`FECO_LAUNCH_CODE` -> keychain refresh token -> Sign-in UI), browser PKCE (`fsdk::login_with_browser`), dev email/password fallback (`Client::login`), `TokenStore` trait (`KeyringTokenStore` via `keyring` crate, `InMemoryTokenStore` for tests).
-- `src/data.rs`: `CalendarSource` trait (read + `create_event`, `fetch_event`, `update_event`, `delete_event` with `Scope::This`/`Following`/`All` and `MutationOutcome` for undo), `VietCalClientSource`, `InMemoryFixtureSource`.
+- `src/cache.rs`: Per-account SQLite `OfflineStore` under `FECO_APP_DATA_DIR/accounts/<fnv1a-hash>/cache.db` (fallback to OS data dir), wiped on logout; caches calendars/occurrences/events, queues offline mutations FIFO (`pending_mutations`), and stores up to 20 local revisions per event (`event_history`).
+- `src/data.rs`: `CalendarSource` trait, `VietCalClientSource` (online + offline fallback + FIFO replay + `409 Conflict` resolution), `InMemoryFixtureSource`.
 - `src/lunar.rs`: `LunarDate`, `LunarDisplayMode`, and `solar_to_lunar` backed by `vietcal_core::lunar::solar_to_lunar`.
 - `src/people.rs`: Vietnamese diacritic-insensitive matching (`fold_vi`, `matches_vi`), 5-person colleague palette (`person_color`), interval subtraction (`subtract_intervals`), and per-user `people-<id>.txt` persistence.
 - `src/notifications.rs`: Pure `compute_due_alarms` reminder scheduler, `AlarmManager`, `OsNotificationBackend` (`notify-rust` on Windows/macOS/Linux with click-to-focus), and `RecordingNotificationBackend` for unit tests.
@@ -21,6 +22,7 @@ Milestones D1, D2, and D3 (`add-egui-desktop-client` + `add-device-notifications
 - `src/widgets/editor.rs`: Full event editor modal (title, all-day, date/time, per-event IANA timezone, guest autocomplete with Vietnamese-name-aware matching, `"Tìm giờ chung"` slot suggestions, room/resource picker with conflict warnings, reminders, calendar, Solar RRULE presets + Lunar monthly/yearly recurrence for rằm/mùng 1/giỗ + custom RRULE).
 - `src/widgets/help.rs`: `?` help menu, `Shortcuts` dialog, 4-step `Tour` overlay (persisted in `desktop-prefs.txt`), and offline searchable Vietnamese `Manual` embedding `apps/web/src/help/*.md`.
 - `src/views/`: `mod.rs` (overlap column layout, `dd/mm/yyyy`, Monday-first helpers), `time_grid.rs` (Day & Week + 15-min snap drag-to-create/move/resize, lifted chip + ghost with live time label, instant outlined draft block), `month.rs`, `agenda.rs`, `year.rs`.
+- `f-app.toml`, `LICENSE`, `assets/vietcalendar-icon.{svg,png}`, `scripts/package-feco.sh`: F-Eco manifest (`productivity` category, `windows-x64` / `macos-arm64` / `macos-x64`), 128x128 PNG + SVG app icon, and release build + `f-dev validate`/`pack` script (no built-in self-updater).
 - `vendor/fsdk/`: Vendored `sdk/rust` from `thanhlnt3/f-ecosystem-software` (`MIT OR Apache-2.0`, see `vendor/fsdk/NOTICE` for pinned commit). To update: fetch `sdk/rust/src/lib.rs` at the target commit, update `vendor/fsdk/Cargo.toml` if deps changed, update `NOTICE`, and run `cargo check --workspace --tests` to refresh `Cargo.lock`.
 
 ## 2. Data & Auth Flow
@@ -66,9 +68,10 @@ docker compose -p vietcal-d3-e2e down -v
 ```
 Demo credentials: `admin@vietcalendar.local` / `VietCalendarDemo`.
 
-## 6. Known Gaps & D4 Next Steps
+## 6. Known Notes & Packaging
 
 - **Missing glyph panics (`epaint` 0.37):** `fonts.rs` sets `MissingGlyphPolicy::Tofu` so user-entered emoji from the server (e.g. `🔥`) never panics in debug/test builds. UI symbols still use `icons.rs`.
 - **Accessibility check in `egui_kittest`:** Interactive widgets without labels/hints (e.g. `ComboBox`, `DragValue`, custom `allocate_exact_size` buttons) fail `egui_kittest`'s default accessibility assertion. Always set `.labelled_by(...)` or `resp.widget_info(...)`.
 - **Vietnamese IME:** `egui` `TextEdit` receives `Event::Ime` (`Preedit`/`Commit`) and `Event::Text` via `egui-winit` 0.37. Focus is requested only once on popover/editor open (`focus_requested` guard) and global shortcuts are gated with `ctx.egui_wants_keyboard_input()`.
-- **D4 next:** Per-subject SQLite offline cache in `FECO_APP_DATA_DIR`, offline mutation queue with FIFO replay & `409` conflict UI, local event version history & restore, `vietcalendar://` deep link, and signed `f-app.toml` + `f-dev pack` F-Launcher package.
+- **F-Launcher packaging:** Run `./apps/desktop/scripts/package-feco.sh` (`host` or `all` targets) with `f-dev` on `PATH` (or `FDEV_BIN=...`) to build, validate `apps/desktop/f-app.toml`, and pack release bundles; Authenticode / Developer ID signing is applied in release CI before `f-dev publish`.
+- **Deep links:** `vietcalendar://event/<event_id>[?instanceKey=<key>]` via CLI argument, `VIETCALENDAR_DEEP_LINK`, or `VietCalendarApp::open_deep_link` focuses the window and opens the event popover.

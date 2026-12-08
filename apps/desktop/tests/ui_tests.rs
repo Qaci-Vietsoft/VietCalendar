@@ -523,6 +523,67 @@ fn notification_click_focuses_target_event_popover() {
 }
 
 #[test]
+fn history_viewer_and_restore_reverts_event_title() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open "Demo sprint" popover -> Sửa -> rename to "Demo sprint v2" -> Lưu
+    harness.get_by_label("Demo sprint").click();
+    harness.run();
+    harness.get_by_label("Sửa").click();
+    harness.run();
+    harness.run();
+    if let Some(ed) = &mut harness.state_mut().event_editor {
+        ed.title = "Demo sprint v2".to_string();
+    }
+    harness.get_by_label("Lưu").click();
+    harness.run();
+    assert!(harness.query_by_label("Demo sprint v2").is_some());
+
+    // Open "Demo sprint v2" -> Lịch sử -> Khôi phục phiên bản: Demo sprint
+    harness.get_by_label("Demo sprint v2").click();
+    harness.run();
+    harness.get_by_label("Lịch sử").click();
+    harness.run();
+    harness.run();
+    harness
+        .get_by_label("Khôi phục phiên bản: Demo sprint")
+        .click();
+    harness.run();
+    assert!(harness.query_all_by_label("Demo sprint").count() >= 1);
+}
+
+#[test]
+fn deep_link_opens_target_event_popover() {
+    use vietcalendar_desktop::app::{DeepLinkTarget, parse_deep_link};
+
+    assert_eq!(
+        parse_deep_link("vietcalendar://event/dec2026-w2?instanceKey=dec2026-w2:2026-12-09"),
+        Some(DeepLinkTarget {
+            event_id: "dec2026-w2".to_string(),
+            instance_key: Some("dec2026-w2:2026-12-09".to_string()),
+        })
+    );
+    assert_eq!(parse_deep_link("https://example.com"), None);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    assert!(
+        harness
+            .state_mut()
+            .open_deep_link("vietcalendar://event/dec2026-w2?instanceKey=dec2026-w2:2026-12-09")
+    );
+    harness.run();
+    harness.run();
+    assert!(harness.query_by_label("Bạn tham gia?").is_some());
+}
+
+#[test]
 #[ignore = "requires GPU/Vulkan/GL adapter; run locally to regenerate apps/desktop/screenshots/*.png"]
 fn generate_ui_v2_screenshots() {
     let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");

@@ -40,6 +40,7 @@ where
                 let reason = match status {
                     200 => "OK",
                     401 => "Unauthorized",
+                    409 => "Conflict",
                     _ => "Internal Server Error",
                 };
                 let mut resp = format!(
@@ -80,12 +81,13 @@ fn run_until(harness: &mut Harness<'_, VietCalendarApp>, pred: impl Fn(&VietCale
 #[test]
 fn dev_login_loads_calendars_and_occurrences_from_mock_server() {
     let rt = tokio::runtime::Runtime::new().unwrap();
+    vietcalendar_desktop::cache::wipe_account_cache(None, "u-dev-login");
     let server_url = rt.block_on(spawn_mock_server(|method, path| {
         if method == "POST" && path == "/api/v1/auth/login" {
             return (
                 200,
                 vec![("Set-Cookie", "vc_session=mock-vc-token; Path=/; HttpOnly")],
-                r#"{"id":"u1","name":"Nguyễn Minh An","email":"admin@vietcalendar.local","orgRole":"admin"}"#
+                r#"{"id":"u-dev-login","name":"Nguyễn Minh An","email":"admin@vietcalendar.local","orgRole":"admin"}"#
                     .to_string(),
             );
         }
@@ -94,7 +96,7 @@ fn dev_login_loads_calendars_and_occurrences_from_mock_server() {
                 200,
                 vec![],
                 r##"[
-                    {"id":"c1","name":"Lịch cá nhân","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u1"},
+                    {"id":"c1","name":"Lịch cá nhân","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u-dev-login"},
                     {"id":"c2","name":"Nhóm Sản phẩm","color":"#4b55b8","orgDefault":"details","effectiveRole":"edit","ownerId":"u2"}
                 ]"##
                 .to_string(),
@@ -151,6 +153,7 @@ fn dev_login_loads_calendars_and_occurrences_from_mock_server() {
 #[test]
 fn server_error_shows_vietnamese_error_and_retry_recovers() {
     let rt = tokio::runtime::Runtime::new().unwrap();
+    vietcalendar_desktop::cache::wipe_account_cache(None, "u-srv-err");
     let cal_calls = Arc::new(AtomicUsize::new(0));
     let cal_calls_clone = cal_calls.clone();
 
@@ -159,7 +162,7 @@ fn server_error_shows_vietnamese_error_and_retry_recovers() {
             return (
                 200,
                 vec![("Set-Cookie", "vc_session=mock-vc-token; Path=/; HttpOnly")],
-                r#"{"id":"u1","name":"An","email":"an@example.test","orgRole":"member"}"#
+                r#"{"id":"u-srv-err","name":"An","email":"an@example.test","orgRole":"member"}"#
                     .to_string(),
             );
         }
@@ -175,7 +178,7 @@ fn server_error_shows_vietnamese_error_and_retry_recovers() {
             return (
                 200,
                 vec![],
-                r##"[{"id":"c1","name":"Lịch chính","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u1"}]"##
+                r##"[{"id":"c1","name":"Lịch chính","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u-srv-err"}]"##
                     .to_string(),
             );
         }
@@ -418,4 +421,132 @@ fn live_e2e_d3_collaboration_and_ics() {
 
     harness.key_press(egui::Key::Escape);
     harness.run();
+}
+
+#[test]
+fn offline_queue_replay_and_409_conflict_resolution() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let put_calls = Arc::new(AtomicUsize::new(0));
+    let put_calls_srv = put_calls.clone();
+
+    let server_url = rt.block_on(spawn_mock_server(move |method, path| {
+        if method == "POST" && path == "/api/v1/auth/login" {
+            return (
+                200,
+                vec![("Set-Cookie", "vc_session=mock-d4-token; Path=/; HttpOnly")],
+                r#"{"id":"u-d4-conflict","name":"An D4","email":"an@vietcalendar.local","orgRole":"member"}"#
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path == "/api/v1/calendars" {
+            return (
+                200,
+                vec![],
+                r##"[{"id":"c1","name":"Lịch cá nhân","color":"#0f6e5c","orgDefault":"busy","effectiveRole":"manage","ownerId":"u-d4-conflict"}]"##
+                    .to_string(),
+            );
+        }
+        if method == "GET" && path.starts_with("/api/v1/occurrences") {
+            return (
+                200,
+                vec![],
+                r#"[{
+                    "answer":"yes",
+                    "eventId":"e1",
+                    "instanceKey":"e1:2026-12-09",
+                    "calendarId":"c1",
+                    "title":"Họp D4",
+                    "when":{"start":"2026-12-09T16:00:00+07:00","end":"2026-12-09T17:00:00+07:00","timezone":"Asia/Ho_Chi_Minh"},
+                    "kind":"event",
+                    "busy":true
+                }]"#
+                .to_string(),
+            );
+        }
+        if method == "GET" && path.starts_with("/api/v1/events/e1") {
+            return (
+                200,
+                vec![],
+                r#"{"id":"e1","calendarId":"c1","title":"Họp D4","when":{"start":"2026-12-09T16:00:00+07:00","end":"2026-12-09T17:00:00+07:00","timezone":"Asia/Ho_Chi_Minh"},"kind":"event","busy":true,"guests":[],"resourceIds":[],"reminders":[]}"#
+                    .to_string(),
+            );
+        }
+        if method == "PUT" && path.starts_with("/api/v1/events/e1") {
+            let n = put_calls_srv.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return (
+                    409,
+                    vec![],
+                    r#"{"code":"conflict","message":"Event modified on server"}"#.to_string(),
+                );
+            }
+            return (
+                200,
+                vec![],
+                r#"{"id":"e1","calendarId":"c1","title":"Họp D4 (Đã sửa ngoại tuyến)","when":{"start":"2026-12-09T16:00:00+07:00","end":"2026-12-09T17:00:00+07:00","timezone":"Asia/Ho_Chi_Minh"},"kind":"event","busy":true,"guests":[],"resourceIds":[],"reminders":[]}"#
+                    .to_string(),
+            );
+        }
+        (200, vec![], "[]".to_string())
+    }));
+
+    // Clean any prior cache for u-d4-conflict
+    vietcalendar_desktop::cache::wipe_account_cache(None, "u-d4-conflict");
+
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let now_time = NaiveTime::from_hms_opt(8, 30, 0).unwrap();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app =
+                VietCalendarApp::live_with_options(today, now_time, server_url, token_store);
+            app.login_email = "an@vietcalendar.local".to_string();
+            app.login_password = "demo".to_string();
+            app.tour.open = false;
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() == 1 && !s.is_loading()
+    });
+    run_until(&mut harness, |s| s.occurrence_count(today, today) >= 1);
+
+    // Go offline and edit "Họp D4" -> queued in SQLite
+    harness.state_mut().set_offline_simulated(true);
+    harness.run();
+    harness.get_by_label("Họp D4").click();
+    harness.run();
+    harness.get_by_label("Sửa").click();
+    harness.run();
+    harness.run();
+    if let Some(ed) = &mut harness.state_mut().event_editor {
+        ed.title = "Họp D4 (Đã sửa ngoại tuyến)".to_string();
+    }
+    harness.get_by_label("Lưu").click();
+    harness.run();
+    assert_eq!(harness.state().pending_mutations_count(), 1);
+    assert!(
+        harness
+            .query_by_label("Ngoại tuyến · 1 thay đổi chờ đồng bộ")
+            .is_some()
+    );
+
+    // Reconnect -> FIFO replay hits 409 -> Vietnamese conflict dialog opens
+    harness.state_mut().set_offline_simulated(false);
+    run_until(&mut harness, |s| {
+        s.pending_mutations_count() == 1 && put_calls.load(Ordering::SeqCst) >= 1
+    });
+    harness.run();
+    assert!(harness.query_by_label("Giữ bản cục bộ").is_some());
+
+    // Keep local -> retries PUT -> succeeds -> queue empty
+    harness.get_by_label("Giữ bản cục bộ").click();
+    run_until(&mut harness, |s| s.pending_mutations_count() == 0);
+    assert_eq!(put_calls.load(Ordering::SeqCst), 2);
+
+    vietcalendar_desktop::cache::wipe_account_cache(None, "u-d4-conflict");
 }

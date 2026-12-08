@@ -1,5 +1,6 @@
 //! D3 dialogs and panels: `.ics` import/export dialog and Bell invitation list.
 
+use crate::cache::{EventRevision, MutationKind, QueuedMutation};
 use crate::data::{AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, Occurrence, When};
 use crate::icons::{Icon, icon_button};
 use crate::theme::ThemeTokens;
@@ -439,4 +440,237 @@ fn sanitize_filename(name: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+pub enum ConflictAction {
+    None,
+    KeepLocal,
+    UseServer,
+    OpenHistory(String),
+}
+
+pub fn show_conflict_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    conflict: &QueuedMutation,
+) -> ConflictAction {
+    let mut action = ConflictAction::None;
+    egui::Window::new("Xung đột đồng bộ (409)")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.now))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(400.0);
+            let kind_label = match conflict.kind {
+                MutationKind::Create => "Tạo sự kiện",
+                MutationKind::Update => "Cập nhật sự kiện",
+                MutationKind::Delete => "Xóa sự kiện",
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{kind_label} bị xung đột với thay đổi mới hơn trên máy chủ (HTTP 409)."
+                ))
+                .size(13.5)
+                .color(tokens.ink),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "Thời điểm lưu ngoại tuyến: {}",
+                    conflict.created_at
+                ))
+                .size(12.0)
+                .color(tokens.muted),
+            );
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if let Some(ev_id) = &conflict.event_id
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Xem lịch sử").size(12.5).color(tokens.accent),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE),
+                        )
+                        .clicked()
+                {
+                    action = ConflictAction::OpenHistory(ev_id.clone());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Giữ bản cục bộ")
+                                    .size(13.0)
+                                    .color(tokens.accent_ink),
+                            )
+                            .fill(tokens.accent)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(16)),
+                        )
+                        .clicked()
+                    {
+                        action = ConflictAction::KeepLocal;
+                    }
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Dùng bản máy chủ")
+                                    .size(13.0)
+                                    .color(tokens.ink),
+                            )
+                            .fill(tokens.field)
+                            .stroke(Stroke::new(1.0, tokens.line))
+                            .corner_radius(CornerRadius::same(16)),
+                        )
+                        .clicked()
+                    {
+                        action = ConflictAction::UseServer;
+                    }
+                });
+            });
+        });
+    action
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HistoryDialogState {
+    pub open: bool,
+    pub event_id: String,
+    pub event_title: String,
+}
+
+pub enum HistoryAction {
+    None,
+    Restore(Box<EventRevision>),
+    Close,
+}
+
+pub fn show_history_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    state: &HistoryDialogState,
+    revisions: &[EventRevision],
+) -> HistoryAction {
+    if !state.open {
+        return HistoryAction::None;
+    }
+    let mut action = HistoryAction::None;
+    egui::Window::new("Lịch sử phiên bản")
+        .collapsible(false)
+        .resizable(true)
+        .default_size(vec2(440.0, 380.0))
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.label(
+                RichText::new(&state.event_title)
+                    .size(15.0)
+                    .color(tokens.ink),
+            );
+            ui.add_space(8.0);
+            if revisions.is_empty() {
+                ui.label(
+                    RichText::new("Chưa có phiên bản cục bộ nào được lưu.")
+                        .size(13.0)
+                        .color(tokens.muted),
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        for rev in revisions {
+                            Frame::new()
+                                .fill(tokens.field)
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(Margin::symmetric(10, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(390.0);
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(&rev.event.title)
+                                                    .size(13.5)
+                                                    .color(tokens.ink),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} · {}",
+                                                    rev.saved_at, rev.summary
+                                                ))
+                                                .size(11.5)
+                                                .color(tokens.muted),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let btn = egui::Button::new(
+                                                    RichText::new("Khôi phục")
+                                                        .size(12.5)
+                                                        .color(tokens.accent_ink),
+                                                )
+                                                .fill(tokens.accent)
+                                                .stroke(Stroke::NONE)
+                                                .corner_radius(CornerRadius::same(14));
+                                                let resp = ui.add(btn);
+                                                resp.widget_info(|| {
+                                                    egui::WidgetInfo::labeled(
+                                                        egui::Role::Button,
+                                                        true,
+                                                        format!(
+                                                            "Khôi phục phiên bản: {}",
+                                                            rev.event.title
+                                                        ),
+                                                    )
+                                                });
+                                                if resp.clicked() {
+                                                    action = HistoryAction::Restore(Box::new(
+                                                        rev.clone(),
+                                                    ));
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+                            ui.add_space(4.0);
+                        }
+                    });
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Đóng").size(13.0).color(tokens.ink))
+                                .fill(tokens.field)
+                                .stroke(Stroke::new(1.0, tokens.line))
+                                .corner_radius(CornerRadius::same(16)),
+                        )
+                        .clicked()
+                    {
+                        action = HistoryAction::Close;
+                    }
+                });
+            });
+        });
+    if matches!(action, HistoryAction::None) && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        action = HistoryAction::Close;
+    }
+    action
 }

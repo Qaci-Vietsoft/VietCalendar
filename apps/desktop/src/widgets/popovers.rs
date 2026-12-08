@@ -382,6 +382,7 @@ pub enum EventPopoverAction {
     None,
     Edit,
     Delete,
+    History,
     Close,
     Rsvp(Response),
     ProposeTime(ApiTimed),
@@ -485,6 +486,18 @@ pub fn show_event_popover(
                                 {
                                     action = EventPopoverAction::Edit;
                                 }
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Lịch sử").size(12.0).color(tokens.muted),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                )
+                                .clicked()
+                            {
+                                action = EventPopoverAction::History;
                             }
                         });
                     });
