@@ -41,6 +41,6 @@ for (let n = first; n <= last; n++) {
 }
 const lines = (rows) => rows.map((r) => JSON.stringify(r)).join(',\n');
 writeFileSync(
-  new URL('../data/ephemeris.json', import.meta.url),
+  new URL('../../../crates/vietcal-core/data/ephemeris.json', import.meta.url),
   `{"moons":[\n${lines(moons)}\n],"terms":[\n${lines(terms)}\n]}\n`,
 );

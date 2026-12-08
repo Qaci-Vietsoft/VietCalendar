@@ -1,4 +1,4 @@
 docs/
 pnpm-lock.yaml
 packages/shared/src/generated/
-apps/api-rs/data/ephemeris.json
+crates/vietcal-core/data/ephemeris.json

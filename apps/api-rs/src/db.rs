@@ -3,13 +3,20 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::{
     Column, Either, Executor, PgConnection, PgPool, Row, Statement, TypeInfo,
     postgres::PgArguments, types::Json as SqlJson,
 };
 use std::fmt::Display;
+pub use vietcal_core::value::{flag, int, iso, items, text};
+
+impl From<vietcal_core::Error> for Error {
+    fn from(err: vietcal_core::Error) -> Self {
+        error(422, err.to_string())
+    }
+}
 
 pub type Result<T> = std::result::Result<T, Error>;
 pub type Db = PgConnection;
@@ -46,22 +53,6 @@ impl IntoResponse for Error {
     }
 }
 
-pub fn text(v: &Value) -> &str {
-    v.as_str().unwrap_or("")
-}
-
-pub fn items(v: &Value) -> &[Value] {
-    v.as_array().map(Vec::as_slice).unwrap_or_default()
-}
-
-pub fn int(v: &Value) -> i64 {
-    v.as_i64().unwrap_or_default()
-}
-
-pub fn flag(v: &Value) -> bool {
-    v.as_bool().unwrap_or_default()
-}
-
 pub fn clean(mut v: Value, keys: &[&str]) -> Value {
     for &key in keys {
         if v[key].is_null() {
@@ -91,12 +82,6 @@ impl Rows {
     pub fn first(self) -> Option<Value> {
         self.rows.into_iter().next()
     }
-}
-
-pub fn iso(ms: i64) -> Result<String> {
-    DateTime::from_timestamp_millis(ms)
-        .map(|d| d.to_rfc3339_opts(SecondsFormat::Millis, true))
-        .ok_or_else(|| error(422, "Date-time out of range"))
 }
 
 pub fn token() -> String {
@@ -234,7 +219,8 @@ pub async fn migrate(pool: &PgPool, seed: bool) -> anyhow::Result<()> {
         "004_invitations.sql",
         "005_resources_schedules.sql",
         "006_tasks_alarms_import.sql",
-        "007_review_fixes.sql"
+        "007_review_fixes.sql",
+        "008_feco_identity.sql"
     ) {
         if applied.iter().any(|n| n == name) {
             continue;

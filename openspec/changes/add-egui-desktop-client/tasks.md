@@ -5,8 +5,8 @@
 
 ## 1. Milestone D1 — Core extraction, login & read-only calendar
 
-- [ ] 1.1 Extract `lunar`, `rrule`, `time`, and `ics` from `apps/api-rs` into `crates/vietcal-core`, fold `apps/api-rs` into the root workspace, and update `Dockerfile`.
-- [ ] 1.2 Create `crates/vietcal-client` typed against `docs/api-contract.yaml` with contract/mock-server tests.
+- [x] 1.1 Extract `lunar`, `rrule`, `time`, and `ics` from `apps/api-rs` into `crates/vietcal-core`, fold `apps/api-rs` into the root workspace, and update `Dockerfile`.
+- [x] 1.2 Create `crates/vietcal-client` typed against `docs/api-contract.yaml` with contract/mock-server tests.
 - [ ] 1.3 Integrate Rust `fsdk` (`FECO_LAUNCH_CODE` exchange, browser PKCE fallback, `FECO_LAUNCHER_URL` re-launch, plus dev local-auth toggle) and OS keychain refresh-token storage (`keyring-core`).
 - [ ] 1.4 Implement UI v2 light/dark theme tokens, Vietnamese OS/fallback font loader, collapsible sidebar + mini-month, and read-only Week, Month, Day, Agenda, and Year views with lunar dates (mùng 1/rằm + 3-way setting).
 - [ ] 1.5 Add `egui_kittest` headless tests for login state, view switching, lunar display modes, and theme toggling.

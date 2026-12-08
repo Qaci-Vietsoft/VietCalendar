@@ -1,27 +1,29 @@
-//! Shared pure domain logic for VietCalendar (`apps/api-rs` and `apps/desktop`).
-//!
-//! ## Planned Extraction (Milestone D1, see `docs/adr/0002-egui-desktop-client.md`)
-//!
-//! - `lunar`: UTC+7 Vietnamese lunar ephemeris (`apps/api-rs/src/lunar.rs` + `data/ephemeris.json`),
-//!   Can Chi, solar terms, and auspicious hours.
-//! - `holidays`: Vietnamese solar/lunar holidays, make-up working days, and Ed25519 signed bundle
-//!   verification.
-//! - `rrule`: RFC 5545 RRULE parsing and occurrence expansion (`apps/api-rs/src/rrule.rs`).
-//! - `time`: `chrono-tz` DST-safe expansion, lunar recurrence, and working hours
-//!   (`apps/api-rs/src/time.rs`).
-//! - `ics`: RFC 5545 `VEVENT` import/export and Windows-to-IANA TZID mapping
-//!   (`apps/api-rs/src/ics.rs`).
-//! - `collation`: Vietnamese given-name-first sorting.
+//! Pure calendar calculations and interchange shared by the API and desktop.
 
-/// Canonical application display name shared across desktop and core modules.
-pub const APP_NAME: &str = "VietCalendar";
+pub mod holidays;
+pub mod ics;
+pub mod lunar;
+pub mod rrule;
+pub mod time;
+pub mod value;
 
 #[cfg(test)]
-mod tests {
-    use super::APP_NAME;
+mod fixtures;
 
-    #[test]
-    fn app_name_is_vietcalendar() {
-        assert_eq!(APP_NAME, "VietCalendar");
+pub const APP_NAME: &str = "VietCalendar";
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub struct Error(String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
+}
+
+impl std::error::Error for Error {}
+
+fn error(message: impl Into<String>) -> Error {
+    Error(message.into())
 }

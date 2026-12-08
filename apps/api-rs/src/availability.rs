@@ -1,7 +1,7 @@
 use crate::{
     db::*,
     events::{busy, expand, merge},
-    lunar,
+    holidays,
     routes::access,
     time::{self, DAY, MINUTE},
 };
@@ -16,20 +16,16 @@ pub fn range(a: i64, b: i64) -> Result<Value> {
     Ok(json!({"start":iso(a)?,"end":iso(b)?}))
 }
 
-pub async fn day_type(db: &mut Db) -> Result<impl Fn(NaiveDate) -> Result<Option<String>> + use<>> {
+pub async fn day_type(
+    db: &mut Db,
+) -> Result<impl Fn(NaiveDate) -> vietcal_core::Result<Option<String>> + use<>> {
     let changes: HashMap<_, _> = q!(db, "SELECT date,kind FROM day_adjustment")
         .rows
         .into_iter()
         .map(|r| (text(&r["date"]).to_owned(), text(&r["kind"]).to_owned()))
         .collect();
     Ok(move |date: NaiveDate| {
-        if let Some(kind) = changes.get(&date.to_string()) {
-            return Ok(Some(kind.clone()));
-        }
-        Ok(
-            (!items(&lunar::almanac(date, false, false)?["labels"]).is_empty())
-                .then(|| "dayOff".into()),
-        )
+        holidays::day_type(date, changes.get(&date.to_string()).map(String::as_str))
     })
 }
 

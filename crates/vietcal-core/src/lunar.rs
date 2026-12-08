@@ -1,4 +1,4 @@
-use crate::db::{Result, error};
+use crate::{Result, error};
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -70,7 +70,7 @@ fn day_number(date: NaiveDate) -> i32 {
 
 pub fn solar_to_lunar(date: NaiveDate) -> Result<Lunar> {
     if !(1900..2100).contains(&date.year()) {
-        return Err(error(422, "Unsupported Vietnamese civil date"));
+        return Err(error("Unsupported Vietnamese civil date"));
     }
     let n = day_number(date);
     let m = &MONTHS[MONTHS.partition_point(|m| m.start <= n) - 1];
@@ -84,22 +84,7 @@ pub fn solar_to_lunar(date: NaiveDate) -> Result<Lunar> {
 
 pub fn almanac(date: NaiveDate, show_terms: bool, show_auspicious: bool) -> Result<Value> {
     let lunar = solar_to_lunar(date)?;
-    let mut labels = Vec::new();
-    match (date.month(), date.day()) {
-        (1, 1) => labels.push("Tết Dương lịch"),
-        (4, 30) => labels.push("Ngày Giải phóng miền Nam"),
-        (5, 1) => labels.push("Ngày Quốc tế Lao động"),
-        (9, 2) => labels.push("Quốc khánh"),
-        _ => {}
-    }
-    if !lunar.leap {
-        match (lunar.month, lunar.day) {
-            (1, 1..=3) => labels.push("Tết Nguyên đán"),
-            (3, 10) => labels.push("Giỗ Tổ Hùng Vương"),
-            (8, 15) => labels.push("Tết Trung thu"),
-            _ => {}
-        }
-    }
+    let labels = crate::holidays::labels(date, &lunar);
     let mut result = json!({"date": date.to_string(), "lunarDay": lunar.day, "lunarMonth": lunar.month,
         "lunarYear": lunar.year, "leap": lunar.leap, "labels": labels});
     let n = day_number(date);

@@ -1,7 +1,7 @@
 use crate::{
-    db::{Result, error, int, iso, items, text},
-    lunar,
+    Result, error, lunar,
     rrule::Rule,
+    value::{int, iso, items, text},
 };
 use chrono::{
     DateTime, Datelike, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeZone,
@@ -18,7 +18,7 @@ const FIRST_START: i64 = -2_208_988_800_000; // 1900-01-01 UTC
 
 pub fn validate_window(start: i64, end: i64) -> Result<()> {
     if start < FIRST_START || end > FAR_END {
-        return Err(error(422, "Supported recurrence years are 1900–2099"));
+        return Err(error("Supported recurrence years are 1900–2099"));
     }
     Ok(())
 }
@@ -42,7 +42,7 @@ impl ExpansionBudget {
         self.days = self
             .days
             .checked_sub(1)
-            .ok_or_else(|| error(422, "Recurrence scan limit exceeded"))?;
+            .ok_or_else(|| error("Recurrence scan limit exceeded"))?;
         Ok(())
     }
 
@@ -50,7 +50,7 @@ impl ExpansionBudget {
         self.instances = self
             .instances
             .checked_sub(1)
-            .ok_or_else(|| error(422, "Occurrence limit exceeded"))?;
+            .ok_or_else(|| error("Occurrence limit exceeded"))?;
         Ok(())
     }
 }
@@ -68,14 +68,14 @@ pub fn zone(s: &str) -> Result<Tz> {
             .iter()
             .copied()
             .find(|tz| tz.name().eq_ignore_ascii_case(s))
-            .ok_or_else(|| error(422, format!("Unsupported time zone {s}")))
+            .ok_or_else(|| error(format!("Unsupported time zone {s}")))
     })
 }
 
 pub fn date(s: &str) -> Result<NaiveDate> {
-    let parsed: NaiveDate = s.parse().map_err(|_| error(422, "Invalid date"))?;
+    let parsed: NaiveDate = s.parse().map_err(|_| error("Invalid date"))?;
     if parsed.to_string() != s {
-        return Err(error(422, "Invalid date"));
+        return Err(error("Invalid date"));
     }
     Ok(parsed)
 }
@@ -83,7 +83,7 @@ pub fn date(s: &str) -> Result<NaiveDate> {
 pub fn instant(s: &str) -> Result<i64> {
     DateTime::parse_from_rfc3339(s)
         .map(|d| d.timestamp_millis())
-        .map_err(|_| error(422, "Invalid date-time"))
+        .map_err(|_| error("Invalid date-time"))
 }
 
 pub fn local(ms: i64, tz: Tz) -> NaiveDateTime {
@@ -135,14 +135,13 @@ pub fn validate(body: &Value) -> Result<()> {
     let tz = zone(text(&w["timezone"]))?;
     let (a, b) = bounds(w)?;
     if a >= b {
-        return Err(error(422, "End must follow start"));
+        return Err(error("End must follow start"));
     }
     if items(&body["reminders"])
         .iter()
         .any(|r| reminder_minutes(&r["minutesBefore"]).is_none())
     {
         return Err(error(
-            422,
             "Reminder must be a whole number of minutes from 0 to 40320",
         ));
     }
@@ -159,7 +158,7 @@ pub fn validate(body: &Value) -> Result<()> {
             })
             .collect();
         if unique.len() != values.len() {
-            return Err(error(422, "Invalid guest or resource"));
+            return Err(error("Invalid guest or resource"));
         }
     }
     let repeat = &body["repeat"];
@@ -173,7 +172,7 @@ pub fn validate(body: &Value) -> Result<()> {
         if (repeat["frequency"] == "yearly") != repeat.get("month").is_some()
             || (timed && w["timezone"] != "Asia/Ho_Chi_Minh")
         {
-            return Err(error(422, "Invalid lunar recurrence"));
+            return Err(error("Invalid lunar recurrence"));
         }
         lunar::solar_to_lunar(if timed {
             local(a, tz).date()
@@ -307,9 +306,9 @@ pub fn instances_in(
 }
 
 pub fn clock(s: &str) -> Result<NaiveTime> {
-    let t = NaiveTime::parse_from_str(s, "%H:%M").map_err(|_| error(422, "Invalid time"))?;
+    let t = NaiveTime::parse_from_str(s, "%H:%M").map_err(|_| error("Invalid time"))?;
     if t.format("%H:%M").to_string() != s {
-        return Err(error(422, "Invalid time"));
+        return Err(error("Invalid time"));
     }
     Ok(t)
 }
@@ -317,7 +316,7 @@ pub fn clock(s: &str) -> Result<NaiveTime> {
 pub fn validate_hours(values: &Value) -> Result<()> {
     for w in items(values) {
         if clock(text(&w["start"]))? >= clock(text(&w["end"]))? {
-            return Err(error(422, "Invalid working hours"));
+            return Err(error("Invalid working hours"));
         }
     }
     Ok(())
@@ -392,8 +391,8 @@ mod tests {
         assert_eq!(
             instances_in(&body, window, &mut budget, |_, _| true)
                 .unwrap_err()
-                .0,
-            422
+                .to_string(),
+            "Recurrence scan limit exceeded"
         );
     }
 }

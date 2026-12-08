@@ -1,8 +1,8 @@
-use crate::{availability, db::*, events, ics, invitations, lunar, schedules, time};
+use crate::{availability, db::*, events, holidays, ics, invitations, schedules, time};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const USER: &str = r#"id,name,email,department_id AS "departmentId",CASE WHEN admin THEN 'admin' ELSE 'member' END AS "orgRole""#;
+pub(crate) const USER: &str = r#"id,name,email,department_id AS "departmentId",CASE WHEN admin THEN 'admin' ELSE 'member' END AS "orgRole""#;
 
 pub struct Call<'a> {
     pub path: &'a str,
@@ -15,9 +15,9 @@ pub struct Call<'a> {
 }
 
 pub async fn calendars(db: &mut Db, user: &str) -> Result<Vec<Value>> {
-    Ok(q!(db, r#"SELECT c.id,name,color,owner_id AS "ownerId",org_default::text AS "orgDefault",is_primary AS primary,
- CASE WHEN owner_id=$1 THEN 'manage'::permission ELSE greatest(org_default,(SELECT max(role) FROM calendar_grant g WHERE g.calendar_id=c.id AND ((principal_type='user' AND principal_id=$1) OR (principal_type='group' AND principal_id IN (SELECT group_id FROM group_member WHERE user_id=$1))))) END::text AS "effectiveRole"
- FROM calendar c ORDER BY name,id"#, user).rows)
+    Ok(q!(db, r#"SELECT c.id,c.name,color,owner_id AS "ownerId",org_default::text AS "orgDefault",is_primary AS primary,
+ CASE WHEN owner_id=$1 THEN 'manage'::permission ELSE greatest(CASE WHEN owner.org_id=viewer.org_id THEN org_default ELSE 'none'::permission END,(SELECT max(role) FROM calendar_grant g WHERE g.calendar_id=c.id AND ((principal_type='user' AND principal_id=$1) OR (principal_type='group' AND principal_id IN (SELECT group_id FROM group_member WHERE user_id=$1))))) END::text AS "effectiveRole"
+ FROM calendar c JOIN app_user owner ON owner.id=c.owner_id JOIN app_user viewer ON viewer.id=$1 ORDER BY c.name,c.id"#, user).rows)
 }
 
 pub fn rank(role: &Value) -> usize {
@@ -89,6 +89,12 @@ pub async fn auth(pool: &sqlx::PgPool, register: bool, input: &Value) -> Result<
     } else {
         user_or_hash
     };
+    let token = session(db, &user).await?;
+    tx.commit().await?;
+    Ok((clean(user, &["departmentId"]), token))
+}
+
+pub async fn session(db: &mut Db, user: &Value) -> Result<String> {
     let token = token();
     q!(
         db,
@@ -96,11 +102,7 @@ pub async fn auth(pool: &sqlx::PgPool, register: bool, input: &Value) -> Result<
         token,
         user["id"]
     );
-    tx.commit().await?;
-    Ok((
-        clean(user, &["departmentId"]),
-        format!("vc_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600"),
-    ))
+    Ok(token)
 }
 
 pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
@@ -408,15 +410,12 @@ async fn almanac(db: &mut Db, query: &Value, settings: &Value) -> Result<Value> 
     .collect();
     let mut days = Vec::new();
     while day < last {
-        let mut info = lunar::almanac(
+        days.push(holidays::almanac(
             day,
             flag(&settings["showSolarTerms"]),
             flag(&settings["showAuspicious"]),
-        )?;
-        if let Some(label) = changes.get(text(&info["date"])) {
-            info["labels"].as_array_mut().unwrap().push(label.clone());
-        }
-        days.push(info);
+            changes.get(&day.to_string()).and_then(Value::as_str),
+        )?);
         day = day.succ_opt().unwrap();
     }
     Ok(json!(days))

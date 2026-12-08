@@ -19,14 +19,26 @@ Recurrence expansion uses the supported RRULE parts on the event's local calenda
 - QA M1 B4 and B6 declare login 401, almanac 422 and the API document license.
 - Final QA F4 matches occurrence titles, descriptions and locations regardless of accents, case and Vietnamese đ/Đ.
 
-Deferred for local demo use are S3 abuse and rate limits, S4 production demo seed defaults, S5 HTTPS Origin and Secure cookies, and S16 broader refactoring and typing. Set `SEED_DEMO=0` to disable seeding for a fresh database. Both the API process and Compose default to seeding.
+Deferred for local demo use are S3 abuse and rate limits, S4 production demo seed defaults, and S16 broader refactoring and typing. Set `SEED_DEMO=0` to disable seeding for a fresh database. Both the API process and Compose default to seeding.
+
+## D1 desktop and F-Eco
+
+`vietcal-core` provides Vietnamese lunar conversion, holiday and day adjustments, recurrence and time helpers, and pure ICS parsing and serialization. The API supplies database records, import UIDs, and export timestamps. Run `cargo test -p vietcal-core` to exercise the shared fixtures.
+
+`vietcal-client` provides async typed operations for account sessions, settings, calendars and grants, scoped event writes, occurrences, attendance and invitations, availability, directory, resources, and ICS. The desktop obtains a current access token from F-SDK after launch-code exchange or browser PKCE. Call `client.exchange_feco(access_token, false).await`, then use `client.with_session(session.access_token)` for API calls. Local development can call `client.login(&credentials)` and attach the returned token the same way. `logout` invalidates the VietCalendar session.
+
+The OpenAPI contract adds `POST /api/v1/auth/feco/exchange` and documents bearer sessions alongside the existing cookie. Exchange returns `{user, accessToken}`. Accounts are keyed by issuer and the pairwise subject from `/v1/me`. First sign-in requires verified email and provisions an isolated personal organization and primary calendar. For an existing local address, sign in locally and request exchange with `linkExisting: true` to link the matching verified email. The linked account retains its organization and calendars.
+
+Configure the API process with `FECO_ISSUER_URL`, `FECO_SERVER_URL`, and `FECO_AUDIENCE`. Signed access tokens use discovery and cached JWKS. For opaque access tokens, supply the trusted issuer's `FECO_INTROSPECTION_URL` on a restricted server-to-server connection. If the issuer omits an access-token audience, set `FECO_CLIENT_ID` to require an exact introspected client ID. Local authentication defaults to enabled on a standalone API and disabled when F-Eco is configured. Set `AUTH_LOCAL_ENABLED=true` to enable local login and account linking on an F-Eco deployment. An HTTPS `PUBLIC_URL` enables Secure cookies and HTTPS Origin checks. Web OAuth redirects, F-Eco lifecycle webhooks, and broader auth rate limits remain OpenSpec follow-ups.
+
+The Rust CI job runs the mock issuer and real API together against PostgreSQL. To run that test locally, set `VIETCAL_TEST_DATABASE_URL` to an isolated test database and run `cargo test -p vietcalendar-api desktop_exchange_and_account_linking`.
 
 ## Local verification
 
 ```sh
-cargo fmt --manifest-path apps/api-rs/Cargo.toml --check
-cargo clippy --manifest-path apps/api-rs/Cargo.toml --locked --all-targets -- -D warnings
-cargo test --manifest-path apps/api-rs/Cargo.toml --locked
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
 pnpm qa:openapi
 pnpm lint
 pnpm test
@@ -39,8 +51,8 @@ docker compose up -d --build --wait
 pnpm qa:contract
 python3 apps/api-rs/scripts/check-mail.py
 python3 apps/api-rs/scripts/check-review.py
-pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
-pnpm --filter @vietcalendar/web e2e
+E2E_BASE_URL="$PUBLIC_URL" pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
+E2E_BASE_URL="$PUBLIC_URL" pnpm --filter @vietcalendar/web e2e
 ```
 
 `PUBLIC_URL` determines links sent in email and returned for public bookings. The development Vite proxy still targets port 3000. For isolated full-stack verification use the Compose port overrides above. The new runtime image contains the Rust server, static web files and curl for the Compose health check.

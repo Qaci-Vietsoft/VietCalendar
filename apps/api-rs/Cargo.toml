@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 
-[profile.release]
-overflow-checks = true
-
 [dependencies]
+vietcal-core = { path = "../../crates/vietcal-core" }
+jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 anyhow = "1"
 axum = "0.8"
 chrono = "0.4"
@@ -28,3 +28,6 @@ tower-http = { version = "0.6", features = ["fs", "set-header"] }
 unicode-normalization = "0.1"
 url = "2"
 uuid = "1"
+
+[dev-dependencies]
+vietcal-client = { path = "../../crates/vietcal-client" }

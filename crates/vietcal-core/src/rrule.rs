@@ -1,4 +1,4 @@
-use crate::db::{Result, error};
+use crate::{Result, error};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
@@ -25,7 +25,7 @@ pub struct Rule {
 impl Rule {
     pub fn parse(source: &str) -> Result<Self> {
         if source.len() > 1024 {
-            return Err(error(422, "RRULE is too long"));
+            return Err(error("RRULE is too long"));
         }
         static POSITIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9][0-9]*$").unwrap());
         static UNTIL: LazyLock<Regex> =
@@ -48,11 +48,9 @@ impl Rule {
             ordinal_weekdays: vec![],
         };
         for part in source.split(';') {
-            let (key, value) = part
-                .split_once('=')
-                .ok_or_else(|| error(422, "Invalid RRULE"))?;
+            let (key, value) = part.split_once('=').ok_or_else(|| error("Invalid RRULE"))?;
             if !fields.insert(key) {
-                return Err(error(422, "Invalid RRULE"));
+                return Err(error("Invalid RRULE"));
             }
             match key {
                 "FREQ" => {
@@ -61,7 +59,7 @@ impl Rule {
                         "WEEKLY" => Frequency::Weekly,
                         "MONTHLY" => Frequency::Monthly,
                         "YEARLY" => Frequency::Yearly,
-                        _ => return Err(error(422, "Invalid RRULE")),
+                        _ => return Err(error("Invalid RRULE")),
                     }
                 }
                 "COUNT" if POSITIVE.is_match(value) => {
@@ -79,7 +77,7 @@ impl Rule {
                             .ok()
                             .map(|d| d.and_time(NaiveTime::MIN))
                     };
-                    rule.until = Some((dt.ok_or_else(|| error(422, "Invalid RRULE UNTIL"))?, utc));
+                    rule.until = Some((dt.ok_or_else(|| error("Invalid RRULE UNTIL"))?, utc));
                 }
                 "BYMONTH" if value.split(',').all(|v| BY_MONTH.is_match(v)) => {
                     rule.months = value.split(',').map(|v| v.parse().unwrap()).collect();
@@ -91,7 +89,7 @@ impl Rule {
                     for day in value.split(',') {
                         let m = BY_DAY
                             .captures(day)
-                            .ok_or_else(|| error(422, "Unsupported RRULE part"))?;
+                            .ok_or_else(|| error("Unsupported RRULE part"))?;
                         let weekday = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
                             .iter()
                             .position(|v| *v == &m[2])
@@ -104,11 +102,11 @@ impl Rule {
                         }
                     }
                 }
-                _ => return Err(error(422, "Unsupported RRULE part")),
+                _ => return Err(error("Unsupported RRULE part")),
             }
         }
         if !fields.contains("FREQ") || (rule.count.is_some() && rule.until.is_some()) {
-            return Err(error(422, "Invalid RRULE"));
+            return Err(error("Invalid RRULE"));
         }
         if matches!(rule.freq, Frequency::Weekly | Frequency::Daily) {
             rule.weekdays

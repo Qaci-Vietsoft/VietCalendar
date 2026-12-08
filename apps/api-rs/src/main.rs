@@ -2,21 +2,20 @@ mod alarms;
 mod availability;
 mod db;
 mod events;
-#[cfg(test)]
-mod fixtures;
+mod feco;
 mod http;
 mod ics;
 mod invitations;
-mod lunar;
 mod mail;
 mod routes;
-mod rrule;
 mod schedules;
-mod time;
+#[cfg(test)]
+mod sso_tests;
 
 use sqlx::postgres::PgPoolOptions;
 use std::env;
 use tokio::{signal, sync::watch};
+use vietcal_core::{holidays, time};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

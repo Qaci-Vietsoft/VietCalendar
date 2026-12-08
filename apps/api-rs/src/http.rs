@@ -1,5 +1,6 @@
 use crate::{
     db::{Result, error, internal},
+    feco::Feco,
     routes,
 };
 use axum::{
@@ -40,7 +41,33 @@ fn validator(mut schema: Value, components: &Value) -> anyhow::Result<jsonschema
         .map_err(|err| anyhow::anyhow!("{err}"))
 }
 
+#[derive(Clone)]
+pub(crate) struct ApiState {
+    pub(crate) pool: PgPool,
+    pub(crate) feco: Option<Arc<Feco>>,
+    pub(crate) local_auth: bool,
+    pub(crate) secure: bool,
+}
+
 pub fn app(pool: PgPool, web: Option<PathBuf>) -> anyhow::Result<Router> {
+    let feco = Feco::from_env()?.map(Arc::new);
+    let local_auth = match std::env::var("AUTH_LOCAL_ENABLED") {
+        Ok(value) => value
+            .parse::<bool>()
+            .map_err(|_| anyhow::anyhow!("AUTH_LOCAL_ENABLED must be true or false"))?,
+        Err(std::env::VarError::NotPresent) => feco.is_none(),
+        Err(err) => return Err(err.into()),
+    };
+    let state = ApiState {
+        pool,
+        feco,
+        local_auth,
+        secure: std::env::var("PUBLIC_URL").is_ok_and(|url| url.starts_with("https://")),
+    };
+    router(state, web)
+}
+
+pub(crate) fn router(state: ApiState, web: Option<PathBuf>) -> anyhow::Result<Router> {
     let spec: Value = serde_yaml::from_str(include_str!("../../../docs/api-contract.yaml"))?;
     let components = json!({"schemas": spec["components"]["schemas"]});
     let mut app = Router::new().route("/healthz", get(|| async { Json(json!({"ok":true})) }));
@@ -90,9 +117,12 @@ pub fn app(pool: PgPool, web: Option<PathBuf>) -> anyhow::Result<Router> {
             });
             app = app.route(
                 &format!("/api/v1{path}"),
-                on(filter, move |State(pool): State<PgPool>, req: Request| {
-                    handle(pool, operation.clone(), req)
-                }),
+                on(
+                    filter,
+                    move |State(state): State<ApiState>, req: Request| {
+                        handle(state, operation.clone(), req)
+                    },
+                ),
             );
         }
     }
@@ -110,10 +140,10 @@ pub fn app(pool: PgPool, web: Option<PathBuf>) -> anyhow::Result<Router> {
     } else {
         app = app.fallback(not_found);
     }
-    Ok(app.with_state(pool))
+    Ok(app.with_state(state))
 }
 
-async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Response> {
+async fn handle(state: ApiState, op: Arc<Operation>, req: Request) -> Result<Response> {
     let (mut parts, body) = req.into_parts();
     let mut query = Map::new();
     for (k, v) in url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes()) {
@@ -164,12 +194,14 @@ async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Respon
         if op.calendar {
             json!(std::str::from_utf8(&bytes).map_err(|_| error(422, "Invalid calendar encoding"))?)
         } else {
-            let value = serde_json::from_slice(&bytes).map_err(|e| error(400, e.to_string()))?;
-            op.body
-                .as_ref()
-                .unwrap()
-                .validate(&value)
-                .map_err(|e| error(400, e.to_string()))?;
+            let value = serde_json::from_slice(&bytes).map_err(|_| error(400, "Invalid JSON"))?;
+            op.body.as_ref().unwrap().validate(&value).map_err(|e| {
+                if op.path == "/auth/feco/exchange" {
+                    error(400, "Invalid exchange request")
+                } else {
+                    error(400, e.to_string())
+                }
+            })?;
             value
         }
     } else {
@@ -189,35 +221,67 @@ async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Respon
             .and_then(|v| v.to_str().ok())
             .or_else(|| parts.uri.authority().map(|a| a.as_str()))
             .unwrap_or("");
-        if origin != &format!("http://{host}") {
+        let scheme = if state.secure { "https" } else { "http" };
+        if origin != &format!("{scheme}://{host}") {
             return Err(error(403, "Cross-origin write rejected"));
         }
     }
-    let token = parts
-        .headers
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .split(';')
-        .filter_map(|piece| piece.trim_start().strip_prefix("vc_session="))
-        .find(|value| {
-            value.len() == 64
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-        .unwrap_or("");
+    let token = if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
+        value
+            .to_str()
+            .ok()
+            .and_then(|v| v.split_once(' '))
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+            .map(|(_, token)| token)
+            .filter(|token| valid_session(token))
+            .ok_or_else(|| error(401, "Invalid bearer session"))?
+    } else {
+        parts
+            .headers
+            .get(header::COOKIE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .split(';')
+            .filter_map(|piece| piece.trim_start().strip_prefix("vc_session="))
+            .find(|token| valid_session(token))
+            .unwrap_or("")
+    };
 
+    if op.path == "/auth/feco/exchange" {
+        let feco = state
+            .feco
+            .as_ref()
+            .ok_or_else(|| error(503, "F-Eco authentication unavailable"))?;
+        let link = (input["linkExisting"] == true).then_some(token);
+        let session = feco
+            .exchange(&state.pool, crate::db::text(&input["accessToken"]), link)
+            .await?;
+        let mut response = Json(session).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Ok(response);
+    }
     if matches!(op.path.as_str(), "/auth/register" | "/auth/login") {
-        let (user, cookie) = routes::auth(&pool, op.path.ends_with("register"), &input).await?;
+        if !state.local_auth {
+            return Err(error(403, "Local authentication disabled"));
+        }
+        let (user, token) =
+            routes::auth(&state.pool, op.path.ends_with("register"), &input).await?;
+        let secure = if state.secure { "; Secure" } else { "" };
+        let cookie =
+            format!("vc_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=1209600{secure}");
         let mut response = Json(user).into_response();
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         response.headers_mut().insert(
             header::SET_COOKIE,
             HeaderValue::from_str(&cookie).map_err(internal)?,
         );
         return Ok(response);
     }
-    let mut tx = pool.begin().await?;
+    let mut tx = state.pool.begin().await?;
     if read {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
@@ -257,7 +321,10 @@ async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Respon
     } else {
         Json(data).into_response()
     };
-    if let Some(cookie) = request.cookie {
+    if let Some(mut cookie) = request.cookie {
+        if state.secure {
+            cookie.push_str("; Secure");
+        }
         response.headers_mut().insert(
             header::SET_COOKIE,
             HeaderValue::from_str(&cookie).map_err(internal)?,
@@ -272,4 +339,11 @@ async fn handle(pool: PgPool, op: Arc<Operation>, req: Request) -> Result<Respon
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
     Ok(response)
+}
+
+fn valid_session(token: &str) -> bool {
+    token.len() == 64
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
