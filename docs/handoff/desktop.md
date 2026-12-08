@@ -92,7 +92,7 @@ Khi chạy F-Eco dev stack trên host (ví dụ cổng `8080`/`4444`) và muốn
      FECO_INSECURE_HOSTS=host.docker.internal \
      docker compose -p vietcal-feco-trial up --build --wait
    ```
-2. Chạy desktop app (`apps/desktop/src/auth.rs` mặc định yêu cầu scope `openid offline_access profile email`, không cần đặt `FSDK_SCOPES`):
+2. Chạy desktop app (`apps/desktop/src/auth.rs` luôn yêu cầu `openid offline_access profile email` và gộp thêm các scope từ `FSDK_SCOPES` nếu có):
    ```sh
    VIETCALENDAR_SERVER_URL=http://127.0.0.1:3201 \
      FECO_CLIENT_ID=vietcalendar-desktop \

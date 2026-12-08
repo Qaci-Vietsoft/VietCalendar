@@ -14,11 +14,20 @@ pub fn feco_config_from_env() -> fsdk::Result<fsdk::Config> {
     Ok(apply_default_scopes(cfg, custom_scopes.as_deref()))
 }
 
-fn apply_default_scopes(cfg: fsdk::Config, custom_scopes: Option<&str>) -> fsdk::Config {
-    match custom_scopes.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(scopes) => cfg.scopes(scopes),
-        None => cfg.scopes(DEFAULT_FECO_SCOPES),
+fn merge_feco_scopes(extra_scopes: Option<&str>) -> String {
+    let mut scopes: Vec<&str> = DEFAULT_FECO_SCOPES.split_whitespace().collect();
+    if let Some(extra) = extra_scopes {
+        for scope in extra.split_whitespace() {
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
     }
+    scopes.join(" ")
+}
+
+fn apply_default_scopes(cfg: fsdk::Config, custom_scopes: Option<&str>) -> fsdk::Config {
+    cfg.scopes(&merge_feco_scopes(custom_scopes))
 }
 
 pub fn default_server_url() -> String {
@@ -306,13 +315,42 @@ mod tests {
             "http://127.0.0.1:8080",
         )
         .unwrap();
-        let cfg = apply_default_scopes(base.clone(), None);
-        assert_eq!(cfg.scopes, "openid offline_access profile email");
+
+        let unset = apply_default_scopes(base.clone(), None);
+        assert_eq!(unset.scopes, "openid offline_access profile email");
+
+        let empty = apply_default_scopes(base.clone(), Some(""));
+        assert_eq!(empty.scopes, "openid offline_access profile email");
 
         let blank = apply_default_scopes(base.clone(), Some("   "));
         assert_eq!(blank.scopes, "openid offline_access profile email");
 
-        let custom = apply_default_scopes(base, Some("openid email"));
-        assert_eq!(custom.scopes, "openid email");
+        let with_purchases = apply_default_scopes(
+            base.clone(),
+            Some("openid offline_access profile purchases"),
+        );
+        assert_eq!(
+            with_purchases.scopes,
+            "openid offline_access profile email purchases"
+        );
+        assert!(
+            with_purchases
+                .scopes
+                .split_whitespace()
+                .any(|s| s == "email")
+        );
+        assert!(
+            with_purchases
+                .scopes
+                .split_whitespace()
+                .any(|s| s == "purchases")
+        );
+
+        let with_duplicates =
+            apply_default_scopes(base, Some("email purchases profile purchases openid"));
+        assert_eq!(
+            with_duplicates.scopes,
+            "openid offline_access profile email purchases"
+        );
     }
 }
