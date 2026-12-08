@@ -1,6 +1,6 @@
 use crate::auth::{
     AuthEvent, AuthSession, KeyringTokenStore, TokenStore, default_server_url, has_feco_oidc_env,
-    spawn_dev_login, spawn_feco_pkce_login, spawn_startup_auth,
+    spawn_dev_login, spawn_feco_pkce_login, spawn_launch_code_auth, spawn_startup_auth,
 };
 use crate::cache::wipe_account_cache;
 use crate::data::{
@@ -11,6 +11,7 @@ use crate::data::{
 use crate::lunar::LunarDisplayMode;
 use crate::notifications::AlarmManager;
 use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
+use crate::single_instance::SingleInstancePrimary;
 use crate::theme::{ThemeMode, ThemeTokens, apply_theme};
 use crate::views::agenda::show_agenda_view;
 use crate::views::month::show_month_view;
@@ -94,7 +95,10 @@ pub struct VietCalendarApp {
     auth_tx: mpsc::Sender<AuthEvent>,
     auth_rx: mpsc::Receiver<AuthEvent>,
     auth_error: Option<String>,
+    auth_status: Option<String>,
     startup_auth_started: bool,
+    single_instance: Option<SingleInstancePrimary>,
+    single_instance_ctx_set: bool,
     session: Option<AuthSession>,
     pub server_url: String,
     pub login_email: String,
@@ -214,7 +218,10 @@ impl VietCalendarApp {
             auth_tx,
             auth_rx,
             auth_error: None,
+            auth_status: None,
             startup_auth_started: true,
+            single_instance: None,
+            single_instance_ctx_set: false,
             session: None,
             server_url: default_server_url(),
             login_email: String::new(),
@@ -291,7 +298,10 @@ impl VietCalendarApp {
             auth_tx,
             auth_rx,
             auth_error: None,
+            auth_status: None,
             startup_auth_started: false,
+            single_instance: None,
+            single_instance_ctx_set: false,
             session: None,
             server_url,
             login_email: String::new(),
@@ -341,6 +351,11 @@ impl VietCalendarApp {
             history_dialog: HistoryDialogState::default(),
             pending_deep_link: startup_deep_link(),
         }
+    }
+
+    pub fn set_single_instance(&mut self, primary: SingleInstancePrimary) {
+        self.single_instance = Some(primary);
+        self.single_instance_ctx_set = false;
     }
 
     pub fn open_deep_link(&mut self, uri: &str) -> bool {
@@ -677,6 +692,51 @@ impl VietCalendarApp {
         }
     }
 
+    fn poll_handover(&mut self, ctx: &egui::Context) {
+        let mut pending = Vec::new();
+        if let Some(si) = &self.single_instance {
+            if !self.single_instance_ctx_set {
+                si.set_egui_ctx(ctx.clone());
+                self.single_instance_ctx_set = true;
+            }
+            while let Ok(handover) = si.rx.try_recv() {
+                pending.push(handover);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+
+        for handover in pending {
+            if let Some(uri) = handover.deep_link.as_deref() {
+                self.open_deep_link(uri);
+            }
+            if handover.launch_code.is_some() && !self.is_signed_in() {
+                if let Some(url) = handover.server_url.as_deref()
+                    && !url.trim().is_empty()
+                {
+                    self.server_url = url.trim().to_string();
+                }
+                self.auth_error = None;
+                self.auth_status = Some("Đang nhận phiên mới từ F-Launcher...".to_string());
+                self.auth_state = AuthUiState::Checking;
+                if let Some(rt) = &self.rt {
+                    spawn_launch_code_auth(
+                        rt.handle(),
+                        ctx.clone(),
+                        self.auth_tx.clone(),
+                        self.server_url.clone(),
+                        handover,
+                        self.token_store.clone(),
+                    );
+                }
+            }
+        }
+    }
+
     fn poll_auth(&mut self, ctx: &egui::Context) {
         if !self.startup_auth_started {
             self.startup_auth_started = true;
@@ -693,11 +753,16 @@ impl VietCalendarApp {
 
         while let Ok(ev) = self.auth_rx.try_recv() {
             match ev {
+                AuthEvent::Status(msg) => {
+                    self.auth_status = Some(msg);
+                }
                 AuthEvent::NeedsSignIn => {
+                    self.auth_status = None;
                     self.auth_state = AuthUiState::SignIn;
                 }
                 AuthEvent::Authenticated(session) => {
                     self.auth_error = None;
+                    self.auth_status = None;
                     self.auth_state = AuthUiState::SignedIn;
                     self.followed_people = load_followed_people(&session.user.id);
                     self.last_overlay_key.clear();
@@ -710,9 +775,13 @@ impl VietCalendarApp {
                         ));
                     }
                     self.calendars = self.source.list_calendars();
+                    eprintln!("[vietcalendar] auth=signed_in user={}", session.user.email);
+                    eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
                     self.session = Some(session);
                 }
                 AuthEvent::Failed(msg) => {
+                    eprintln!("[vietcalendar] auth=failed error={msg}");
+                    self.auth_status = None;
                     self.auth_error = Some(msg);
                     self.auth_state = AuthUiState::SignIn;
                 }
@@ -773,17 +842,29 @@ impl VietCalendarApp {
                             ui.add_space(16.0);
 
                             if self.auth_state == AuthUiState::Checking {
+                                let status = self
+                                    .auth_status
+                                    .as_deref()
+                                    .unwrap_or("Đang kiểm tra phiên đăng nhập...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(
-                                        RichText::new("Đang kiểm tra phiên đăng nhập...")
-                                            .color(tokens.muted),
-                                    );
+                                    ui.label(RichText::new(status).color(tokens.muted));
                                 });
                                 return;
                             }
 
                             let busy = self.auth_state == AuthUiState::Submitting;
+                            if busy {
+                                let status = self
+                                    .auth_status
+                                    .as_deref()
+                                    .unwrap_or("Đang xác thực...");
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(RichText::new(status).color(tokens.muted));
+                                });
+                                ui.add_space(8.0);
+                            }
 
                             if let Some(err) = &self.auth_error {
                                 Frame::new()
@@ -939,6 +1020,7 @@ impl eframe::App for VietCalendarApp {
         apply_theme(&ctx, &tokens);
 
         if self.auth_state != AuthUiState::Fixture {
+            self.poll_handover(&ctx);
             self.poll_auth(&ctx);
         }
 
@@ -949,6 +1031,7 @@ impl eframe::App for VietCalendarApp {
 
         if self.source.poll() {
             self.calendars = self.source.list_calendars();
+            eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
             self.last_overlay_key.clear();
         }
         self.poll_source_events();

@@ -3,6 +3,10 @@
 use eframe::egui;
 use vietcal_core::APP_NAME;
 use vietcalendar_desktop::VietCalendarApp;
+use vietcalendar_desktop::cache::resolve_app_data_dir;
+use vietcalendar_desktop::single_instance::{
+    LaunchHandover, SingleInstanceOutcome, try_acquire_or_handover,
+};
 
 fn native_options() -> eframe::NativeOptions {
     let icon =
@@ -23,10 +27,27 @@ fn native_options() -> eframe::NativeOptions {
 }
 
 fn main() -> eframe::Result {
+    let data_dir = resolve_app_data_dir(None);
+    let handover = LaunchHandover::from_env_and_args();
+    let primary = match try_acquire_or_handover(&data_dir, &handover) {
+        Ok(SingleInstanceOutcome::HandedOff) => return Ok(()),
+        Ok(SingleInstanceOutcome::Primary(primary)) => Some(primary),
+        Err(err) => {
+            eprintln!("[vietcalendar] single-instance check failed: {err}");
+            None
+        }
+    };
+
     eframe::run_native(
         APP_NAME,
         native_options(),
-        Box::new(|_cc| Ok(Box::new(VietCalendarApp::default()))),
+        Box::new(move |_cc| {
+            let mut app = VietCalendarApp::default();
+            if let Some(p) = primary {
+                app.set_single_instance(p);
+            }
+            Ok(Box::new(app))
+        }),
     )
 }
 
