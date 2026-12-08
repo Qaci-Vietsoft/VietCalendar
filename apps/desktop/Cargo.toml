@@ -6,5 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chrono = "0.4"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "wgpu", "x11"] }
+egui = "0.37.0"
 vietcal-core = { path = "../../crates/vietcal-core" }
+
+[dev-dependencies]
+egui_kittest = { version = "0.37.0", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

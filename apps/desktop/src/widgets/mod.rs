@@ -1,0 +1,825 @@
+use crate::data::{Calendar, CalendarGroup};
+use crate::icons::{Icon, icon_button, paint_icon};
+use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::theme::{ThemeMode, ThemeTokens};
+use crate::views::{CalendarView, month_grid_days, shift_months};
+use chrono::{Datelike, NaiveDate};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
+};
+
+#[derive(Default)]
+pub struct HeaderAction {
+    pub toggle_sidebar: bool,
+    pub go_today: bool,
+    pub prev_period: bool,
+    pub next_period: bool,
+    pub set_view: Option<CalendarView>,
+    pub toggle_lunar: bool,
+    pub toggle_theme: bool,
+    pub set_lunar_mode: Option<LunarDisplayMode>,
+}
+
+pub struct HeaderState<'a> {
+    pub current_view: CalendarView,
+    pub anchor_date: NaiveDate,
+    pub lunar_mode: LunarDisplayMode,
+    pub view_menu_open: &'a mut bool,
+    pub settings_menu_open: &'a mut bool,
+    pub status_hint: &'a mut Option<String>,
+}
+
+pub fn show_header(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: HeaderState<'_>,
+) -> HeaderAction {
+    let HeaderState {
+        current_view,
+        anchor_date,
+        lunar_mode,
+        view_menu_open,
+        settings_menu_open,
+        status_hint,
+    } = state;
+    let mut action = HeaderAction::default();
+    let mut view_btn_rect = Rect::NOTHING;
+    let mut settings_btn_rect = Rect::NOTHING;
+
+    Frame::new()
+        .fill(tokens.surface)
+        .inner_margin(Margin::symmetric(8, 0))
+        .show(ui, |ui| {
+            ui.set_height(64.0);
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+
+                if icon_button(
+                    ui,
+                    40.0,
+                    Icon::Menu,
+                    tokens.muted,
+                    tokens.field,
+                    "Ẩn/hiện thanh bên",
+                )
+                .clicked()
+                {
+                    action.toggle_sidebar = true;
+                }
+
+                // Brand mark + title
+                ui.add_space(4.0);
+                let (mark_rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(mark_rect, CornerRadius::same(8), tokens.accent);
+                ui.painter().text(
+                    mark_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "V",
+                    FontId::proportional(16.0),
+                    tokens.accent_ink,
+                );
+                ui.add_space(4.0);
+                ui.add_sized(
+                    vec2(142.0, 32.0),
+                    egui::Label::new(RichText::new("VietCalendar").size(19.0).color(tokens.muted)),
+                );
+
+                // Hôm nay pill
+                let today_btn =
+                    egui::Button::new(RichText::new("Hôm nay").size(14.0).color(tokens.ink))
+                        .fill(tokens.surface)
+                        .stroke(Stroke::new(1.0, tokens.line))
+                        .corner_radius(CornerRadius::same(18))
+                        .min_size(vec2(84.0, 36.0));
+                if ui.add(today_btn).on_hover_text("Về hôm nay (T)").clicked() {
+                    action.go_today = true;
+                }
+
+                ui.add_space(4.0);
+                if icon_button(
+                    ui,
+                    36.0,
+                    Icon::ChevronLeft,
+                    tokens.muted,
+                    tokens.field,
+                    "Kỳ trước",
+                )
+                .clicked()
+                {
+                    action.prev_period = true;
+                }
+                if icon_button(
+                    ui,
+                    36.0,
+                    Icon::ChevronRight,
+                    tokens.muted,
+                    tokens.field,
+                    "Kỳ sau",
+                )
+                .clicked()
+                {
+                    action.next_period = true;
+                }
+
+                ui.add_space(6.0);
+                let period_title = format_period_title(current_view, anchor_date);
+                ui.label(RichText::new(period_title).size(21.0).color(tokens.ink));
+
+                // Right-side controls
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.add_space(4.0);
+
+                    // Avatar AN
+                    let (av_rect, _) =
+                        ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(av_rect.center(), 16.0, tokens.accent_soft);
+                    ui.painter().text(
+                        av_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "AN",
+                        FontId::proportional(12.5),
+                        tokens.accent,
+                    );
+
+                    ui.add_space(6.0);
+
+                    // View switcher pill (text + vector ChevronDown icon)
+                    let view_label = current_view.label();
+                    let pill_w = match current_view {
+                        CalendarView::Agenda => 114.0,
+                        _ => 92.0,
+                    };
+                    let (view_rect, view_resp) =
+                        ui.allocate_exact_size(vec2(pill_w, 36.0), egui::Sense::click());
+                    let pill_bg = if view_resp.hovered() {
+                        tokens.field
+                    } else {
+                        tokens.surface
+                    };
+                    ui.painter()
+                        .rect_filled(view_rect, CornerRadius::same(18), pill_bg);
+                    ui.painter().rect_stroke(
+                        view_rect,
+                        CornerRadius::same(18),
+                        Stroke::new(1.0, tokens.line),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        pos2(view_rect.left() + 16.0, view_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        view_label,
+                        FontId::proportional(14.0),
+                        tokens.ink,
+                    );
+                    paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            pos2(view_rect.right() - 16.0, view_rect.center().y),
+                            vec2(14.0, 14.0),
+                        ),
+                        Icon::ChevronDown,
+                        tokens.muted,
+                    );
+                    view_resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, view_label)
+                    });
+                    let view_resp = view_resp.on_hover_text("Chuyển chế độ xem");
+                    view_btn_rect = view_resp.rect;
+                    if view_resp.clicked() {
+                        *view_menu_open = !*view_menu_open;
+                        *settings_menu_open = false;
+                    }
+
+                    // Settings button (with theme & lunar settings)
+                    let settings_resp = icon_button(
+                        ui,
+                        40.0,
+                        Icon::Settings,
+                        tokens.muted,
+                        tokens.field,
+                        "Cài đặt",
+                    );
+                    settings_btn_rect = settings_resp.rect;
+                    if settings_resp.clicked() {
+                        *settings_menu_open = !*settings_menu_open;
+                        *view_menu_open = false;
+                    }
+
+                    // Help button placeholder
+                    if icon_button(
+                        ui,
+                        40.0,
+                        Icon::Help,
+                        tokens.muted,
+                        tokens.field,
+                        "Trợ giúp (sắp ra mắt ở D2)",
+                    )
+                    .clicked()
+                    {
+                        *status_hint =
+                            Some("Hướng dẫn sử dụng & phím tắt sẽ có ở bản D2.".to_string());
+                    }
+
+                    // Bell button with unread red dot
+                    let bell_resp = icon_button(
+                        ui,
+                        40.0,
+                        Icon::Bell,
+                        tokens.muted,
+                        tokens.field,
+                        "Thông báo",
+                    );
+                    ui.painter().circle_filled(
+                        pos2(bell_resp.rect.right() - 10.0, bell_resp.rect.top() + 10.0),
+                        4.0,
+                        tokens.now,
+                    );
+                    if bell_resp.clicked() {
+                        *status_hint = Some("Không có thông báo mới.".to_string());
+                    }
+
+                    // Search button placeholder
+                    if icon_button(
+                        ui,
+                        40.0,
+                        Icon::Search,
+                        tokens.muted,
+                        tokens.field,
+                        "Tìm sự kiện (/)",
+                    )
+                    .clicked()
+                    {
+                        *status_hint =
+                            Some("Tìm kiếm sự kiện sẽ kết nối máy chủ ở bản D1+.".to_string());
+                    }
+
+                    // Moon toggle for lunar labels + L shortcut
+                    let moon_active = lunar_mode != LunarDisplayMode::Hidden;
+                    let moon_color = if moon_active {
+                        tokens.accent
+                    } else {
+                        tokens.muted
+                    };
+                    let moon_hover = if moon_active {
+                        tokens.accent_soft
+                    } else {
+                        tokens.field
+                    };
+                    let moon_resp = icon_button(
+                        ui,
+                        40.0,
+                        Icon::Moon,
+                        moon_color,
+                        moon_hover,
+                        "Bật/tắt lịch âm (L)",
+                    );
+                    if moon_active {
+                        ui.painter().circle_stroke(
+                            moon_resp.rect.center(),
+                            18.0,
+                            Stroke::new(1.0, tokens.accent_soft),
+                        );
+                    }
+                    if moon_resp.clicked() {
+                        action.toggle_lunar = true;
+                    }
+                });
+            });
+        });
+
+    // View dropdown popup
+    if *view_menu_open {
+        let pos = pos2(view_btn_rect.left(), view_btn_rect.bottom() + 4.0);
+        let area_resp = egui::Area::new(ui.scope_id().with("view_dropdown_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(tokens.surface)
+                    .stroke(Stroke::new(1.0, tokens.line))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(4, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(188.0);
+                        for view in CalendarView::ALL {
+                            let selected = view == current_view;
+                            let row = ui.horizontal(|ui| {
+                                let btn = egui::Button::new(
+                                    RichText::new(view.label()).size(14.0).color(if selected {
+                                        tokens.accent
+                                    } else {
+                                        tokens.ink
+                                    }),
+                                )
+                                .fill(if selected {
+                                    tokens.accent_soft
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(140.0, 32.0));
+                                let r = ui.add(btn);
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            RichText::new(view.shortcut_hint())
+                                                .size(12.0)
+                                                .color(tokens.faint),
+                                        );
+                                    },
+                                );
+                                r
+                            });
+                            if row.inner.clicked() {
+                                action.set_view = Some(view);
+                                *view_menu_open = false;
+                            }
+                        }
+                    });
+            });
+
+        if ui.input(|i| i.pointer.any_click())
+            && !area_resp.response.hovered()
+            && !view_btn_rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+        {
+            *view_menu_open = false;
+        }
+    }
+
+    // Settings popup (Theme toggle + Lunar mode)
+    if *settings_menu_open {
+        let pos = pos2(
+            (settings_btn_rect.right() - 230.0).max(8.0),
+            settings_btn_rect.bottom() + 4.0,
+        );
+        let area_resp = egui::Area::new(ui.scope_id().with("settings_dropdown_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                Frame::new()
+                    .fill(tokens.surface)
+                    .stroke(Stroke::new(1.0, tokens.line))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::symmetric(10, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(220.0);
+                        ui.label(RichText::new("Giao diện").size(12.0).color(tokens.muted));
+                        ui.add_space(4.0);
+                        let next_theme = tokens.mode.toggle();
+                        let theme_label = match tokens.mode {
+                            ThemeMode::Light => "Chuyển sang chế độ Tối",
+                            ThemeMode::Dark => "Chuyển sang chế độ Sáng",
+                        };
+                        let theme_btn = egui::Button::new(
+                            RichText::new(theme_label).size(13.5).color(tokens.ink),
+                        )
+                        .fill(tokens.field)
+                        .stroke(Stroke::new(1.0, tokens.line))
+                        .min_size(vec2(210.0, 32.0));
+                        if ui
+                            .add(theme_btn)
+                            .on_hover_text(format!("Chủ đề: {}", next_theme.label()))
+                            .clicked()
+                        {
+                            action.toggle_theme = true;
+                            *settings_menu_open = false;
+                        }
+
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Lịch âm").size(12.0).color(tokens.muted));
+                        ui.add_space(4.0);
+                        for mode in [
+                            LunarDisplayMode::Mung1AndRam,
+                            LunarDisplayMode::EveryDay,
+                            LunarDisplayMode::Hidden,
+                        ] {
+                            let active = mode == lunar_mode;
+                            let btn = egui::Button::new(
+                                RichText::new(mode.label()).size(13.0).color(if active {
+                                    tokens.accent
+                                } else {
+                                    tokens.ink
+                                }),
+                            )
+                            .fill(if active {
+                                tokens.accent_soft
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(210.0, 28.0));
+                            if ui.add(btn).clicked() {
+                                action.set_lunar_mode = Some(mode);
+                                *settings_menu_open = false;
+                            }
+                        }
+                    });
+            });
+
+        if ui.input(|i| i.pointer.any_click())
+            && !area_resp.response.hovered()
+            && !settings_btn_rect
+                .contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+        {
+            *settings_menu_open = false;
+        }
+    }
+
+    action
+}
+
+fn format_period_title(view: CalendarView, date: NaiveDate) -> String {
+    let lunar = solar_to_lunar(date);
+    let leap = if lunar.leap { " nhuận" } else { "" };
+    match view {
+        CalendarView::Year => format!("Năm {}", date.year()),
+        CalendarView::Day => format!(
+            "{:02}/{:02}/{} · Tháng {}{} ÂL",
+            date.day(),
+            date.month(),
+            date.year(),
+            lunar.month,
+            leap
+        ),
+        _ => format!(
+            "Tháng {}, {} · Tháng {}{} ÂL",
+            date.month(),
+            date.year(),
+            lunar.month,
+            leap
+        ),
+    }
+}
+
+pub struct SidebarState<'a> {
+    pub mini_month_date: &'a mut NaiveDate,
+    pub selected_date: &'a mut NaiveDate,
+    pub today: NaiveDate,
+    pub lunar_mode: LunarDisplayMode,
+    pub people_query: &'a mut String,
+    pub my_calendars_open: &'a mut bool,
+    pub other_calendars_open: &'a mut bool,
+    pub calendars: &'a mut [Calendar],
+    pub status_hint: &'a mut Option<String>,
+}
+
+pub fn show_sidebar(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: SidebarState<'_>,
+) -> Option<NaiveDate> {
+    let mut picked_date = None;
+
+    Frame::new()
+        .fill(tokens.surface)
+        .inner_margin(Margin {
+            left: 16,
+            right: 12,
+            top: 4,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_width(228.0);
+
+            // + Tạo placeholder button (48px height, 14px radius)
+            let create_rect = ui
+                .allocate_exact_size(vec2(126.0, 48.0), egui::Sense::click())
+                .0;
+            let create_resp = ui.interact(
+                create_rect,
+                ui.scope_id().with("create_btn"),
+                egui::Sense::click(),
+            );
+            let create_bg = if create_resp.hovered() {
+                tokens.field
+            } else {
+                tokens.surface_elevated
+            };
+            ui.painter()
+                .rect_filled(create_rect, CornerRadius::same(14), create_bg);
+            ui.painter().rect_stroke(
+                create_rect,
+                CornerRadius::same(14),
+                Stroke::new(1.0, tokens.line),
+                egui::StrokeKind::Inside,
+            );
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    pos2(create_rect.left() + 24.0, create_rect.center().y),
+                    vec2(20.0, 20.0),
+                ),
+                Icon::Plus,
+                tokens.accent,
+            );
+            ui.painter().text(
+                pos2(create_rect.left() + 44.0, create_rect.center().y),
+                Align2::LEFT_CENTER,
+                "Tạo",
+                FontId::proportional(14.5),
+                tokens.ink,
+            );
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    pos2(create_rect.right() - 20.0, create_rect.center().y),
+                    vec2(16.0, 16.0),
+                ),
+                Icon::ChevronDown,
+                tokens.muted,
+            );
+            if create_resp
+                .on_hover_text("Tạo sự kiện (chỉ xem ở bản D1)")
+                .clicked()
+            {
+                *state.status_hint =
+                    Some("Tạo sự kiện nhanh sẽ có ở bản D2 (bản D1 chỉ xem).".to_string());
+            }
+
+            ui.add_space(14.0);
+
+            // Mini month header
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Tháng {}, {}",
+                        state.mini_month_date.month(),
+                        state.mini_month_date.year()
+                    ))
+                    .size(13.5)
+                    .color(tokens.ink),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(
+                        ui,
+                        26.0,
+                        Icon::ChevronRight,
+                        tokens.muted,
+                        tokens.field,
+                        "Tháng sau",
+                    )
+                    .clicked()
+                    {
+                        *state.mini_month_date = shift_months(*state.mini_month_date, 1);
+                    }
+                    if icon_button(
+                        ui,
+                        26.0,
+                        Icon::ChevronLeft,
+                        tokens.muted,
+                        tokens.field,
+                        "Tháng trước",
+                    )
+                    .clicked()
+                    {
+                        *state.mini_month_date = shift_months(*state.mini_month_date, -1);
+                    }
+                });
+            });
+
+            // Mini month grid (7 cols, Monday start)
+            let mini_w = 224.0;
+            let cell_w = mini_w / 7.0;
+            let cell_h = 24.0;
+            let days = month_grid_days(state.mini_month_date.year(), state.mini_month_date.month());
+            let rows = days.len() / 7;
+            let (mini_rect, _) = ui.allocate_exact_size(
+                vec2(mini_w, cell_h * (rows as f32 + 1.0)),
+                egui::Sense::hover(),
+            );
+            let p = ui.painter_at(mini_rect);
+
+            for (i, wd) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+                .iter()
+                .enumerate()
+            {
+                p.text(
+                    pos2(
+                        mini_rect.left() + (i as f32 + 0.5) * cell_w,
+                        mini_rect.top() + 12.0,
+                    ),
+                    Align2::CENTER_CENTER,
+                    *wd,
+                    FontId::proportional(11.0),
+                    tokens.muted,
+                );
+            }
+
+            for (idx, &day) in days.iter().enumerate() {
+                let r = idx / 7 + 1;
+                let c = idx % 7;
+                let center = pos2(
+                    mini_rect.left() + (c as f32 + 0.5) * cell_w,
+                    mini_rect.top() + (r as f32 + 0.5) * cell_h,
+                );
+                let is_today = day == state.today;
+                let is_selected = day == *state.selected_date && !is_today;
+                let in_month = day.month() == state.mini_month_date.month();
+
+                if is_today {
+                    p.circle_filled(center, 11.0, tokens.accent);
+                } else if is_selected {
+                    p.circle_filled(center, 11.0, tokens.accent_soft);
+                }
+
+                let color = if is_today {
+                    tokens.accent_ink
+                } else if is_selected {
+                    tokens.accent
+                } else if in_month {
+                    tokens.ink
+                } else {
+                    tokens.faint
+                };
+                p.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    day.day().to_string(),
+                    FontId::proportional(11.0),
+                    color,
+                );
+
+                // Lunar Option A: dotted underline on mùng 1 & rằm
+                if state.lunar_mode != LunarDisplayMode::Hidden {
+                    let lunar = solar_to_lunar(day);
+                    if lunar.is_mung_1_or_ram() {
+                        let y = center.y + 8.5;
+                        for dx in [-4.5_f32, -1.5, 1.5, 4.5] {
+                            p.circle_filled(pos2(center.x + dx, y), 0.8, tokens.faint);
+                        }
+                    }
+                }
+
+                let day_rect = Rect::from_center_size(center, vec2(cell_w, cell_h));
+                let resp = ui.interact(
+                    day_rect,
+                    ui.scope_id().with(("mini", day)),
+                    egui::Sense::click(),
+                );
+                if resp.clicked() {
+                    *state.selected_date = day;
+                    picked_date = Some(day);
+                }
+            }
+
+            ui.add_space(10.0);
+
+            // Tìm người placeholder box
+            Frame::new()
+                .fill(tokens.field)
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(204.0);
+                    ui.horizontal(|ui| {
+                        let (ir, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
+                        ui.add(
+                            egui::TextEdit::singleline(state.people_query)
+                                .hint_text("Tìm người")
+                                .frame(Frame::NONE)
+                                .desired_width(170.0),
+                        );
+                    });
+                });
+
+            ui.add_space(10.0);
+
+            // Lịch hẹn section row
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new("Lịch hẹn").size(13.5).color(tokens.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(
+                        ui,
+                        24.0,
+                        Icon::Plus,
+                        tokens.muted,
+                        tokens.field,
+                        "Tạo lịch hẹn (D2+)",
+                    )
+                    .clicked()
+                    {
+                        *status_hint_ref(state.status_hint) =
+                            Some("Lịch hẹn sẽ khả dụng ở bản D2+.".to_string());
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+
+            // Lịch của tôi
+            show_calendar_group(
+                ui,
+                tokens,
+                "Lịch của tôi",
+                state.my_calendars_open,
+                state.calendars,
+                CalendarGroup::Mine,
+            );
+
+            ui.add_space(6.0);
+
+            // Lịch khác
+            show_calendar_group(
+                ui,
+                tokens,
+                "Lịch khác",
+                state.other_calendars_open,
+                state.calendars,
+                CalendarGroup::Other,
+            );
+        });
+
+    picked_date
+}
+
+fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
+    s
+}
+
+fn show_calendar_group(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    title: &str,
+    is_open: &mut bool,
+    calendars: &mut [Calendar],
+    group: CalendarGroup,
+) {
+    let header_resp = ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        let resp = ui.add(
+            egui::Label::new(RichText::new(title).size(13.5).color(tokens.ink))
+                .sense(egui::Sense::click()),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let icon = if *is_open {
+                Icon::ChevronUp
+            } else {
+                Icon::ChevronDown
+            };
+            let btn = icon_button(ui, 24.0, icon, tokens.muted, tokens.field, title);
+            if btn.clicked() {
+                *is_open = !*is_open;
+            }
+        });
+        resp
+    });
+    if header_resp.inner.clicked() {
+        *is_open = !*is_open;
+    }
+
+    if !*is_open {
+        return;
+    }
+
+    for cal in calendars.iter_mut().filter(|c| c.group == group) {
+        let color = tokens.resolve_calendar_color(&cal.color);
+        let (row_rect, row_resp) = ui.allocate_exact_size(vec2(224.0, 28.0), egui::Sense::click());
+        if row_resp.hovered() {
+            ui.painter()
+                .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
+        }
+
+        let cb_rect = Rect::from_min_size(
+            pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
+            vec2(16.0, 16.0),
+        );
+        if cal.visible {
+            ui.painter()
+                .rect_filled(cb_rect, CornerRadius::same(3), color);
+            paint_icon(
+                ui.painter(),
+                cb_rect.shrink(1.0),
+                Icon::Check,
+                Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_stroke(
+                cb_rect,
+                CornerRadius::same(3),
+                Stroke::new(2.0, tokens.faint),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        ui.painter().text(
+            pos2(cb_rect.right() + 10.0, row_rect.center().y),
+            Align2::LEFT_CENTER,
+            &cal.name,
+            FontId::proportional(13.5),
+            tokens.ink,
+        );
+
+        if row_resp.clicked() {
+            cal.visible = !cal.visible;
+        }
+    }
+}

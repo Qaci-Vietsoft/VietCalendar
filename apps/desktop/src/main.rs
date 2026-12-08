@@ -2,19 +2,7 @@
 
 use eframe::egui;
 use vietcal_core::APP_NAME;
-
-#[derive(Default)]
-struct VietCalendarApp;
-
-impl eframe::App for VietCalendarApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.heading(APP_NAME);
-            });
-        });
-    }
-}
+use vietcalendar_desktop::VietCalendarApp;
 
 fn native_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
@@ -31,7 +19,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         APP_NAME,
         native_options(),
-        Box::new(|_cc| Ok(Box::new(VietCalendarApp))),
+        Box::new(|_cc| Ok(Box::new(VietCalendarApp::default()))),
     )
 }
 

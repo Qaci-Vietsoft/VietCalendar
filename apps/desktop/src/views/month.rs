@@ -1,0 +1,215 @@
+use crate::data::{Calendar, Occurrence, When};
+use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::theme::{ThemeTokens, chip_text_color};
+use crate::views::{month_grid_days, weekday_short_vi};
+use chrono::{Datelike, NaiveDate, Timelike, Weekday};
+use egui::{Align2, CornerRadius, FontId, Rect, Stroke, pos2, vec2};
+use std::collections::HashMap;
+
+pub fn show_month_view(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    calendars: &HashMap<&str, &Calendar>,
+    occurrences: &[Occurrence],
+    anchor_date: NaiveDate,
+    today: NaiveDate,
+    lunar_mode: LunarDisplayMode,
+) -> Option<NaiveDate> {
+    let mut clicked_date = None;
+    let avail = ui.available_size();
+    let avail_w = avail.x.max(320.0);
+    let avail_h = avail.y.max(300.0);
+    let col_w = avail_w / 7.0;
+    let line_stroke = Stroke::new(1.0, tokens.line);
+
+    // Weekday header row (24px)
+    let (wd_rect, _) = ui.allocate_exact_size(vec2(avail_w, 24.0), egui::Sense::hover());
+    {
+        let p = ui.painter_at(wd_rect);
+        let weekdays = [
+            Weekday::Mon,
+            Weekday::Tue,
+            Weekday::Wed,
+            Weekday::Thu,
+            Weekday::Fri,
+            Weekday::Sat,
+            Weekday::Sun,
+        ];
+        for (i, wd) in weekdays.iter().enumerate() {
+            let x = wd_rect.left() + i as f32 * col_w;
+            if i > 0 {
+                p.line_segment(
+                    [pos2(x, wd_rect.top()), pos2(x, wd_rect.bottom())],
+                    line_stroke,
+                );
+            }
+            p.text(
+                pos2(x + col_w * 0.5, wd_rect.center().y),
+                Align2::CENTER_CENTER,
+                weekday_short_vi(*wd),
+                FontId::proportional(11.0),
+                tokens.muted,
+            );
+        }
+        p.line_segment([wd_rect.left_bottom(), wd_rect.right_bottom()], line_stroke);
+    }
+
+    let days = month_grid_days(anchor_date.year(), anchor_date.month());
+    let rows = days.len() / 7;
+    let grid_h = (avail_h - 24.0).max(rows as f32 * 80.0);
+    let row_h = grid_h / rows as f32;
+
+    let (grid_rect, _) = ui.allocate_exact_size(vec2(avail_w, grid_h), egui::Sense::hover());
+    let p = ui.painter_at(grid_rect);
+
+    for (idx, &day) in days.iter().enumerate() {
+        let r = idx / 7;
+        let c = idx % 7;
+        let cell_rect = Rect::from_min_size(
+            pos2(
+                grid_rect.left() + c as f32 * col_w,
+                grid_rect.top() + r as f32 * row_h,
+            ),
+            vec2(col_w, row_h),
+        );
+
+        if c > 0 {
+            p.line_segment([cell_rect.left_top(), cell_rect.left_bottom()], line_stroke);
+        }
+        p.line_segment(
+            [cell_rect.left_bottom(), cell_rect.right_bottom()],
+            line_stroke,
+        );
+
+        let is_today = day == today;
+        let in_month = day.month() == anchor_date.month() && day.year() == anchor_date.year();
+
+        // Day number top-center
+        let num_center = pos2(cell_rect.center().x, cell_rect.top() + 14.0);
+        if is_today {
+            p.circle_filled(num_center, 12.0, tokens.accent);
+        }
+        let num_text = if day.day() == 1 {
+            format!("1 thg {}", day.month())
+        } else {
+            day.day().to_string()
+        };
+        let num_color = if is_today {
+            tokens.accent_ink
+        } else if in_month {
+            tokens.ink
+        } else {
+            tokens.faint
+        };
+        p.text(
+            num_center,
+            Align2::CENTER_CENTER,
+            num_text,
+            FontId::proportional(12.0),
+            num_color,
+        );
+
+        // Lunar label on right of cell top
+        let lunar = solar_to_lunar(day);
+        let show_lunar = match lunar_mode {
+            LunarDisplayMode::Mung1AndRam => lunar.is_mung_1_or_ram(),
+            LunarDisplayMode::EveryDay => true,
+            LunarDisplayMode::Hidden => false,
+        };
+        if show_lunar {
+            p.text(
+                pos2(cell_rect.right() - 6.0, cell_rect.top() + 14.0),
+                Align2::RIGHT_CENTER,
+                lunar.short_label(false),
+                FontId::proportional(10.0),
+                tokens.faint,
+            );
+        }
+
+        // Day events (all-day first, then timed)
+        let mut day_occs: Vec<&Occurrence> = occurrences
+            .iter()
+            .filter(|o| o.intersects_day(day))
+            .collect();
+        day_occs.sort_by_key(|o| match &o.when {
+            When::AllDay { .. } => (0, 0),
+            When::Timed { start, .. } => (1, start.hour() * 60 + start.minute()),
+        });
+
+        let item_h = 20.0;
+        let start_y = cell_rect.top() + 28.0;
+        let max_slots = ((cell_rect.height() - 32.0) / (item_h + 2.0))
+            .floor()
+            .max(1.0) as usize;
+        let has_overflow = day_occs.len() > max_slots;
+        let visible_count = if has_overflow {
+            max_slots.saturating_sub(1)
+        } else {
+            day_occs.len()
+        };
+
+        let cell_clip = p.with_clip_rect(cell_rect.shrink2(vec2(2.0, 2.0)));
+        for (slot, occ) in day_occs.iter().take(visible_count).enumerate() {
+            let y = start_y + slot as f32 * (item_h + 2.0);
+            let bg = calendars
+                .get(occ.calendar_id.as_str())
+                .map(|cal| tokens.resolve_calendar_color(&cal.color))
+                .unwrap_or(tokens.cal_jade);
+
+            if occ.is_all_day() {
+                let chip_rect = Rect::from_min_size(
+                    pos2(cell_rect.left() + 4.0, y),
+                    vec2((col_w - 10.0).max(12.0), item_h),
+                );
+                cell_clip.rect_filled(chip_rect, CornerRadius::same(4), bg);
+                cell_clip.text(
+                    pos2(chip_rect.left() + 6.0, chip_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &occ.title,
+                    FontId::proportional(11.5),
+                    chip_text_color(bg),
+                );
+            } else {
+                let cy = y + item_h * 0.5;
+                cell_clip.circle_filled(pos2(cell_rect.left() + 10.0, cy), 4.0, bg);
+                let time_str = match &occ.when {
+                    When::Timed { start, .. } => {
+                        format!("{:02}:{:02} ", start.hour(), start.minute())
+                    }
+                    _ => String::new(),
+                };
+                let label = format!("{time_str}{}", occ.title);
+                cell_clip.text(
+                    pos2(cell_rect.left() + 18.0, cy),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(11.5),
+                    tokens.ink,
+                );
+            }
+        }
+
+        if has_overflow {
+            let hidden = day_occs.len() - visible_count;
+            let y = start_y + visible_count as f32 * (item_h + 2.0);
+            cell_clip.text(
+                pos2(cell_rect.left() + 10.0, y + item_h * 0.5),
+                Align2::LEFT_CENTER,
+                format!("+{hidden} mục khác"),
+                FontId::proportional(11.5),
+                tokens.muted,
+            );
+        }
+
+        let resp = ui.interact(
+            cell_rect,
+            ui.scope_id().with(("month_cell", day)),
+            egui::Sense::click(),
+        );
+        if resp.clicked() {
+            clicked_date = Some(day);
+        }
+    }
+
+    clicked_date
+}

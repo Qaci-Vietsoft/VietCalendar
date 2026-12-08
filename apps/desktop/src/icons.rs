@@ -1,0 +1,184 @@
+//! Minimal 20px outline vector icons drawn with `egui::Painter` (1.7px stroke)
+//! matching `docs/ui-v2-spec.md`.
+
+use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
+
+#[derive(Debug, Clone, Copy)]
+pub enum Icon {
+    Menu,
+    ChevronLeft,
+    ChevronRight,
+    ChevronDown,
+    ChevronUp,
+    Plus,
+    Search,
+    Moon,
+    Bell,
+    Help,
+    Settings,
+    People,
+    Check,
+    Sun,
+}
+
+pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let s = rect.width().min(rect.height()) / 24.0;
+    let o = rect.center() - vec2(12.0 * s, 12.0 * s);
+    let p = |x: f32, y: f32| -> Pos2 { pos2(o.x + x * s, o.y + y * s) };
+    let stroke = Stroke::new((1.7 * s).max(1.2), color);
+
+    match icon {
+        Icon::Menu => {
+            for y in [7.0, 12.0, 17.0] {
+                painter.line_segment([p(4.0, y), p(20.0, y)], stroke);
+            }
+        }
+        Icon::ChevronLeft => {
+            painter.line_segment([p(14.5, 6.0), p(8.5, 12.0)], stroke);
+            painter.line_segment([p(8.5, 12.0), p(14.5, 18.0)], stroke);
+        }
+        Icon::ChevronRight => {
+            painter.line_segment([p(9.5, 6.0), p(15.5, 12.0)], stroke);
+            painter.line_segment([p(15.5, 12.0), p(9.5, 18.0)], stroke);
+        }
+        Icon::ChevronDown => {
+            painter.line_segment([p(7.0, 10.0), p(12.0, 15.0)], stroke);
+            painter.line_segment([p(12.0, 15.0), p(17.0, 10.0)], stroke);
+        }
+        Icon::ChevronUp => {
+            painter.line_segment([p(7.0, 14.0), p(12.0, 9.0)], stroke);
+            painter.line_segment([p(12.0, 9.0), p(17.0, 14.0)], stroke);
+        }
+        Icon::Plus => {
+            painter.line_segment([p(12.0, 5.0), p(12.0, 19.0)], stroke);
+            painter.line_segment([p(5.0, 12.0), p(19.0, 12.0)], stroke);
+        }
+        Icon::Search => {
+            painter.circle_stroke(p(11.0, 11.0), 6.0 * s, stroke);
+            painter.line_segment([p(15.5, 15.5), p(20.0, 20.0)], stroke);
+        }
+        Icon::Moon => {
+            // Crescent moon arc approximated by polyline
+            let pts: Vec<Pos2> = [
+                (15.5, 4.5),
+                (11.5, 5.0),
+                (8.0, 7.5),
+                (6.5, 11.5),
+                (7.5, 15.5),
+                (10.5, 18.5),
+                (14.8, 19.3),
+                (18.5, 17.5),
+                (14.5, 16.8),
+                (12.2, 14.2),
+                (11.8, 10.5),
+                (13.2, 7.2),
+                (15.5, 4.5),
+            ]
+            .iter()
+            .map(|&(x, y)| p(x, y))
+            .collect();
+            painter.add(egui::Shape::line(pts, stroke));
+        }
+        Icon::Bell => {
+            let arch = [
+                p(6.0, 17.0),
+                p(6.0, 11.0),
+                p(7.2, 7.2),
+                p(10.0, 5.3),
+                p(14.0, 5.3),
+                p(16.8, 7.2),
+                p(18.0, 11.0),
+                p(18.0, 17.0),
+            ];
+            painter.add(egui::Shape::line(arch.to_vec(), stroke));
+            painter.line_segment([p(4.0, 17.0), p(20.0, 17.0)], stroke);
+            painter.line_segment([p(10.0, 20.0), p(14.0, 20.0)], stroke);
+        }
+        Icon::Help => {
+            painter.circle_stroke(p(12.0, 12.0), 9.0 * s, stroke);
+            let q = [
+                p(9.6, 9.5),
+                p(10.5, 8.0),
+                p(12.3, 7.8),
+                p(13.9, 8.8),
+                p(13.7, 10.7),
+                p(12.0, 12.1),
+                p(12.0, 13.8),
+            ];
+            painter.add(egui::Shape::line(q.to_vec(), stroke));
+            painter.circle_filled(p(12.0, 16.8), (1.1 * s).max(1.0), color);
+        }
+        Icon::Settings => {
+            painter.circle_stroke(p(12.0, 12.0), 3.2 * s, stroke);
+            for (x1, y1, x2, y2) in [
+                (12.0, 3.0, 12.0, 5.8),
+                (12.0, 18.2, 12.0, 21.0),
+                (3.0, 12.0, 5.8, 12.0),
+                (18.2, 12.0, 21.0, 12.0),
+                (5.6, 5.6, 7.6, 7.6),
+                (16.4, 16.4, 18.4, 18.4),
+                (18.4, 5.6, 16.4, 7.6),
+                (7.6, 16.4, 5.6, 18.4),
+            ] {
+                painter.line_segment([p(x1, y1), p(x2, y2)], stroke);
+            }
+        }
+        Icon::People => {
+            painter.circle_stroke(p(9.0, 8.0), 3.2 * s, stroke);
+            let shoulders = [
+                p(3.0, 19.0),
+                p(4.0, 15.5),
+                p(6.5, 13.8),
+                p(9.0, 13.5),
+                p(11.5, 13.8),
+                p(14.0, 15.5),
+                p(15.0, 19.0),
+            ];
+            painter.add(egui::Shape::line(shoulders.to_vec(), stroke));
+            let second = [p(16.0, 6.0), p(17.8, 8.0), p(16.0, 10.5)];
+            painter.add(egui::Shape::line(second.to_vec(), stroke));
+            let second_s = [p(17.5, 14.0), p(19.8, 15.8), p(20.5, 19.0)];
+            painter.add(egui::Shape::line(second_s.to_vec(), stroke));
+        }
+        Icon::Check => {
+            let check_stroke = Stroke::new((2.4 * s).max(1.5), color);
+            painter.line_segment([p(5.0, 12.5), p(9.5, 17.0)], check_stroke);
+            painter.line_segment([p(9.5, 17.0), p(19.0, 7.5)], check_stroke);
+        }
+        Icon::Sun => {
+            painter.circle_stroke(p(12.0, 12.0), 4.0 * s, stroke);
+            for (x1, y1, x2, y2) in [
+                (12.0, 2.5, 12.0, 5.0),
+                (12.0, 19.0, 12.0, 21.5),
+                (2.5, 12.0, 5.0, 12.0),
+                (19.0, 12.0, 21.5, 12.0),
+                (5.2, 5.2, 7.0, 7.0),
+                (17.0, 17.0, 18.8, 18.8),
+                (18.8, 5.2, 17.0, 7.0),
+                (7.0, 17.0, 5.2, 18.8),
+            ] {
+                painter.line_segment([p(x1, y1), p(x2, y2)], stroke);
+            }
+        }
+    }
+}
+
+/// Draw a 40x40 (or custom size) circular icon button with hover highlight.
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    size: f32,
+    icon: Icon,
+    color: Color32,
+    hover_bg: Color32,
+    tooltip: &str,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .circle_filled(rect.center(), size * 0.5, hover_bg);
+    }
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    paint_icon(ui.painter(), icon_rect, icon, color);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    response.on_hover_text(tooltip)
+}
