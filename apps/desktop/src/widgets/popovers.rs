@@ -1,4 +1,6 @@
-use crate::data::{Calendar, EffectiveRole, Occurrence, When, format_local_rfc3339};
+use crate::data::{
+    AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, Occurrence, When, format_local_rfc3339,
+};
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::lunar::solar_to_lunar;
 use crate::theme::ThemeTokens;
@@ -8,8 +10,8 @@ use egui::{
     Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, pos2, vec2,
 };
 use vietcal_client::{
-    AllDay as ApiAllDay, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat, Scope,
-    Timed as ApiTimed, When as ApiWhen,
+    AllDay as ApiAllDay, Answer, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat,
+    Reply, Response, Scope, Timed as ApiTimed, When as ApiWhen,
 };
 
 #[derive(Debug, Clone)]
@@ -336,6 +338,44 @@ pub struct EventPopoverState {
     pub occ: Occurrence,
     pub full_event: Option<ApiEvent>,
     pub anchor_rect: Rect,
+    pub rsvp_note: String,
+    pub rsvp_note_loaded: bool,
+    pub propose_open: bool,
+    pub propose_date: String,
+    pub propose_start: String,
+    pub propose_end: String,
+    pub rsvp_feedback: Option<String>,
+    pub fetched_rsvp_details: bool,
+}
+
+impl EventPopoverState {
+    pub fn new(occ: Occurrence, full_event: Option<ApiEvent>, anchor_rect: Rect) -> Self {
+        let (p_date, p_start, p_end) = match &occ.when {
+            When::AllDay { start_date, .. } => (
+                start_date.format("%d/%m/%Y").to_string(),
+                "09:00".to_string(),
+                "10:00".to_string(),
+            ),
+            When::Timed { start, end } => (
+                start.date().format("%d/%m/%Y").to_string(),
+                start.format("%H:%M").to_string(),
+                end.format("%H:%M").to_string(),
+            ),
+        };
+        Self {
+            occ,
+            full_event,
+            anchor_rect,
+            rsvp_note: String::new(),
+            rsvp_note_loaded: false,
+            propose_open: false,
+            propose_date: p_date,
+            propose_start: p_start,
+            propose_end: p_end,
+            rsvp_feedback: None,
+            fetched_rsvp_details: false,
+        }
+    }
 }
 
 pub enum EventPopoverAction {
@@ -343,20 +383,37 @@ pub enum EventPopoverAction {
     Edit,
     Delete,
     Close,
+    Rsvp(Response),
+    ProposeTime(ApiTimed),
 }
 
 pub fn show_event_popover(
     ctx: &egui::Context,
     tokens: &ThemeTokens,
     calendars: &[Calendar],
-    state: &EventPopoverState,
+    source: &mut dyn CalendarSource,
+    state: &mut EventPopoverState,
 ) -> EventPopoverAction {
     let mut action = EventPopoverAction::None;
     let _anim = ctx.animate_bool_with_time(egui::Id::NULL.with("event_popover_anim"), true, 0.16);
     let screen = ctx.content_rect();
     let pop_w = 400.0;
-    let pop_h = 260.0;
+    let pop_h = if state.propose_open { 440.0 } else { 320.0 };
     let pos = clamp_popover_pos(state.anchor_rect, pop_w, pop_h, screen);
+
+    if !state.fetched_rsvp_details {
+        state.fetched_rsvp_details = true;
+        if state.occ.is_invited {
+            source.fetch_rsvp(&state.occ.event_id, ctx);
+        }
+        source.fetch_attendees(&state.occ.event_id, ctx);
+    }
+    if !state.rsvp_note_loaded
+        && let Some(inv) = source.get_rsvp(&state.occ.event_id)
+    {
+        state.rsvp_note = inv.note.clone();
+        state.rsvp_note_loaded = true;
+    }
 
     let cal = calendars.iter().find(|c| c.id == state.occ.calendar_id);
     let editable = cal.is_some_and(|c| {
@@ -368,6 +425,13 @@ pub fn show_event_popover(
     let cal_color = cal
         .map(|c| tokens.resolve_calendar_color(&c.color))
         .unwrap_or(tokens.cal_jade);
+    let attendees = source.get_attendees(&state.occ.event_id).unwrap_or(&[]);
+    let guests = state
+        .full_event
+        .as_ref()
+        .map(|e| e.guests.as_slice())
+        .unwrap_or(&[]);
+    let inv = source.get_rsvp(&state.occ.event_id);
 
     let area_resp = egui::Area::new(egui::Id::NULL.with("event_detail_popover"))
         .order(egui::Order::Foreground)
@@ -495,9 +559,231 @@ pub fn show_event_popover(
                         });
                     }
 
+                    if !guests.is_empty() || !attendees.is_empty() {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let (ir, _) =
+                                ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                            paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
+                            ui.add_space(6.0);
+                            ui.vertical(|ui| {
+                                let total = guests.len().max(attendees.len());
+                                let yes_count =
+                                    attendees.iter().filter(|a| a.answer == Answer::Yes).count();
+                                let header = if attendees.is_empty() {
+                                    format!("{total} khách")
+                                } else {
+                                    format!("{total} khách · {yes_count} đồng ý")
+                                };
+                                ui.label(RichText::new(header).size(12.5).color(tokens.ink));
+
+                                if !attendees.is_empty() {
+                                    for a in attendees {
+                                        let name = guests
+                                            .iter()
+                                            .find(|g| g.email.eq_ignore_ascii_case(&a.email))
+                                            .and_then(|g| g.name.as_deref())
+                                            .unwrap_or(&a.email);
+                                        let mark = match a.answer {
+                                            Answer::Yes => "✓",
+                                            Answer::No => "✕",
+                                            Answer::Maybe => "?",
+                                            Answer::Pending => "·",
+                                        };
+                                        let mut line = format!("{name} {mark}");
+                                        if !a.note.is_empty() {
+                                            line.push_str(&format!(" — \"{}\"", a.note));
+                                        }
+                                        if let Some(prop) = &a.proposal {
+                                            line.push_str(&format!(
+                                                " (Đề xuất: {} – {})",
+                                                short_time(&prop.start),
+                                                short_time(&prop.end)
+                                            ));
+                                        }
+                                        ui.label(
+                                            RichText::new(line).size(12.0).color(tokens.muted),
+                                        );
+                                    }
+                                } else {
+                                    let names: Vec<&str> = guests
+                                        .iter()
+                                        .map(|g| g.name.as_deref().unwrap_or(&g.email))
+                                        .collect();
+                                    ui.label(
+                                        RichText::new(names.join(" · "))
+                                            .size(12.0)
+                                            .color(tokens.muted),
+                                    );
+                                }
+                            });
+                        });
+                    }
+
                     if let Some(c) = cal {
                         ui.add_space(8.0);
                         ui.label(RichText::new(&c.name).size(12.0).color(tokens.faint));
+                    }
+
+                    if state.occ.is_invited || inv.is_some() {
+                        ui.add_space(10.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        let current_answer = inv
+                            .map(|i| match i.answer {
+                                Answer::Yes => AttendeeAnswer::Yes,
+                                Answer::No => AttendeeAnswer::No,
+                                Answer::Maybe => AttendeeAnswer::Maybe,
+                                Answer::Pending => AttendeeAnswer::Pending,
+                            })
+                            .unwrap_or(state.occ.answer);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Bạn tham gia?").size(12.5).color(tokens.ink));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    for (reply, ans_match, label) in [
+                                        (Reply::Maybe, AttendeeAnswer::Maybe, "Có thể"),
+                                        (Reply::No, AttendeeAnswer::No, "Không"),
+                                        (Reply::Yes, AttendeeAnswer::Yes, "Có"),
+                                    ] {
+                                        let active = current_answer == ans_match;
+                                        let btn = egui::Button::new(
+                                            RichText::new(label).size(12.5).color(if active {
+                                                tokens.accent_ink
+                                            } else {
+                                                tokens.ink
+                                            }),
+                                        )
+                                        .fill(if active {
+                                            tokens.accent
+                                        } else {
+                                            tokens.surface
+                                        })
+                                        .stroke(Stroke::new(
+                                            1.0,
+                                            if active { tokens.accent } else { tokens.line },
+                                        ))
+                                        .corner_radius(CornerRadius::same(14))
+                                        .min_size(vec2(56.0, 28.0));
+                                        if ui.add(btn).clicked() {
+                                            action = EventPopoverAction::Rsvp(Response {
+                                                answer: reply,
+                                                note: state.rsvp_note.trim().to_string(),
+                                            });
+                                        }
+                                    }
+                                },
+                            );
+                        });
+
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let note_resp = ui.add(
+                                egui::TextEdit::singleline(&mut state.rsvp_note)
+                                    .hint_text("Ghi chú trả lời (tùy chọn)…")
+                                    .desired_width(220.0),
+                            );
+                            note_resp.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "Ghi chú trả lời",
+                                )
+                            });
+                            let prop_label = if state.propose_open {
+                                "Đóng đề xuất"
+                            } else {
+                                "Đề xuất giờ khác"
+                            };
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(prop_label).size(12.0).color(tokens.accent),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                )
+                                .clicked()
+                            {
+                                state.propose_open = !state.propose_open;
+                            }
+                        });
+
+                        if state.propose_open {
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.propose_date)
+                                        .desired_width(94.0)
+                                        .hint_text("dd/mm/yyyy"),
+                                )
+                                .widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::TextInput,
+                                        true,
+                                        "Ngày đề xuất",
+                                    )
+                                });
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.propose_start)
+                                        .desired_width(54.0)
+                                        .hint_text("HH:MM"),
+                                )
+                                .widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::TextInput,
+                                        true,
+                                        "Giờ bắt đầu đề xuất",
+                                    )
+                                });
+                                ui.label("–");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.propose_end)
+                                        .desired_width(54.0)
+                                        .hint_text("HH:MM"),
+                                )
+                                .widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::TextInput,
+                                        true,
+                                        "Giờ kết thúc đề xuất",
+                                    )
+                                });
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Gửi")
+                                                .size(12.5)
+                                                .color(tokens.accent_ink),
+                                        )
+                                        .fill(tokens.accent)
+                                        .stroke(Stroke::NONE)
+                                        .corner_radius(CornerRadius::same(14)),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Some(timed) = build_proposal_timed(
+                                        &state.propose_date,
+                                        &state.propose_start,
+                                        &state.propose_end,
+                                    ) {
+                                        action = EventPopoverAction::ProposeTime(timed);
+                                        state.propose_open = false;
+                                    } else {
+                                        state.rsvp_feedback = Some(
+                                            "Ngày/giờ đề xuất không hợp lệ (dd/mm/yyyy, HH:MM)."
+                                                .to_string(),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+
+                        if let Some(fb) = &state.rsvp_feedback {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(fb).size(12.0).color(tokens.accent));
+                        }
                     }
                 });
         });
@@ -683,4 +969,32 @@ fn clamp_popover_pos(anchor: Rect, w: f32, h: f32, screen: Rect) -> Pos2 {
         .top()
         .clamp(screen.top() + 8.0, (screen.bottom() - h - 8.0).max(8.0));
     pos2(x, y)
+}
+
+fn short_time(raw: &str) -> String {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return dt
+            .with_timezone(&chrono::Local)
+            .format("%d/%m %H:%M")
+            .to_string();
+    }
+    raw.to_string()
+}
+
+fn build_proposal_timed(date_str: &str, start_str: &str, end_str: &str) -> Option<ApiTimed> {
+    let date = NaiveDate::parse_from_str(date_str.trim(), "%d/%m/%Y")
+        .or_else(|_| NaiveDate::parse_from_str(date_str.trim(), "%Y-%m-%d"))
+        .ok()?;
+    let st = NaiveTime::parse_from_str(start_str.trim(), "%H:%M").ok()?;
+    let et = NaiveTime::parse_from_str(end_str.trim(), "%H:%M").ok()?;
+    let s_dt = NaiveDateTime::new(date, st);
+    let e_dt = NaiveDateTime::new(date, et);
+    if e_dt <= s_dt {
+        return None;
+    }
+    Some(ApiTimed {
+        start: format_local_rfc3339(s_dt),
+        end: format_local_rfc3339(e_dt),
+        timezone: "Asia/Ho_Chi_Minh".to_string(),
+    })
 }

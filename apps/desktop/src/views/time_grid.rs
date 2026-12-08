@@ -1,5 +1,6 @@
 use crate::data::{Calendar, EffectiveRole, Occurrence, When};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
 use crate::views::{
     format_dd_mm_yyyy, layout_day_timed_events, monday_of_week, weekday_full_vi, weekday_short_vi,
@@ -87,6 +88,7 @@ pub struct TimeGridOptions<'a> {
     pub lunar_mode: LunarDisplayMode,
     pub auto_scroll_to_now: bool,
     pub draft: Option<&'a DraftSlot>,
+    pub overlays: &'a [PersonOverlay],
 }
 
 pub fn snap_15(minutes: f32) -> i32 {
@@ -336,12 +338,20 @@ pub fn show_time_grid(
                 line_stroke,
             );
 
-            let positioned = layout_day_timed_events(occurrences, day);
+            let active_overlays: Vec<&PersonOverlay> = opts
+                .overlays
+                .iter()
+                .filter(|o| o.person.shown && o.access != PersonAccess::None)
+                .collect();
+            let group_count = 1 + active_overlays.len();
             let usable_w = (col_w - 8.0).max(16.0);
+            let my_usable_w = usable_w / group_count as f32;
+
+            let positioned = layout_day_timed_events(occurrences, day);
             for pe in positioned {
                 let top = grid_rect.top() + (pe.start_min / 60.0) * HOUR_H;
                 let h = ((pe.end_min - pe.start_min) / 60.0 * HOUR_H - 1.0).max(18.0);
-                let slot_w = usable_w / pe.col_count as f32;
+                let slot_w = my_usable_w / pe.col_count as f32;
                 let left = col_left + pe.col as f32 * slot_w + 1.0;
                 let chip_rect =
                     Rect::from_min_size(pos2(left, top), vec2((slot_w - 1.0).max(10.0), h));
@@ -479,6 +489,114 @@ pub fn show_time_grid(
                             ui.label(loc);
                         }
                     });
+                }
+            }
+
+            // Side-by-side colleague overlay columns ("Tìm người")
+            for (ov_idx, ov) in active_overlays.iter().enumerate() {
+                let ov_color = person_color(tokens, ov.person.color_index);
+                let ov_left = col_left + (ov_idx + 1) as f32 * my_usable_w + 1.0;
+                let ov_w = (my_usable_w - 2.0).max(10.0);
+
+                // Detailed events (solid chips in person's colour, read-only)
+                let ov_positioned = layout_day_timed_events(&ov.events, day);
+                for pe in ov_positioned {
+                    let top = grid_rect.top() + (pe.start_min / 60.0) * HOUR_H;
+                    let h = ((pe.end_min - pe.start_min) / 60.0 * HOUR_H - 1.0).max(18.0);
+                    let slot_w = ov_w / pe.col_count as f32;
+                    let left = ov_left + pe.col as f32 * slot_w;
+                    let chip_rect =
+                        Rect::from_min_size(pos2(left, top), vec2((slot_w - 1.0).max(8.0), h));
+                    let fg = chip_text_color(ov_color);
+                    p.rect_filled(chip_rect, CornerRadius::same(CHIP_RADIUS), ov_color);
+                    p.rect_stroke(
+                        chip_rect,
+                        CornerRadius::same(CHIP_RADIUS),
+                        Stroke::new(1.0, tokens.surface),
+                        egui::StrokeKind::Inside,
+                    );
+                    let cp = p.with_clip_rect(chip_rect.shrink2(vec2(3.0, 2.0)));
+                    cp.text(
+                        pos2(chip_rect.left() + 5.0, chip_rect.top() + 3.0),
+                        Align2::LEFT_TOP,
+                        &pe.occ.title,
+                        FontId::proportional(11.5),
+                        fg,
+                    );
+                    let resp = ui.interact(
+                        chip_rect,
+                        ui.scope_id()
+                            .with(("ov_ev", &ov.person.id, &pe.occ.instance_key, day)),
+                        egui::Sense::click(),
+                    );
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &pe.occ.title)
+                    });
+                    if resp.clicked() {
+                        result.clicked_event = Some((pe.occ.clone(), chip_rect));
+                    }
+                    if resp.hovered() {
+                        resp.on_hover_ui(|ui| {
+                            ui.label(egui::RichText::new(&pe.occ.title).strong());
+                            ui.label(&ov.person.name);
+                            ui.label(format_time_range(&pe.occ.when));
+                        });
+                    }
+                }
+
+                // Busy blocks ("Bận", 12% tint + 1px border)
+                let day_start = day.and_hms_opt(0, 0, 0).unwrap();
+                let day_end = (day + Duration::days(1)).and_hms_opt(0, 0, 0).unwrap();
+                for (b_idx, &(bs, be)) in ov.busy.iter().enumerate() {
+                    if be <= day_start || bs >= day_end {
+                        continue;
+                    }
+                    let cs = bs.max(day_start);
+                    let ce = be.min(day_end);
+                    let s_min = (cs - day_start).num_minutes() as f32;
+                    let e_min = ((ce - day_start).num_minutes() as f32).max(s_min + 15.0);
+                    let top = grid_rect.top() + (s_min / 60.0) * HOUR_H;
+                    let h = ((e_min - s_min) / 60.0 * HOUR_H - 1.0).max(18.0);
+                    let busy_rect = Rect::from_min_size(pos2(ov_left, top), vec2(ov_w, h));
+                    p.rect_filled(
+                        busy_rect,
+                        CornerRadius::same(CHIP_RADIUS),
+                        ov_color.gamma_multiply(0.12),
+                    );
+                    p.rect_stroke(
+                        busy_rect,
+                        CornerRadius::same(CHIP_RADIUS),
+                        Stroke::new(1.0, ov_color),
+                        egui::StrokeKind::Inside,
+                    );
+                    let cp = p.with_clip_rect(busy_rect.shrink2(vec2(3.0, 2.0)));
+                    cp.text(
+                        pos2(busy_rect.left() + 5.0, busy_rect.top() + 3.0),
+                        Align2::LEFT_TOP,
+                        "Bận",
+                        FontId::proportional(11.5),
+                        ov_color,
+                    );
+                    let resp = ui.interact(
+                        busy_rect,
+                        ui.scope_id().with(("ov_busy", &ov.person.id, b_idx, day)),
+                        egui::Sense::hover(),
+                    );
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Label,
+                            true,
+                            format!("{} · Bận", ov.person.name),
+                        )
+                    });
+                    if resp.hovered() {
+                        resp.on_hover_text(format!(
+                            "{} · Bận ({}–{})",
+                            ov.person.name,
+                            cs.format("%H:%M"),
+                            ce.format("%H:%M")
+                        ));
+                    }
                 }
             }
 

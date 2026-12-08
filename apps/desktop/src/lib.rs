@@ -4,6 +4,8 @@ pub mod data;
 pub mod fonts;
 pub mod icons;
 pub mod lunar;
+pub mod notifications;
+pub mod people;
 pub mod theme;
 pub mod views;
 pub mod widgets;

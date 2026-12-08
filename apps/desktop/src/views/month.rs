@@ -1,5 +1,6 @@
 use crate::data::{Calendar, Occurrence, When};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
 use crate::views::{month_grid_days, weekday_short_vi};
 use chrono::{Datelike, NaiveDate, Timelike, Weekday};
@@ -12,11 +13,13 @@ pub struct MonthViewResult {
     pub clicked_event: Option<(Occurrence, Rect)>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show_month_view(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
     calendars: &HashMap<&str, &Calendar>,
     occurrences: &[Occurrence],
+    overlays: &[PersonOverlay],
     anchor_date: NaiveDate,
     today: NaiveDate,
     lunar_mode: LunarDisplayMode,
@@ -132,12 +135,24 @@ pub fn show_month_view(
             );
         }
 
-        // Day events (all-day first, then timed)
-        let mut day_occs: Vec<&Occurrence> = occurrences
+        // Day events (all-day first, then timed) — own + detailed colleague events
+        let mut day_occs: Vec<(&Occurrence, Option<egui::Color32>)> = occurrences
             .iter()
             .filter(|o| o.intersects_day(day))
+            .map(|o| (o, None))
             .collect();
-        day_occs.sort_by_key(|o| match &o.when {
+        for ov in overlays
+            .iter()
+            .filter(|ov| ov.person.shown && ov.access == PersonAccess::Details)
+        {
+            let col = person_color(tokens, ov.person.color_index);
+            for o in &ov.events {
+                if o.intersects_day(day) {
+                    day_occs.push((o, Some(col)));
+                }
+            }
+        }
+        day_occs.sort_by_key(|(o, _)| match &o.when {
             When::AllDay { .. } => (0, 0),
             When::Timed { start, .. } => (1, start.hour() * 60 + start.minute()),
         });
@@ -156,12 +171,14 @@ pub fn show_month_view(
 
         let cell_clip = p.with_clip_rect(cell_rect.shrink2(vec2(2.0, 2.0)));
         let mut event_clicked_in_cell = false;
-        for (slot, occ) in day_occs.iter().take(visible_count).enumerate() {
+        for (slot, (occ, override_color)) in day_occs.iter().take(visible_count).enumerate() {
             let y = start_y + slot as f32 * (item_h + 2.0);
-            let bg = calendars
-                .get(occ.calendar_id.as_str())
-                .map(|cal| tokens.resolve_calendar_color(&cal.color))
-                .unwrap_or(tokens.cal_jade);
+            let bg = override_color.unwrap_or_else(|| {
+                calendars
+                    .get(occ.calendar_id.as_str())
+                    .map(|cal| tokens.resolve_calendar_color(&cal.color))
+                    .unwrap_or(tokens.cal_jade)
+            });
             let item_rect = Rect::from_min_size(
                 pos2(cell_rect.left() + 4.0, y),
                 vec2((col_w - 10.0).max(12.0), item_h),

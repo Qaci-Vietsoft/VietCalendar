@@ -1,13 +1,15 @@
 //! Calendar data types, `CalendarSource` trait, in-memory fixture, and `vietcal-client` backend.
 
 use crate::auth::format_client_error;
+use crate::people::{FollowedPerson, PersonAccess, PersonOverlay, subtract_intervals};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 use tokio::runtime::Handle;
 use vietcal_client::{
-    AllDay as ApiAllDay, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat, Scope,
-    SolarRule, Timed as ApiTimed, When as ApiWhen,
+    AllDay as ApiAllDay, Attendee, AvailabilityInput, Busy, Contact, Department, Event as ApiEvent,
+    EventInput, EventKind as ApiEventKind, Group, ImportResult, Invitation, Range, Repeat,
+    Resource, Response, Scope, SolarRule, Timed as ApiTimed, User, When as ApiWhen,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct Calendar {
     pub group: CalendarGroup,
     pub visible: bool,
     pub effective_role: EffectiveRole,
+    pub owner_id: String,
+    pub resource_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +77,7 @@ pub struct Occurrence {
     pub kind: EventKind,
     pub busy: bool,
     pub answer: AttendeeAnswer,
+    pub is_invited: bool,
     pub location: Option<String>,
 }
 
@@ -218,6 +223,102 @@ pub trait CalendarSource {
     fn take_mutation(&mut self) -> Option<MutationOutcome> {
         None
     }
+
+    // D3: Directory, contacts & resources
+    fn directory_people(&self) -> &[User] {
+        &[]
+    }
+    fn directory_groups(&self) -> &[Group] {
+        &[]
+    }
+    fn directory_departments(&self) -> &[Department] {
+        &[]
+    }
+    fn contacts(&self) -> &[Contact] {
+        &[]
+    }
+    fn resources(&self) -> &[Resource] {
+        &[]
+    }
+    fn search_people(&mut self, _query: &str, _ctx: &egui::Context) {}
+    fn searched_people(&self) -> Option<&[User]> {
+        None
+    }
+
+    // D3: Invitations & RSVP
+    fn fetch_attendees(&mut self, _event_id: &str, _ctx: &egui::Context) {}
+    fn get_attendees(&self, _event_id: &str) -> Option<&[Attendee]> {
+        None
+    }
+    fn fetch_rsvp(&mut self, _event_id: &str, _ctx: &egui::Context) {}
+    fn get_rsvp(&self, _event_id: &str) -> Option<&Invitation> {
+        None
+    }
+    fn respond_rsvp(&mut self, _event_id: &str, _response: Response, _ctx: &egui::Context) {}
+    fn propose_time(&mut self, _event_id: &str, _proposal: ApiTimed, _ctx: &egui::Context) {}
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        None
+    }
+    fn list_invitations(&self) -> Vec<Occurrence> {
+        Vec::new()
+    }
+
+    // D3: Tìm người overlays
+    fn fetch_overlays(
+        &mut self,
+        _people: &[FollowedPerson],
+        _start: NaiveDate,
+        _end: NaiveDate,
+        _with_busy: bool,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn get_overlays(&self) -> &[PersonOverlay] {
+        &[]
+    }
+
+    // D3: Room availability & slot suggestions
+    fn check_availability(
+        &mut self,
+        _input: AvailabilityInput,
+        _tag: String,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn take_availability(&mut self, _tag: &str) -> Option<Result<Vec<Busy>, String>> {
+        None
+    }
+    fn fetch_suggestions(&mut self, _input: AvailabilityInput, _ctx: &egui::Context) {}
+    fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
+        None
+    }
+
+    // D3: .ics import / export
+    fn export_ics(&mut self, _calendar_id: &str, _ctx: &egui::Context) {}
+    fn take_ics_export(&mut self) -> Option<Result<(String, String), String>> {
+        None
+    }
+    fn import_ics(&mut self, _calendar_id: &str, _source: String, _ctx: &egui::Context) {}
+    fn take_ics_import(&mut self) -> Option<Result<ImportResult, String>> {
+        None
+    }
+
+    // D3: Local alarm scheduler access
+    fn all_occurrences(&self) -> &[Occurrence] {
+        &[]
+    }
+    fn events_cache(&self) -> &HashMap<String, ApiEvent> {
+        static EMPTY: std::sync::OnceLock<HashMap<String, ApiEvent>> = std::sync::OnceLock::new();
+        EMPTY.get_or_init(HashMap::new)
+    }
+}
+
+pub struct DirectorySnapshot {
+    pub people: Vec<User>,
+    pub groups: Vec<Group>,
+    pub departments: Vec<Department>,
+    pub contacts: Vec<Contact>,
+    pub resources: Vec<Resource>,
 }
 
 enum ClientMsg {
@@ -228,6 +329,25 @@ enum ClientMsg {
     },
     FetchedEvent(Box<Result<ApiEvent, String>>),
     Mutated(Box<Result<MutationOutcome, String>>),
+    Directory(Box<Result<DirectorySnapshot, String>>),
+    SearchedPeople(Result<Vec<User>, String>),
+    Attendees {
+        event_id: String,
+        result: Result<Vec<Attendee>, String>,
+    },
+    Rsvp {
+        event_id: String,
+        result: Box<Result<Invitation, String>>,
+    },
+    RsvpFeedback(Result<String, String>),
+    Overlays(Vec<PersonOverlay>),
+    Availability {
+        tag: String,
+        result: Result<Vec<Busy>, String>,
+    },
+    Suggestions(Result<Vec<Range>, String>),
+    IcsExport(Result<(String, String), String>),
+    IcsImport(Result<ImportResult, String>),
 }
 
 /// Live `vietcal-client` backed `CalendarSource`.
@@ -248,6 +368,21 @@ pub struct VietCalClientSource {
     error: Option<String>,
     tx: mpsc::Sender<ClientMsg>,
     rx: mpsc::Receiver<ClientMsg>,
+    // D3 caches & channels
+    people: Vec<User>,
+    groups: Vec<Group>,
+    departments: Vec<Department>,
+    contacts: Vec<Contact>,
+    resources: Vec<Resource>,
+    searched_people: Option<Vec<User>>,
+    attendees_cache: HashMap<String, Vec<Attendee>>,
+    rsvp_cache: HashMap<String, Invitation>,
+    rsvp_feedback: VecDeque<Result<String, String>>,
+    overlays: Vec<PersonOverlay>,
+    availability_results: HashMap<String, Result<Vec<Busy>, String>>,
+    suggestions_result: Option<Result<Vec<Range>, String>>,
+    ics_export_result: Option<Result<(String, String), String>>,
+    ics_import_result: Option<Result<ImportResult, String>>,
 }
 
 impl VietCalClientSource {
@@ -275,9 +410,48 @@ impl VietCalClientSource {
             error: None,
             tx,
             rx,
+            people: Vec::new(),
+            groups: Vec::new(),
+            departments: Vec::new(),
+            contacts: Vec::new(),
+            resources: Vec::new(),
+            searched_people: None,
+            attendees_cache: HashMap::new(),
+            rsvp_cache: HashMap::new(),
+            rsvp_feedback: VecDeque::new(),
+            overlays: Vec::new(),
+            availability_results: HashMap::new(),
+            suggestions_result: None,
+            ics_export_result: None,
+            ics_import_result: None,
         };
         src.fetch_calendars(ctx);
+        src.fetch_directory(ctx);
         src
+    }
+
+    fn fetch_directory(&mut self, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let (people, groups, departments, contacts, resources) = tokio::join!(
+                client.people(None),
+                client.groups(None),
+                client.departments(None),
+                client.contacts(None),
+                client.resources(),
+            );
+            let res = Ok(DirectorySnapshot {
+                people: people.unwrap_or_default(),
+                groups: groups.unwrap_or_default(),
+                departments: departments.unwrap_or_default(),
+                contacts: contacts.unwrap_or_default(),
+                resources: resources.unwrap_or_default(),
+            });
+            let _ = tx.send(ClientMsg::Directory(Box::new(res)));
+            ctx.request_repaint();
+        });
     }
 
     fn fetch_calendars(&mut self, ctx: &egui::Context) {
@@ -432,6 +606,56 @@ impl CalendarSource for VietCalClientSource {
                         self.error = Some(err);
                     }
                 },
+                ClientMsg::Directory(res) => {
+                    if let Ok(snap) = *res {
+                        self.people = snap.people;
+                        self.groups = snap.groups;
+                        self.departments = snap.departments;
+                        self.contacts = snap.contacts;
+                        self.resources = snap.resources;
+                    }
+                }
+                ClientMsg::SearchedPeople(res) => {
+                    if let Ok(list) = res {
+                        self.searched_people = Some(list);
+                    }
+                }
+                ClientMsg::Attendees { event_id, result } => {
+                    if let Ok(list) = result {
+                        self.attendees_cache.insert(event_id, list);
+                    }
+                }
+                ClientMsg::Rsvp { event_id, result } => {
+                    if let Ok(inv) = *result {
+                        self.rsvp_cache.insert(event_id, inv);
+                    }
+                }
+                ClientMsg::RsvpFeedback(res) => {
+                    if res.is_ok() {
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                    }
+                    self.rsvp_feedback.push_back(res);
+                }
+                ClientMsg::Overlays(overlays) => {
+                    self.overlays = overlays;
+                }
+                ClientMsg::Availability { tag, result } => {
+                    self.availability_results.insert(tag, result);
+                }
+                ClientMsg::Suggestions(res) => {
+                    self.suggestions_result = Some(res);
+                }
+                ClientMsg::IcsExport(res) => {
+                    self.ics_export_result = Some(res);
+                }
+                ClientMsg::IcsImport(res) => {
+                    if res.is_ok() {
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                    }
+                    self.ics_import_result = Some(res);
+                }
             }
         }
         calendars_changed
@@ -559,6 +783,340 @@ impl CalendarSource for VietCalClientSource {
     fn take_mutation(&mut self) -> Option<MutationOutcome> {
         self.mutations.pop_front()
     }
+
+    fn directory_people(&self) -> &[User] {
+        &self.people
+    }
+    fn directory_groups(&self) -> &[Group] {
+        &self.groups
+    }
+    fn directory_departments(&self) -> &[Department] {
+        &self.departments
+    }
+    fn contacts(&self) -> &[Contact] {
+        &self.contacts
+    }
+    fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+    fn search_people(&mut self, query: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let q = query.trim().to_string();
+        if q.is_empty() {
+            self.searched_people = None;
+            return;
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client.people(Some(&q)).await.map_err(format_client_error);
+            let _ = tx.send(ClientMsg::SearchedPeople(res));
+            ctx.request_repaint();
+        });
+    }
+    fn searched_people(&self) -> Option<&[User]> {
+        self.searched_people.as_deref()
+    }
+
+    fn fetch_attendees(&mut self, event_id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .attendees(&event_id)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Attendees {
+                event_id,
+                result: res,
+            });
+            ctx.request_repaint();
+        });
+    }
+    fn get_attendees(&self, event_id: &str) -> Option<&[Attendee]> {
+        self.attendees_cache.get(event_id).map(Vec::as_slice)
+    }
+
+    fn fetch_rsvp(&mut self, event_id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client.rsvp(&event_id).await.map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Rsvp {
+                event_id,
+                result: Box::new(res),
+            });
+            ctx.request_repaint();
+        });
+    }
+    fn get_rsvp(&self, event_id: &str) -> Option<&Invitation> {
+        self.rsvp_cache.get(event_id)
+    }
+
+    fn respond_rsvp(&mut self, event_id: &str, response: Response, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let label = match response.answer {
+            vietcal_client::Reply::Yes => "Đã trả lời: Có",
+            vietcal_client::Reply::No => "Đã trả lời: Không",
+            vietcal_client::Reply::Maybe => "Đã trả lời: Có thể",
+        };
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .respond(&event_id, &response)
+                .await
+                .map(|()| label.to_string())
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::RsvpFeedback(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn propose_time(&mut self, event_id: &str, proposal: ApiTimed, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .propose(&event_id, &proposal)
+                .await
+                .map(|()| "Đã gửi đề xuất thời gian khác.".to_string())
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::RsvpFeedback(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        self.rsvp_feedback.pop_front()
+    }
+
+    fn list_invitations(&self) -> Vec<Occurrence> {
+        self.occurrences
+            .iter()
+            .filter(|o| o.is_invited)
+            .cloned()
+            .collect()
+    }
+
+    fn fetch_overlays(
+        &mut self,
+        people: &[FollowedPerson],
+        start: NaiveDate,
+        end: NaiveDate,
+        with_busy: bool,
+        ctx: &egui::Context,
+    ) {
+        let shown: Vec<FollowedPerson> = people.iter().filter(|p| p.shown).cloned().collect();
+        if shown.is_empty() {
+            self.overlays.clear();
+            return;
+        }
+        let client = self.client.clone();
+        let calendars = self.calendars.clone();
+        let range = Range {
+            start: format!("{start}T00:00:00+07:00"),
+            end: format!("{}T00:00:00+07:00", end + Duration::days(1)),
+        };
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let mut overlays = Vec::with_capacity(shown.len());
+            for person in shown {
+                let detailed_cals: Vec<String> = calendars
+                    .iter()
+                    .filter(|c| {
+                        c.owner_id == person.id
+                            && c.resource_id.is_none()
+                            && matches!(
+                                c.effective_role,
+                                EffectiveRole::Details
+                                    | EffectiveRole::Edit
+                                    | EffectiveRole::Manage
+                            )
+                    })
+                    .map(|c| c.id.clone())
+                    .collect();
+                let has_any_cal = calendars.iter().any(|c| {
+                    c.owner_id == person.id
+                        && c.resource_id.is_none()
+                        && c.effective_role != EffectiveRole::None
+                });
+                let access = if !detailed_cals.is_empty() {
+                    PersonAccess::Details
+                } else if has_any_cal {
+                    PersonAccess::Busy
+                } else {
+                    PersonAccess::None
+                };
+
+                if access == PersonAccess::None {
+                    overlays.push(PersonOverlay {
+                        person,
+                        access: PersonAccess::None,
+                        events: Vec::new(),
+                        busy: Vec::new(),
+                    });
+                    continue;
+                }
+
+                let events = if detailed_cals.is_empty() {
+                    Vec::new()
+                } else {
+                    client
+                        .occurrences(&range, &detailed_cals, None)
+                        .await
+                        .map(|list| list.into_iter().filter_map(map_occurrence).collect())
+                        .unwrap_or_default()
+                };
+
+                if !with_busy {
+                    overlays.push(PersonOverlay {
+                        person,
+                        access,
+                        events,
+                        busy: Vec::new(),
+                    });
+                    continue;
+                }
+
+                // Call POST /availability once per person (one person without access fails the request).
+                let avail_input = AvailabilityInput {
+                    user_ids: vec![person.id.clone()],
+                    resource_ids: Vec::new(),
+                    range: range.clone(),
+                    duration_minutes: 30,
+                };
+                match client.availability(&avail_input).await {
+                    Ok(busy_list) => {
+                        let raw_busy: Vec<(NaiveDateTime, NaiveDateTime)> = busy_list
+                            .into_iter()
+                            .flat_map(|b| b.intervals)
+                            .filter_map(|r| {
+                                Some((parse_api_datetime(&r.start)?, parse_api_datetime(&r.end)?))
+                            })
+                            .collect();
+                        let known: Vec<(NaiveDateTime, NaiveDateTime)> = events
+                            .iter()
+                            .filter_map(|o| match &o.when {
+                                When::Timed { start, end } => Some((*start, *end)),
+                                When::AllDay { .. } => None,
+                            })
+                            .collect();
+                        overlays.push(PersonOverlay {
+                            person,
+                            access,
+                            events,
+                            busy: subtract_intervals(&raw_busy, &known),
+                        });
+                    }
+                    Err(_) => {
+                        overlays.push(PersonOverlay {
+                            person,
+                            access: if events.is_empty() {
+                                PersonAccess::None
+                            } else {
+                                access
+                            },
+                            events,
+                            busy: Vec::new(),
+                        });
+                    }
+                }
+            }
+            let _ = tx.send(ClientMsg::Overlays(overlays));
+            ctx.request_repaint();
+        });
+    }
+
+    fn get_overlays(&self) -> &[PersonOverlay] {
+        &self.overlays
+    }
+
+    fn check_availability(&mut self, input: AvailabilityInput, tag: String, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .availability(&input)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Availability { tag, result: res });
+            ctx.request_repaint();
+        });
+    }
+    fn take_availability(&mut self, tag: &str) -> Option<Result<Vec<Busy>, String>> {
+        self.availability_results.remove(tag)
+    }
+
+    fn fetch_suggestions(&mut self, input: AvailabilityInput, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .suggestions(&input)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Suggestions(res));
+            ctx.request_repaint();
+        });
+    }
+    fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
+        self.suggestions_result.take()
+    }
+
+    fn export_ics(&mut self, calendar_id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let calendar_id = calendar_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .export_ics(&calendar_id)
+                .await
+                .map(|ics| (calendar_id, ics))
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::IcsExport(res));
+            ctx.request_repaint();
+        });
+    }
+    fn take_ics_export(&mut self) -> Option<Result<(String, String), String>> {
+        self.ics_export_result.take()
+    }
+
+    fn import_ics(&mut self, calendar_id: &str, source: String, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let calendar_id = calendar_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .import_ics(&calendar_id, &source)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::IcsImport(res));
+            ctx.request_repaint();
+        });
+    }
+    fn take_ics_import(&mut self) -> Option<Result<ImportResult, String>> {
+        self.ics_import_result.take()
+    }
+
+    fn all_occurrences(&self) -> &[Occurrence] {
+        &self.occurrences
+    }
+    fn events_cache(&self) -> &HashMap<String, ApiEvent> {
+        &self.events_cache
+    }
 }
 
 fn map_calendar(c: vietcal_client::Calendar, current_user_id: &str) -> Calendar {
@@ -580,6 +1138,8 @@ fn map_calendar(c: vietcal_client::Calendar, current_user_id: &str) -> Calendar 
             vietcal_client::Permission::Edit => EffectiveRole::Edit,
             vietcal_client::Permission::Manage => EffectiveRole::Manage,
         },
+        owner_id: c.owner_id,
+        resource_id: c.resource_id,
     }
 }
 
@@ -611,6 +1171,7 @@ fn map_occurrence(o: vietcal_client::Occurrence) -> Option<Occurrence> {
             vietcal_client::EventKind::OutOfOffice => EventKind::OutOfOffice,
         },
         busy: o.busy,
+        is_invited: o.answer.is_some(),
         answer: match o.answer {
             Some(vietcal_client::Answer::Yes) => AttendeeAnswer::Yes,
             Some(vietcal_client::Answer::No) => AttendeeAnswer::No,
@@ -636,6 +1197,19 @@ pub struct InMemoryFixtureSource {
     fetched_events: VecDeque<ApiEvent>,
     mutations: VecDeque<MutationOutcome>,
     next_id: usize,
+    people: Vec<User>,
+    groups: Vec<Group>,
+    departments: Vec<Department>,
+    contacts: Vec<Contact>,
+    resources: Vec<Resource>,
+    attendees: HashMap<String, Vec<Attendee>>,
+    rsvps: HashMap<String, Invitation>,
+    rsvp_feedback: VecDeque<Result<String, String>>,
+    overlays: Vec<PersonOverlay>,
+    availability_results: HashMap<String, Result<Vec<Busy>, String>>,
+    suggestions_result: Option<Result<Vec<Range>, String>>,
+    ics_export_result: Option<Result<(String, String), String>>,
+    ics_import_result: Option<Result<ImportResult, String>>,
 }
 
 impl InMemoryFixtureSource {
@@ -648,6 +1222,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Mine,
                 visible: true,
                 effective_role: EffectiveRole::Manage,
+                owner_id: "user-me".into(),
+                resource_id: None,
             },
             Calendar {
                 id: "cal-team".into(),
@@ -656,6 +1232,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Mine,
                 visible: true,
                 effective_role: EffectiveRole::Edit,
+                owner_id: "user-me".into(),
+                resource_id: None,
             },
             Calendar {
                 id: "cal-home".into(),
@@ -664,6 +1242,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Mine,
                 visible: true,
                 effective_role: EffectiveRole::Manage,
+                owner_id: "user-me".into(),
+                resource_id: None,
             },
             Calendar {
                 id: "cal-todo".into(),
@@ -672,6 +1252,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Mine,
                 visible: true,
                 effective_role: EffectiveRole::Manage,
+                owner_id: "user-me".into(),
+                resource_id: None,
             },
             Calendar {
                 id: "cal-hol".into(),
@@ -680,6 +1262,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Other,
                 visible: true,
                 effective_role: EffectiveRole::Details,
+                owner_id: "org".into(),
+                resource_id: None,
             },
             Calendar {
                 id: "cal-room-sen".into(),
@@ -688,6 +1272,8 @@ impl InMemoryFixtureSource {
                 group: CalendarGroup::Other,
                 visible: false,
                 effective_role: EffectiveRole::Busy,
+                owner_id: "org".into(),
+                resource_id: Some("room-sen".into()),
             },
         ];
 
@@ -703,6 +1289,12 @@ impl InMemoryFixtureSource {
             Self::push_week_events(&mut occurrences, current_monday, "cur");
         }
 
+        // Mark `dec2026-w2` ("Demo sprint") as an invited event for D3 fixture tests.
+        if let Some(demo) = occurrences.iter_mut().find(|o| o.event_id == "dec2026-w2") {
+            demo.is_invited = true;
+            demo.answer = AttendeeAnswer::Pending;
+        }
+
         let mut events = HashMap::new();
         for occ in &occurrences {
             events
@@ -714,6 +1306,134 @@ impl InMemoryFixtureSource {
                 rrule: "FREQ=WEEKLY;BYDAY=MO,FR".to_string(),
             }));
         }
+        if let Some(demo) = events.get_mut("dec2026-w2") {
+            demo.guests = vec![
+                vietcal_client::Guest {
+                    email: "ha@vietcalendar.local".into(),
+                    name: Some("Trần Thu Hà".into()),
+                },
+                vietcal_client::Guest {
+                    email: "minh@vietcalendar.local".into(),
+                    name: Some("Lê Quang Minh".into()),
+                },
+                vietcal_client::Guest {
+                    email: "linh@vietcalendar.local".into(),
+                    name: Some("Phạm Ngọc Linh".into()),
+                },
+            ];
+            demo.resource_ids = vec!["room-sen".into()];
+            demo.description = Some("Trình diễn tính năng của sprint 24.".into());
+        }
+
+        let people = vec![
+            User {
+                id: "u-ha".into(),
+                name: "Trần Thu Hà".into(),
+                email: "ha@vietcalendar.local".into(),
+                org_role: vietcal_client::OrgRole::Member,
+                department_id: Some("dept-sp".into()),
+            },
+            User {
+                id: "u-minh".into(),
+                name: "Lê Quang Minh".into(),
+                email: "minh@vietcalendar.local".into(),
+                org_role: vietcal_client::OrgRole::Member,
+                department_id: Some("dept-kt".into()),
+            },
+            User {
+                id: "u-linh".into(),
+                name: "Phạm Ngọc Linh".into(),
+                email: "linh@vietcalendar.local".into(),
+                org_role: vietcal_client::OrgRole::Member,
+                department_id: Some("dept-sp".into()),
+            },
+            User {
+                id: "u-tuan".into(),
+                name: "Hoàng Anh Tuấn".into(),
+                email: "tuan@vietcalendar.local".into(),
+                org_role: vietcal_client::OrgRole::Member,
+                department_id: Some("dept-kt".into()),
+            },
+        ];
+        let groups = vec![Group {
+            id: "grp-sp".into(),
+            name: "Nhóm Sản phẩm".into(),
+            member_ids: vec!["u-ha".into(), "u-linh".into()],
+        }];
+        let departments = vec![
+            Department {
+                id: "dept-sp".into(),
+                name: "Sản phẩm".into(),
+            },
+            Department {
+                id: "dept-kt".into(),
+                name: "Kỹ thuật".into(),
+            },
+        ];
+        let contacts = vec![Contact {
+            id: "ct-1".into(),
+            name: "Đối tác Bảo Châu".into(),
+            email: "chau@partner.vn".into(),
+        }];
+        let resources = vec![
+            Resource {
+                id: "room-sen".into(),
+                calendar_id: "cal-room-sen".into(),
+                name: "Phòng Sen".into(),
+                kind: vietcal_client::ResourceKind::Room,
+                capacity: 8,
+                floor: "Tầng 3".into(),
+                equipment: vec!["TV 65\"".into(), "Bảng trắng".into()],
+            },
+            Resource {
+                id: "room-truc".into(),
+                calendar_id: "cal-room-truc".into(),
+                name: "Phòng Trúc".into(),
+                kind: vietcal_client::ResourceKind::Room,
+                capacity: 14,
+                floor: "Tầng 4".into(),
+                equipment: vec!["Máy chiếu".into(), "Hội nghị truyền hình".into()],
+            },
+        ];
+
+        let mut attendees = HashMap::new();
+        attendees.insert(
+            "dec2026-w2".to_string(),
+            vec![
+                Attendee {
+                    email: "ha@vietcalendar.local".into(),
+                    answer: vietcal_client::Answer::Yes,
+                    note: String::new(),
+                    proposal: None,
+                },
+                Attendee {
+                    email: "minh@vietcalendar.local".into(),
+                    answer: vietcal_client::Answer::Yes,
+                    note: "Tham gia đúng giờ".into(),
+                    proposal: None,
+                },
+                Attendee {
+                    email: "linh@vietcalendar.local".into(),
+                    answer: vietcal_client::Answer::Pending,
+                    note: String::new(),
+                    proposal: None,
+                },
+            ],
+        );
+
+        let mut rsvps = HashMap::new();
+        rsvps.insert(
+            "dec2026-w2".to_string(),
+            Invitation {
+                organizer: "Trần Thu Hà".into(),
+                location: Some("Phòng Sen, tầng 3".into()),
+                proposal: None,
+                title: "Demo sprint".into(),
+                when: events["dec2026-w2"].when.clone(),
+                answer: vietcal_client::Answer::Pending,
+                note: String::new(),
+            },
+        );
 
         Self {
             calendars,
@@ -722,6 +1442,19 @@ impl InMemoryFixtureSource {
             fetched_events: VecDeque::new(),
             mutations: VecDeque::new(),
             next_id: 1,
+            people,
+            groups,
+            departments,
+            contacts,
+            resources,
+            attendees,
+            rsvps,
+            rsvp_feedback: VecDeque::new(),
+            overlays: Vec::new(),
+            availability_results: HashMap::new(),
+            suggestions_result: None,
+            ics_export_result: None,
+            ics_import_result: None,
         }
     }
 
@@ -748,6 +1481,7 @@ impl InMemoryFixtureSource {
             kind: EventKind::Event,
             busy: true,
             answer: AttendeeAnswer::Yes,
+            is_invited: false,
             location: location.map(str::to_string),
         }
     }
@@ -765,6 +1499,7 @@ impl InMemoryFixtureSource {
             kind: EventKind::Event,
             busy: false,
             answer: AttendeeAnswer::Yes,
+            is_invited: false,
             location: None,
         }
     }
@@ -1259,6 +1994,281 @@ impl CalendarSource for InMemoryFixtureSource {
     fn take_mutation(&mut self) -> Option<MutationOutcome> {
         self.mutations.pop_front()
     }
+
+    fn directory_people(&self) -> &[User] {
+        &self.people
+    }
+    fn directory_groups(&self) -> &[Group] {
+        &self.groups
+    }
+    fn directory_departments(&self) -> &[Department] {
+        &self.departments
+    }
+    fn contacts(&self) -> &[Contact] {
+        &self.contacts
+    }
+    fn resources(&self) -> &[Resource] {
+        &self.resources
+    }
+    fn fetch_attendees(&mut self, event_id: &str, _ctx: &egui::Context) {
+        if !self.attendees.contains_key(event_id)
+            && let Some(ev) = self.events.get(event_id)
+        {
+            let list = ev
+                .guests
+                .iter()
+                .map(|g| Attendee {
+                    email: g.email.clone(),
+                    answer: vietcal_client::Answer::Pending,
+                    note: String::new(),
+                    proposal: None,
+                })
+                .collect();
+            self.attendees.insert(event_id.to_string(), list);
+        }
+    }
+    fn get_attendees(&self, event_id: &str) -> Option<&[Attendee]> {
+        self.attendees.get(event_id).map(Vec::as_slice)
+    }
+    fn get_rsvp(&self, event_id: &str) -> Option<&Invitation> {
+        self.rsvps.get(event_id)
+    }
+    fn respond_rsvp(&mut self, event_id: &str, response: Response, _ctx: &egui::Context) {
+        let answer = match response.answer {
+            vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
+            vietcal_client::Reply::No => AttendeeAnswer::No,
+            vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
+        };
+        let api_answer = match response.answer {
+            vietcal_client::Reply::Yes => vietcal_client::Answer::Yes,
+            vietcal_client::Reply::No => vietcal_client::Answer::No,
+            vietcal_client::Reply::Maybe => vietcal_client::Answer::Maybe,
+        };
+        for occ in &mut self.occurrences {
+            if occ.event_id == event_id {
+                occ.answer = answer;
+            }
+        }
+        if let Some(inv) = self.rsvps.get_mut(event_id) {
+            inv.answer = api_answer;
+            inv.note = response.note;
+        }
+        let msg = match response.answer {
+            vietcal_client::Reply::Yes => "Đã trả lời: Có",
+            vietcal_client::Reply::No => "Đã trả lời: Không",
+            vietcal_client::Reply::Maybe => "Đã trả lời: Có thể",
+        };
+        self.rsvp_feedback.push_back(Ok(msg.to_string()));
+    }
+    fn propose_time(&mut self, event_id: &str, proposal: ApiTimed, _ctx: &egui::Context) {
+        if let Some(inv) = self.rsvps.get_mut(event_id) {
+            inv.proposal = Some(proposal);
+        }
+        self.rsvp_feedback
+            .push_back(Ok("Đã gửi đề xuất thời gian khác.".to_string()));
+    }
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        self.rsvp_feedback.pop_front()
+    }
+    fn list_invitations(&self) -> Vec<Occurrence> {
+        self.occurrences
+            .iter()
+            .filter(|o| o.is_invited)
+            .cloned()
+            .collect()
+    }
+    fn fetch_overlays(
+        &mut self,
+        people: &[FollowedPerson],
+        start: NaiveDate,
+        end: NaiveDate,
+        with_busy: bool,
+        _ctx: &egui::Context,
+    ) {
+        let dec9 = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+        let mut out = Vec::new();
+        for p in people.iter().filter(|p| p.shown) {
+            let (access, events, busy) = match p.id.as_str() {
+                "u-ha" => {
+                    let evs = if dec9 >= start && dec9 <= end {
+                        vec![Self::timed(
+                            "overlay-ha-1",
+                            "cal-ha",
+                            "Họp khách hàng",
+                            dec9,
+                            (13, 30),
+                            (15, 0),
+                            Some("Phòng Trúc"),
+                        )]
+                    } else {
+                        Vec::new()
+                    };
+                    (PersonAccess::Details, evs, Vec::new())
+                }
+                "u-minh" => {
+                    let b = if with_busy && dec9 >= start && dec9 <= end {
+                        vec![(
+                            dec9.and_hms_opt(10, 0, 0).unwrap(),
+                            dec9.and_hms_opt(11, 30, 0).unwrap(),
+                        )]
+                    } else {
+                        Vec::new()
+                    };
+                    (PersonAccess::Busy, Vec::new(), b)
+                }
+                _ => {
+                    let b = if with_busy && dec9 >= start && dec9 <= end {
+                        vec![(
+                            dec9.and_hms_opt(14, 0, 0).unwrap(),
+                            dec9.and_hms_opt(15, 0, 0).unwrap(),
+                        )]
+                    } else {
+                        Vec::new()
+                    };
+                    (PersonAccess::Busy, Vec::new(), b)
+                }
+            };
+            out.push(PersonOverlay {
+                person: p.clone(),
+                access,
+                events,
+                busy,
+            });
+        }
+        self.overlays = out;
+    }
+    fn get_overlays(&self) -> &[PersonOverlay] {
+        &self.overlays
+    }
+    fn check_availability(&mut self, input: AvailabilityInput, tag: String, _ctx: &egui::Context) {
+        let mut busy_list = Vec::new();
+        for rid in &input.resource_ids {
+            let mut intervals = Vec::new();
+            for ev in self.events.values() {
+                if ev.resource_ids.contains(rid)
+                    && let ApiWhen::Timed(t) = &ev.when
+                {
+                    intervals.push(Range {
+                        start: t.start.clone(),
+                        end: t.end.clone(),
+                    });
+                }
+            }
+            if !intervals.is_empty() {
+                busy_list.push(Busy {
+                    subject_id: rid.clone(),
+                    intervals,
+                });
+            }
+        }
+        self.availability_results.insert(tag, Ok(busy_list));
+    }
+    fn take_availability(&mut self, tag: &str) -> Option<Result<Vec<Busy>, String>> {
+        self.availability_results.remove(tag)
+    }
+    fn fetch_suggestions(&mut self, input: AvailabilityInput, _ctx: &egui::Context) {
+        let start = parse_api_datetime(&input.range.start).unwrap_or_else(|| {
+            NaiveDate::from_ymd_opt(2026, 12, 9)
+                .unwrap()
+                .and_hms_opt(9, 0, 0)
+                .unwrap()
+        });
+        let dur = Duration::minutes(input.duration_minutes.max(15));
+        let day = start.date();
+        let slot1_s = day.and_hms_opt(15, 0, 0).unwrap();
+        let slot2_s = (day + Duration::days(1)).and_hms_opt(9, 30, 0).unwrap();
+        let slots = vec![
+            Range {
+                start: format_local_rfc3339(slot1_s),
+                end: format_local_rfc3339(slot1_s + dur),
+            },
+            Range {
+                start: format_local_rfc3339(slot2_s),
+                end: format_local_rfc3339(slot2_s + dur),
+            },
+        ];
+        self.suggestions_result = Some(Ok(slots));
+    }
+    fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
+        self.suggestions_result.take()
+    }
+    fn export_ics(&mut self, calendar_id: &str, _ctx: &egui::Context) {
+        let mut exports = Vec::new();
+        for ev in self.events.values() {
+            if ev.calendar_id != calendar_id {
+                continue;
+            }
+            if let Ok(body) = serde_json::to_value(ev) {
+                exports.push(vietcal_core::ics::ExportEvent {
+                    uid: format!("{}@vietcalendar.local", ev.id),
+                    sequence: 0,
+                    body,
+                    stop: None,
+                    exceptions: Vec::new(),
+                });
+            }
+        }
+        let res = vietcal_core::ics::serialize(&exports, 1_796_800_000_000)
+            .map(|ics| (calendar_id.to_string(), ics))
+            .map_err(|e| e.to_string());
+        self.ics_export_result = Some(res);
+    }
+    fn take_ics_export(&mut self) -> Option<Result<(String, String), String>> {
+        self.ics_export_result.take()
+    }
+    fn import_ics(&mut self, calendar_id: &str, source: String, _ctx: &egui::Context) {
+        let mut seq = self.next_id;
+        let res = vietcal_core::ics::parse_import(&source, calendar_id, "Asia/Ho_Chi_Minh", || {
+            let id = format!("ics-imp-{seq}");
+            seq += 1;
+            id
+        })
+        .map_err(|e| e.to_string())
+        .map(|items| {
+            let mut created = 0i64;
+            let mut skipped = 0i64;
+            for (_uid, body, _ex) in items {
+                if let Ok(mut input) = serde_json::from_value::<EventInput>(body) {
+                    input.calendar_id = calendar_id.to_string();
+                    let id = format!("ics-{}", self.next_id);
+                    self.next_id += 1;
+                    let ev = ApiEvent {
+                        id: id.clone(),
+                        calendar_id: input.calendar_id,
+                        title: input.title,
+                        when: input.when,
+                        kind: input.kind,
+                        busy: input.busy,
+                        guests: input.guests,
+                        resource_ids: input.resource_ids,
+                        reminders: input.reminders,
+                        repeat: input.repeat,
+                        description: input.description,
+                        location: input.location,
+                    };
+                    if let Some(occ) = event_to_occurrence(&ev, &format!("{id}:0")) {
+                        self.occurrences.push(occ);
+                    }
+                    self.events.insert(id, ev);
+                    created += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+            self.next_id = seq;
+            ImportResult { created, skipped }
+        });
+        self.ics_import_result = Some(res);
+    }
+    fn take_ics_import(&mut self) -> Option<Result<ImportResult, String>> {
+        self.ics_import_result.take()
+    }
+    fn all_occurrences(&self) -> &[Occurrence] {
+        &self.occurrences
+    }
+    fn events_cache(&self) -> &HashMap<String, ApiEvent> {
+        &self.events
+    }
 }
 
 fn occ_start_date(when: &When) -> Option<NaiveDate> {
@@ -1295,6 +2305,7 @@ fn event_to_occurrence(ev: &ApiEvent, instance_key: &str) -> Option<Occurrence> 
         when,
         kind: map_kind(ev.kind),
         busy: ev.busy,
+        is_invited: false,
         answer: AttendeeAnswer::Yes,
         location: ev.location.clone(),
     })

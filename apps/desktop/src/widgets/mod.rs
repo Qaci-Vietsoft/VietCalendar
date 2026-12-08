@@ -1,3 +1,4 @@
+pub mod d3;
 pub mod editor;
 pub mod help;
 pub mod popovers;
@@ -5,12 +6,17 @@ pub mod popovers;
 use crate::data::{Calendar, CalendarGroup};
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::people::{
+    FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonOverlay, matches_vi, next_free_color_index,
+    person_color,
+};
 use crate::theme::{ThemeMode, ThemeTokens};
 use crate::views::{CalendarView, month_grid_days, shift_months};
 use chrono::{Datelike, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
+use vietcal_client::{Department, User};
 
 pub struct HeaderAction {
     pub toggle_sidebar: bool,
@@ -26,6 +32,10 @@ pub struct HeaderAction {
     pub open_manual: Option<&'static str>,
     pub open_shortcuts: bool,
     pub start_tour: bool,
+    pub open_ics_dialog: bool,
+    pub test_notification: bool,
+    pub toggle_bell_panel: bool,
+    pub bell_btn_rect: Rect,
     pub view_btn_rect: Rect,
 }
 
@@ -45,6 +55,10 @@ impl Default for HeaderAction {
             open_manual: None,
             open_shortcuts: false,
             start_tour: false,
+            open_ics_dialog: false,
+            test_notification: false,
+            toggle_bell_panel: false,
+            bell_btn_rect: Rect::NOTHING,
             view_btn_rect: Rect::NOTHING,
         }
     }
@@ -61,6 +75,9 @@ pub struct HeaderState<'a> {
     pub view_menu_open: &'a mut bool,
     pub settings_menu_open: &'a mut bool,
     pub help_menu_open: &'a mut bool,
+    pub bell_menu_open: &'a mut bool,
+    pub bell_unread_count: usize,
+    pub desktop_notifications_enabled: &'a mut bool,
     pub status_hint: &'a mut Option<String>,
 }
 
@@ -80,12 +97,16 @@ pub fn show_header(
         view_menu_open,
         settings_menu_open,
         help_menu_open,
+        bell_menu_open,
+        bell_unread_count,
+        desktop_notifications_enabled,
         status_hint,
     } = state;
     let mut action = HeaderAction::default();
     let mut view_btn_rect = Rect::NOTHING;
     let mut settings_btn_rect = Rect::NOTHING;
     let mut help_btn_rect = Rect::NOTHING;
+    let mut bell_btn_rect = Rect::NOTHING;
 
     Frame::new()
         .fill(tokens.surface)
@@ -269,22 +290,29 @@ pub fn show_header(
                         *settings_menu_open = false;
                     }
 
-                    // Bell button with unread red dot
+                    // Bell button with unread red dot when invitations are pending
                     let bell_resp = icon_button(
                         ui,
                         40.0,
                         Icon::Bell,
                         tokens.muted,
                         tokens.field,
-                        "Thông báo",
+                        "Thông báo & Lời mời",
                     );
-                    ui.painter().circle_filled(
-                        pos2(bell_resp.rect.right() - 10.0, bell_resp.rect.top() + 10.0),
-                        4.0,
-                        tokens.now,
-                    );
+                    if bell_unread_count > 0 {
+                        ui.painter().circle_filled(
+                            pos2(bell_resp.rect.right() - 10.0, bell_resp.rect.top() + 10.0),
+                            4.0,
+                            tokens.now,
+                        );
+                    }
+                    bell_btn_rect = bell_resp.rect;
                     if bell_resp.clicked() {
-                        *status_hint = Some("Không có thông báo mới.".to_string());
+                        *bell_menu_open = !*bell_menu_open;
+                        *view_menu_open = false;
+                        *settings_menu_open = false;
+                        *help_menu_open = false;
+                        action.toggle_bell_panel = true;
                     }
 
                     // Search button placeholder
@@ -466,6 +494,45 @@ pub fn show_header(
                         }
 
                         ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("Thông báo & Dữ liệu")
+                                .size(12.0)
+                                .color(tokens.muted),
+                        );
+                        ui.add_space(4.0);
+                        ui.checkbox(desktop_notifications_enabled, "Thông báo máy tính");
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Thử thông báo").size(12.5).color(tokens.ink),
+                                    )
+                                    .fill(tokens.field)
+                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                )
+                                .clicked()
+                            {
+                                action.test_notification = true;
+                                *settings_menu_open = false;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Nhập / xuất .ics")
+                                            .size(12.5)
+                                            .color(tokens.ink),
+                                    )
+                                    .fill(tokens.field)
+                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                )
+                                .clicked()
+                            {
+                                action.open_ics_dialog = true;
+                                *settings_menu_open = false;
+                            }
+                        });
+
+                        ui.add_space(10.0);
                         ui.label(RichText::new("Máy chủ").size(12.0).color(tokens.muted));
                         ui.add_space(4.0);
                         ui.add(
@@ -509,6 +576,7 @@ pub fn show_header(
     }
 
     action.view_btn_rect = view_btn_rect;
+    action.bell_btn_rect = bell_btn_rect;
 
     // Help dropdown popup (?)
     if *help_menu_open {
@@ -594,6 +662,13 @@ pub struct SidebarState<'a> {
     pub today: NaiveDate,
     pub lunar_mode: LunarDisplayMode,
     pub people_query: &'a mut String,
+    pub directory_people: &'a [User],
+    pub directory_departments: &'a [Department],
+    pub followed_people: &'a mut Vec<FollowedPerson>,
+    pub overlays: &'a [PersonOverlay],
+    pub own_user_id: &'a str,
+    pub people_changed: &'a mut bool,
+    pub people_query_changed: &'a mut bool,
     pub my_calendars_open: &'a mut bool,
     pub other_calendars_open: &'a mut bool,
     pub calendars: &'a mut [Calendar],
@@ -829,15 +904,188 @@ pub fn show_sidebar(
                         let (ir, _) =
                             ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
                         paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
-                        ui.add(
+                        let resp = ui.add(
                             egui::TextEdit::singleline(state.people_query)
                                 .hint_text("Tìm người")
                                 .frame(Frame::NONE)
                                 .desired_width(170.0),
                         );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tìm người")
+                        });
+                        if resp.changed() {
+                            *state.people_query_changed = true;
+                        }
                     });
                 });
             result.people_box_rect = people_frame.response.rect;
+
+            // Search dropdown for Tìm người
+            let pq = state.people_query.trim().to_string();
+            if !pq.is_empty() {
+                let matches: Vec<&User> = state
+                    .directory_people
+                    .iter()
+                    .filter(|u| {
+                        u.id != state.own_user_id
+                            && !state.followed_people.iter().any(|f| f.id == u.id)
+                            && matches_vi(&pq, &[&u.name, &u.email])
+                    })
+                    .take(6)
+                    .collect();
+                if !matches.is_empty() {
+                    ui.add_space(4.0);
+                    Frame::new()
+                        .fill(tokens.surface)
+                        .stroke(Stroke::new(1.0, tokens.line))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(Margin::symmetric(6, 4))
+                        .show(ui, |ui| {
+                            ui.set_width(212.0);
+                            for u in matches {
+                                let dept = u
+                                    .department_id
+                                    .as_deref()
+                                    .and_then(|did| {
+                                        state
+                                            .directory_departments
+                                            .iter()
+                                            .find(|d| d.id == did)
+                                            .map(|d| d.name.as_str())
+                                    })
+                                    .unwrap_or(&u.email);
+                                let label = format!("{} · {}", u.name, dept);
+                                let btn = egui::Button::new(
+                                    RichText::new(label).size(12.0).color(tokens.ink),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(204.0, 32.0));
+                                if ui.add(btn).clicked() {
+                                    if state.followed_people.len() >= MAX_FOLLOWED_PEOPLE {
+                                        *state.status_hint = Some(format!(
+                                            "Chỉ có thể xem tối đa {MAX_FOLLOWED_PEOPLE} người cùng lúc."
+                                        ));
+                                    } else {
+                                        let color_index =
+                                            next_free_color_index(state.followed_people);
+                                        state.followed_people.push(FollowedPerson {
+                                            id: u.id.clone(),
+                                            name: u.name.clone(),
+                                            email: u.email.clone(),
+                                            department_id: u.department_id.clone(),
+                                            color_index,
+                                            shown: true,
+                                        });
+                                        state.people_query.clear();
+                                        *state.people_changed = true;
+                                    }
+                                }
+                            }
+                        });
+                }
+            }
+
+            // Followed people list (up to 5)
+            if !state.followed_people.is_empty() {
+                ui.add_space(6.0);
+                let mut remove_id: Option<String> = None;
+                for person in state.followed_people.iter_mut() {
+                    let color = person_color(tokens, person.color_index);
+                    let access_label = state
+                        .overlays
+                        .iter()
+                        .find(|o| o.person.id == person.id)
+                        .map(|o| o.access.label())
+                        .unwrap_or("");
+                    let (row_rect, _) =
+                        ui.allocate_exact_size(vec2(224.0, 26.0), egui::Sense::hover());
+                    let cb_rect = Rect::from_min_size(
+                        pos2(row_rect.left() + 6.0, row_rect.center().y - 7.0),
+                        vec2(14.0, 14.0),
+                    );
+                    let cb_resp = ui.interact(
+                        cb_rect,
+                        ui.scope_id().with(("person_cb", &person.id)),
+                        egui::Sense::click(),
+                    );
+                    cb_resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::CheckBox,
+                            true,
+                            format!("Hiện lịch {}", person.name),
+                        )
+                    });
+                    if person.shown {
+                        ui.painter()
+                            .rect_filled(cb_rect, CornerRadius::same(3), color);
+                        paint_icon(
+                            ui.painter(),
+                            cb_rect.shrink(1.0),
+                            Icon::Check,
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().rect_stroke(
+                            cb_rect,
+                            CornerRadius::same(3),
+                            Stroke::new(2.0, color),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if cb_resp.clicked() {
+                        person.shown = !person.shown;
+                        *state.people_changed = true;
+                    }
+
+                    let rm_rect = Rect::from_min_size(
+                        pos2(row_rect.right() - 22.0, row_rect.center().y - 9.0),
+                        vec2(18.0, 18.0),
+                    );
+                    let rm_resp = ui.interact(
+                        rm_rect,
+                        ui.scope_id().with(("person_rm", &person.id)),
+                        egui::Sense::click(),
+                    );
+                    rm_resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("Bỏ {}", person.name),
+                        )
+                    });
+                    if rm_resp.hovered() {
+                        ui.painter()
+                            .rect_filled(rm_rect, CornerRadius::same(4), tokens.field);
+                    }
+                    paint_icon(
+                        ui.painter(),
+                        rm_rect.shrink(3.0),
+                        Icon::Close,
+                        tokens.muted,
+                    );
+                    if rm_resp.clicked() {
+                        remove_id = Some(person.id.clone());
+                    }
+
+                    let name_text = if access_label.is_empty() {
+                        person.name.clone()
+                    } else {
+                        format!("{} ({})", person.name, access_label)
+                    };
+                    ui.painter().text(
+                        pos2(cb_rect.right() + 8.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        name_text,
+                        FontId::proportional(12.5),
+                        tokens.ink,
+                    );
+                }
+                if let Some(id) = remove_id {
+                    state.followed_people.retain(|p| p.id != id);
+                    *state.people_changed = true;
+                }
+            }
 
             ui.add_space(10.0);
 

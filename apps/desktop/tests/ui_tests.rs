@@ -309,6 +309,220 @@ fn shortcuts_manual_and_first_run_tour() {
 }
 
 #[test]
+fn guest_autocomplete_vietnamese_no_diacritics_and_save() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open Quick-create -> Thêm tùy chọn -> Editor
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Thêm tùy chọn").click();
+    harness.run();
+    harness.run();
+
+    // Type Vietnamese name without diacritics: "tran ha" -> matches "Trần Thu Hà"
+    let guest_input = harness.get_by_label("Thêm khách");
+    guest_input.click();
+    harness.run();
+    harness.get_by_label("Thêm khách").type_text("tran ha");
+    harness.run();
+    harness
+        .get_by_label("Trần Thu Hà · ha@vietcalendar.local")
+        .click();
+    harness.run();
+
+    // Guest chip added
+    assert!(harness.query_by_label("Trần Thu Hà").is_some());
+}
+
+#[test]
+fn rsvp_propose_time_organizer_view_and_invitation_list() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open Bell invitation list
+    harness.get_by_label("Thông báo & Lời mời").click();
+    harness.run();
+    assert!(harness.query_by_label("Lời mời & Thông báo").is_some());
+    assert!(harness.query_by_label("Mở lời mời: Demo sprint").is_some());
+
+    // Click "Mở lời mời: Demo sprint" in invitation list -> opens EventPopover with organizer/guest responses + RSVP footer
+    harness.get_by_label("Mở lời mời: Demo sprint").click();
+    harness.run();
+    assert!(harness.query_by_label("3 khách · 2 đồng ý").is_some());
+    assert!(harness.query_by_label("Bạn tham gia?").is_some());
+
+    // Enter note and click "Có thể"
+    harness.get_by_label("Ghi chú trả lời").click();
+    harness.run();
+    harness
+        .get_by_label("Ghi chú trả lời")
+        .type_text("Mình tham gia trễ 10 phút");
+    harness.run();
+    harness.get_all_by_label("Có thể").last().unwrap().click();
+    harness.run();
+    harness.run();
+    assert!(harness.query_all_by_label("Đã trả lời: Có thể").count() >= 1);
+
+    // Propose another time
+    harness.get_by_label("Đề xuất giờ khác").click();
+    harness.run();
+    harness.get_by_label("Gửi").click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness
+            .query_all_by_label("Đã gửi đề xuất thời gian khác.")
+            .count()
+            >= 1
+    );
+}
+
+#[test]
+fn tim_nguoi_overlay_details_and_busy() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Search "tran ha" without diacritics and add Trần Thu Hà (details access)
+    harness.get_by_label("Tìm người").click();
+    harness.run();
+    harness.get_by_label("Tìm người").type_text("tran ha");
+    harness.run();
+    harness.get_by_label("Trần Thu Hà · Sản phẩm").click();
+    harness.run();
+    assert_eq!(harness.state().followed_people.len(), 1);
+    assert!(harness.query_by_label("Họp khách hàng").is_some());
+
+    // Search "minh" and add Lê Quang Minh (busy-only access)
+    harness.get_by_label("Tìm người").click();
+    harness.run();
+    harness.get_by_label("Tìm người").type_text("minh");
+    harness.run();
+    harness.get_by_label("Lê Quang Minh · Kỹ thuật").click();
+    harness.run();
+    assert_eq!(harness.state().followed_people.len(), 2);
+    assert!(harness.query_by_label("Lê Quang Minh · Bận").is_some());
+
+    // Remove Lê Quang Minh
+    harness.get_by_label("Bỏ Lê Quang Minh").click();
+    harness.run();
+    assert_eq!(harness.state().followed_people.len(), 1);
+}
+
+#[test]
+fn room_picker_shows_conflict_when_overlapping() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open Quick-create -> Thêm tùy chọn -> Editor at 10:00–11:00 (overlaps Demo sprint in Phòng Sen)
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Thêm tùy chọn").click();
+    harness.run();
+    harness.run();
+
+    if let Some(ed) = &mut harness.state_mut().event_editor {
+        ed.start_time = "10:00".to_string();
+        ed.end_time = "11:00".to_string();
+    }
+    harness.get_by_label("+ Chọn phòng").click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .event_editor
+            .as_ref()
+            .unwrap()
+            .room_picker_open,
+        "room_picker_open should be true"
+    );
+
+    harness.get_by_label("Phòng Sen").click();
+    harness.run();
+    harness.run();
+
+    assert!(
+        harness
+            .query_by_label("Cảnh báo trùng phòng: Phòng Sen đang bận trong khung giờ này.")
+            .is_some()
+    );
+}
+
+#[test]
+fn ics_export_and_import_round_trip() {
+    let temp_dir = std::env::temp_dir();
+    let ics_path = temp_dir.join(format!("vietcal-d3-roundtrip-{}.ics", std::process::id()));
+    let _ = std::fs::remove_file(&ics_path);
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open Settings -> Nhập / xuất .ics
+    harness.get_by_label("Cài đặt").click();
+    harness.run();
+    harness.get_by_label("Nhập / xuất .ics").click();
+    harness.run();
+    assert!(harness.state().ics_dialog.open);
+
+    // Export default calendar ("Nguyễn Minh An") to temp_path
+    harness.state_mut().ics_dialog.pending_export_path = Some(ics_path.clone());
+    harness.get_by_label("Xuất .ics").click();
+    harness.run();
+    harness.run();
+
+    let exported = std::fs::read_to_string(&ics_path).expect("exported ics file");
+    assert!(exported.contains("BEGIN:VCALENDAR"));
+    assert!(exported.contains("BEGIN:VEVENT"));
+
+    // Import back
+    harness.state_mut().ics_dialog.pending_import_source = Some(exported);
+    harness.get_by_label("Chọn tệp .ics").click();
+    harness.run();
+    harness.run();
+
+    let status = harness
+        .state()
+        .ics_dialog
+        .status
+        .clone()
+        .unwrap_or_default();
+    assert!(status.contains("Đã nhập"), "unexpected status: {status}");
+    let _ = std::fs::remove_file(&ics_path);
+}
+
+#[test]
+fn notification_click_focuses_target_event_popover() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    let sender = harness.state().alarm_manager.click_sender();
+    sender
+        .send(vietcalendar_desktop::notifications::NotificationClick {
+            event_id: "dec2026-w2".to_string(),
+            instance_key: "dec2026-w2:2026-12-09".to_string(),
+        })
+        .unwrap();
+    harness.run();
+    harness.run();
+
+    assert!(harness.query_all_by_label("Demo sprint").count() >= 1);
+    assert!(harness.query_by_label("Bạn tham gia?").is_some());
+}
+
+#[test]
 #[ignore = "requires GPU/Vulkan/GL adapter; run locally to regenerate apps/desktop/screenshots/*.png"]
 fn generate_ui_v2_screenshots() {
     let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
@@ -351,4 +565,44 @@ fn generate_ui_v2_screenshots() {
     let img = qc_harness.render().expect("render quick-create screenshot");
     img.save(out_dir.join("quick-create-light.png"))
         .expect("save quick-create-light.png");
+
+    // D3 Tìm người overlay screenshot
+    let mut ppl_harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    ppl_harness.run();
+    ppl_harness.get_by_label("Tìm người").click();
+    ppl_harness.run();
+    ppl_harness.get_by_label("Tìm người").type_text("tran ha");
+    ppl_harness.run();
+    ppl_harness.get_by_label("Trần Thu Hà · Sản phẩm").click();
+    ppl_harness.run();
+    ppl_harness.get_by_label("Tìm người").click();
+    ppl_harness.run();
+    ppl_harness.get_by_label("Tìm người").type_text("minh");
+    ppl_harness.run();
+    ppl_harness.get_by_label("Lê Quang Minh · Kỹ thuật").click();
+    ppl_harness.run();
+    ppl_harness.run();
+    let img = ppl_harness
+        .render()
+        .expect("render people-overlay screenshot");
+    img.save(out_dir.join("people-overlay-light.png"))
+        .expect("save people-overlay-light.png");
+
+    // D3 Event popover RSVP screenshot
+    let mut rsvp_harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    rsvp_harness.run();
+    rsvp_harness.get_by_label("Thông báo & Lời mời").click();
+    rsvp_harness.run();
+    rsvp_harness.get_by_label("Mở lời mời: Demo sprint").click();
+    rsvp_harness.run();
+    rsvp_harness.run();
+    let img = rsvp_harness
+        .render()
+        .expect("render popover-rsvp screenshot");
+    img.save(out_dir.join("popover-rsvp-light.png"))
+        .expect("save popover-rsvp-light.png");
 }

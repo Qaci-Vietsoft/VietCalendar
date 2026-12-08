@@ -212,6 +212,7 @@ mod tests {
             },
             kind: EventKind::Event,
             busy: true,
+            is_invited: false,
             answer: AttendeeAnswer::Yes,
             location: None,
         };

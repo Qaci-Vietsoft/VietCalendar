@@ -3,16 +3,20 @@ use crate::auth::{
     spawn_dev_login, spawn_feco_pkce_login, spawn_startup_auth,
 };
 use crate::data::{
-    Calendar, CalendarSource, EffectiveRole, InMemoryFixtureSource, MutationOutcome, Occurrence,
-    VietCalClientSource, When, event_to_input, format_local_rfc3339, occurrence_to_fallback_event,
+    AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, InMemoryFixtureSource,
+    MutationOutcome, Occurrence, VietCalClientSource, When, event_to_input, format_local_rfc3339,
+    occurrence_to_fallback_event,
 };
 use crate::lunar::LunarDisplayMode;
+use crate::notifications::AlarmManager;
+use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
 use crate::theme::{ThemeMode, ThemeTokens, apply_theme};
 use crate::views::agenda::show_agenda_view;
 use crate::views::month::show_month_view;
 use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, show_time_grid};
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
+use crate::widgets::d3::{BellPanelAction, IcsDialogState, show_bell_panel, show_ics_dialog};
 use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
 use crate::widgets::help::{
     ManualState, TourAnchors, TourState, load_tour_seen, save_tour_seen, show_manual_window,
@@ -115,7 +119,7 @@ pub struct VietCalendarApp {
     // D2 authoring, drag, undo & help state
     quick_create: Option<QuickCreateState>,
     event_popover: Option<EventPopoverState>,
-    event_editor: Option<EventEditorState>,
+    pub event_editor: Option<EventEditorState>,
     scope_dialog: Option<PendingScopeAction>,
     time_grid_drag: TimeGridDragState,
     undo_stack: Vec<UndoEntry>,
@@ -125,6 +129,16 @@ pub struct VietCalendarApp {
     pub manual: ManualState,
     pub tour: TourState,
     tour_anchors: TourAnchors,
+
+    // D3 collaboration, overlays, ICS & native notifications
+    pub followed_people: Vec<FollowedPerson>,
+    bell_menu_open: bool,
+    bell_btn_rect: Rect,
+    pub ics_dialog: IcsDialogState,
+    pub alarm_manager: AlarmManager,
+    people_debounce_until: Option<std::time::Instant>,
+    last_overlay_key: String,
+    is_live_mode: bool,
 }
 
 impl Default for VietCalendarApp {
@@ -191,6 +205,14 @@ impl VietCalendarApp {
             manual: ManualState::default(),
             tour: TourState::default(),
             tour_anchors: TourAnchors::default(),
+            followed_people: Vec::new(),
+            bell_menu_open: false,
+            bell_btn_rect: Rect::NOTHING,
+            ics_dialog: IcsDialogState::default(),
+            alarm_manager: AlarmManager::os_default(),
+            people_debounce_until: None,
+            last_overlay_key: String::new(),
+            is_live_mode: false,
         }
     }
 
@@ -261,6 +283,14 @@ impl VietCalendarApp {
                 step: 0,
             },
             tour_anchors: TourAnchors::default(),
+            followed_people: Vec::new(),
+            bell_menu_open: false,
+            bell_btn_rect: Rect::NOTHING,
+            ics_dialog: IcsDialogState::default(),
+            alarm_manager: AlarmManager::os_default(),
+            people_debounce_until: None,
+            last_overlay_key: String::new(),
+            is_live_mode: true,
         }
     }
 
@@ -410,11 +440,7 @@ impl VietCalendarApp {
             self.source
                 .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
         }
-        self.event_popover = Some(EventPopoverState {
-            occ,
-            full_event: cached,
-            anchor_rect,
-        });
+        self.event_popover = Some(EventPopoverState::new(occ, cached, anchor_rect));
     }
 
     fn perform_undo(&mut self, ctx: &egui::Context) {
@@ -607,6 +633,8 @@ impl VietCalendarApp {
                 AuthEvent::Authenticated(session) => {
                     self.auth_error = None;
                     self.auth_state = AuthUiState::SignedIn;
+                    self.followed_people = load_followed_people(&session.user.id);
+                    self.last_overlay_key.clear();
                     if let Some(rt) = &self.rt {
                         self.source = Box::new(VietCalClientSource::new(
                             session.client.clone(),
@@ -852,10 +880,86 @@ impl eframe::App for VietCalendarApp {
 
         if self.source.poll() {
             self.calendars = self.source.list_calendars();
+            self.last_overlay_key.clear();
         }
         self.poll_source_events();
+        while let Some(res) = self.source.take_rsvp_feedback() {
+            match res {
+                Ok(msg) => {
+                    self.status_hint = Some(msg.clone());
+                    if let Some(pop) = &mut self.event_popover {
+                        pop.rsvp_feedback = Some(msg);
+                        pop.fetched_rsvp_details = false;
+                    }
+                }
+                Err(err) => {
+                    self.status_hint = Some(err.clone());
+                    if let Some(pop) = &mut self.event_popover {
+                        pop.rsvp_feedback = Some(err);
+                    }
+                }
+            }
+        }
         let (vis_start, vis_end) = self.visible_range();
         self.source.ensure_range(vis_start, vis_end, &ctx);
+
+        // Local alarm scheduler & notification click-to-focus
+        if self.is_live_mode {
+            self.alarm_manager.check_and_fire(
+                self.source.all_occurrences(),
+                self.source.events_cache(),
+                Local::now().naive_local(),
+                Some(&ctx),
+            );
+        }
+        for click in self.alarm_manager.poll_clicks() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Some(occ) = self
+                .source
+                .all_occurrences()
+                .iter()
+                .find(|o| o.event_id == click.event_id)
+                .cloned()
+            {
+                let target_date = match &occ.when {
+                    When::AllDay { start_date, .. } => *start_date,
+                    When::Timed { start, .. } => start.date(),
+                };
+                self.anchor_date = target_date;
+                self.mini_month_date = target_date;
+                let center = ctx.content_rect().center();
+                self.open_event_popover(
+                    occ,
+                    Rect::from_center_size(center, vec2(40.0, 24.0)),
+                    &ctx,
+                );
+            }
+        }
+
+        // Debounced directory search for Tìm người
+        if let Some(until) = self.people_debounce_until
+            && std::time::Instant::now() >= until
+        {
+            self.people_debounce_until = None;
+            self.source.search_people(&self.people_query, &ctx);
+        }
+
+        // Refresh colleague overlays when visible range or followed people change
+        let with_busy = !matches!(self.view, CalendarView::Month | CalendarView::Agenda);
+        let overlay_key = format!(
+            "{vis_start}|{vis_end}|{with_busy}|{}|{:?}",
+            self.calendars.len(),
+            self.followed_people
+                .iter()
+                .map(|p| (&p.id, p.shown))
+                .collect::<Vec<_>>()
+        );
+        if overlay_key != self.last_overlay_key {
+            self.last_overlay_key = overlay_key;
+            self.source
+                .fetch_overlays(&self.followed_people, vis_start, vis_end, with_busy, &ctx);
+        }
 
         self.handle_shortcuts(&ctx);
 
@@ -885,10 +989,19 @@ impl eframe::App for VietCalendarApp {
                         view_menu_open: &mut self.view_menu_open,
                         settings_menu_open: &mut self.settings_menu_open,
                         help_menu_open: &mut self.help_menu_open,
+                        bell_menu_open: &mut self.bell_menu_open,
+                        bell_unread_count: self
+                            .source
+                            .list_invitations()
+                            .iter()
+                            .filter(|o| o.answer == AttendeeAnswer::Pending)
+                            .count(),
+                        desktop_notifications_enabled: &mut self.alarm_manager.enabled,
                         status_hint: &mut self.status_hint,
                     },
                 );
                 self.tour_anchors.view_btn = action.view_btn_rect;
+                self.bell_btn_rect = action.bell_btn_rect;
                 if action.toggle_sidebar {
                     self.sidebar_open = !self.sidebar_open;
                 }
@@ -935,6 +1048,13 @@ impl eframe::App for VietCalendarApp {
                     self.tour.step = 0;
                     self.tour.open = true;
                 }
+                if action.open_ics_dialog {
+                    self.ics_dialog.open_with(&self.calendars);
+                }
+                if action.test_notification {
+                    self.alarm_manager.send_test(Some(&ctx));
+                    self.status_hint = Some("Đã gửi thông báo thử.".to_string());
+                }
             });
 
         if !self.is_signed_in() {
@@ -943,6 +1063,21 @@ impl eframe::App for VietCalendarApp {
 
         // Collapsible Sidebar (256px)
         if self.sidebar_open {
+            let mut people_changed = false;
+            let mut people_query_changed = false;
+            let own_user_id = self
+                .session
+                .as_ref()
+                .map(|s| s.user.id.as_str())
+                .unwrap_or("user-me")
+                .to_string();
+            let dir_people = self
+                .source
+                .searched_people()
+                .unwrap_or_else(|| self.source.directory_people())
+                .to_vec();
+            let dir_depts = self.source.directory_departments().to_vec();
+            let overlays_snapshot = self.source.get_overlays().to_vec();
             egui::Panel::left("sidebar_panel")
                 .resizable(false)
                 .exact_size(256.0)
@@ -957,6 +1092,13 @@ impl eframe::App for VietCalendarApp {
                             today: self.today,
                             lunar_mode: self.lunar_mode,
                             people_query: &mut self.people_query,
+                            directory_people: &dir_people,
+                            directory_departments: &dir_depts,
+                            followed_people: &mut self.followed_people,
+                            overlays: &overlays_snapshot,
+                            own_user_id: &own_user_id,
+                            people_changed: &mut people_changed,
+                            people_query_changed: &mut people_query_changed,
                             my_calendars_open: &mut self.my_calendars_open,
                             other_calendars_open: &mut self.other_calendars_open,
                             calendars: &mut self.calendars,
@@ -977,6 +1119,14 @@ impl eframe::App for VietCalendarApp {
                         );
                     }
                 });
+            if people_query_changed {
+                self.people_debounce_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_millis(180));
+            }
+            if people_changed {
+                save_followed_people(&own_user_id, &self.followed_people);
+                self.last_overlay_key.clear();
+            }
         }
 
         // Main calendar canvas
@@ -1055,6 +1205,7 @@ impl eframe::App for VietCalendarApp {
                                 lunar_mode: self.lunar_mode,
                                 auto_scroll_to_now: self.auto_scroll_to_now,
                                 draft: draft_slot.as_ref(),
+                                overlays: self.source.get_overlays(),
                             },
                             &mut self.time_grid_drag,
                         );
@@ -1132,6 +1283,7 @@ impl eframe::App for VietCalendarApp {
                             &tokens,
                             &cal_map,
                             &occs,
+                            self.source.get_overlays(),
                             self.anchor_date,
                             self.today,
                             self.lunar_mode,
@@ -1194,10 +1346,31 @@ impl eframe::App for VietCalendarApp {
             }
         }
 
-        // Event detail popover
-        if let Some(pop) = self.event_popover.take() {
-            match show_event_popover(&ctx, &tokens, &self.calendars, &pop) {
+        // Event detail popover (skip closing on the exact click that opened it)
+        if let Some(mut pop) = self.event_popover.take() {
+            match show_event_popover(
+                &ctx,
+                &tokens,
+                &self.calendars,
+                self.source.as_mut(),
+                &mut pop,
+            ) {
                 EventPopoverAction::None => {
+                    self.event_popover = Some(pop);
+                }
+                EventPopoverAction::Rsvp(resp) => {
+                    let ev_id = pop.occ.event_id.clone();
+                    pop.occ.answer = match resp.answer {
+                        vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
+                        vietcal_client::Reply::No => AttendeeAnswer::No,
+                        vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
+                    };
+                    self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    self.event_popover = Some(pop);
+                }
+                EventPopoverAction::ProposeTime(timed) => {
+                    let ev_id = pop.occ.event_id.clone();
+                    self.source.propose_time(&ev_id, timed, &ctx);
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::Edit => {
@@ -1248,7 +1421,19 @@ impl eframe::App for VietCalendarApp {
 
         // Full event editor
         if let Some(mut ed) = self.event_editor.take() {
-            match show_event_editor(&ctx, &tokens, &self.calendars, &mut ed) {
+            let own_email = self
+                .session
+                .as_ref()
+                .map(|s| s.user.email.as_str())
+                .unwrap_or("");
+            match show_event_editor(
+                &ctx,
+                &tokens,
+                &self.calendars,
+                self.source.as_mut(),
+                own_email,
+                &mut ed,
+            ) {
                 EventEditorAction::None => {
                     self.event_editor = Some(ed);
                 }
@@ -1315,6 +1500,53 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventEditorAction::Cancel => {}
             }
+        }
+
+        // Bell invitations & notifications panel
+        if self.bell_menu_open {
+            let invs = self.source.list_invitations();
+            match show_bell_panel(&ctx, &tokens, self.bell_btn_rect, &invs) {
+                BellPanelAction::None => {}
+                BellPanelAction::OpenEvent(occ) => {
+                    self.bell_menu_open = false;
+                    let target_date = match &occ.when {
+                        When::AllDay { start_date, .. } => *start_date,
+                        When::Timed { start, .. } => start.date(),
+                    };
+                    self.anchor_date = target_date;
+                    self.mini_month_date = target_date;
+                    let center = ctx.content_rect().center();
+                    self.open_event_popover(
+                        occ,
+                        Rect::from_center_size(center, vec2(40.0, 24.0)),
+                        &ctx,
+                    );
+                }
+                BellPanelAction::Rsvp { event_id, reply } => {
+                    self.source.respond_rsvp(
+                        &event_id,
+                        vietcal_client::Response {
+                            answer: reply,
+                            note: String::new(),
+                        },
+                        &ctx,
+                    );
+                }
+                BellPanelAction::Close => {
+                    self.bell_menu_open = false;
+                }
+            }
+        }
+
+        // .ics import/export dialog
+        if self.ics_dialog.open {
+            show_ics_dialog(
+                &ctx,
+                &tokens,
+                &self.calendars,
+                self.source.as_mut(),
+                &mut self.ics_dialog,
+            );
         }
 
         // Scope dialog (this / following / all)

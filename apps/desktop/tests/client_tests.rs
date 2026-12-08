@@ -362,3 +362,60 @@ fn live_e2e_d2_quick_create_and_undo() {
     });
     assert!(harness.state().source_error().is_none());
 }
+
+#[test]
+#[ignore = "requires isolated local VietCalendar compose server (e.g. http://127.0.0.1:3181)"]
+fn live_e2e_d3_collaboration_and_ics() {
+    let server_url = std::env::var("VIETCALENDAR_E2E_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:3181".to_string());
+    let now = chrono::Local::now();
+    let today = now.date_naive();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                today,
+                now.time(),
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "admin@vietcalendar.local".to_string();
+            app.login_password = "VietCalendarDemo".to_string();
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() > 0 && !s.is_loading()
+    });
+    assert!(harness.state().source_error().is_none());
+
+    if harness.state().tour.open {
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+    }
+
+    // Export .ics from live server and verify VCALENDAR header
+    let temp_ics = std::env::temp_dir().join(format!("vietcal-live-d3-{}.ics", std::process::id()));
+    let _ = std::fs::remove_file(&temp_ics);
+
+    harness.get_by_label("Cài đặt").click();
+    harness.run();
+    harness.get_by_label("Nhập / xuất .ics").click();
+    harness.run();
+    harness.state_mut().ics_dialog.pending_export_path = Some(temp_ics.clone());
+    harness.get_by_label("Xuất .ics").click();
+    run_until(&mut harness, |s| {
+        s.ics_dialog.status.is_some() || s.ics_dialog.error.is_some()
+    });
+    assert!(harness.state().ics_dialog.error.is_none());
+    let exported = std::fs::read_to_string(&temp_ics).expect("live exported ics");
+    assert!(exported.contains("BEGIN:VCALENDAR"));
+    let _ = std::fs::remove_file(&temp_ics);
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+}
