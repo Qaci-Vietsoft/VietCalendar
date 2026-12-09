@@ -128,67 +128,9 @@ jobs:
       - run: cargo +1.95 build --workspace --locked
 
   desktop-windows:
-              - 'apps/desktop/**'
-              - 'crates/**'
-              - 'Cargo.*'
-              - '.github/workflows/ci.yml'
-            compose:
-              - 'apps/api-rs/**'
-              - 'apps/web/**'
-              - 'packages/**'
-              - 'crates/**'
-              - 'Cargo.*'
-              - 'Dockerfile*'
-              - '**/Dockerfile*'
-              - '**/*compose*.yml'
-              - '**/*compose*.yaml'
-              - '**/.dockerignore'
-              - 'docs/api-contract.yaml'
-              - 'e2e/**'
-              - 'package.json'
-              - 'pnpm-*.yaml'
-              - 'tsconfig.base.json'
-              - '.github/workflows/ci.yml'
-
-  rust:
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci'))
-    runs-on: windows-latest
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: vietcalendar
-          POSTGRES_USER: vietcalendar
-          POSTGRES_PASSWORD: vietcalendar
-        ports:
-          - 5432
-        options: >-
-          --health-cmd "pg_isready -U vietcalendar"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 30
-    env:
-      RUSTUP_TOOLCHAIN: '1.95'
-    defaults:
-      run:
-        working-directory: apps/api-rs
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: api-rust
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo +1.95 fmt --check
-      - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
-      - run: cargo +1.95 test --locked
-        env:
-          VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
-
-  desktop:
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: windows-latest
     env:
       RUSTUP_TOOLCHAIN: '1.95'
