@@ -158,7 +158,7 @@ pnpm --filter @vietcalendar/web e2e                # needs a running stack
 pnpm --filter @vietcalendar/web screenshots        # rewrites apps/web/screenshots
 ```
 
-CI's `compose` job runs `docker compose up --build`, the mail check, then Playwright (chromium and webkit) against port 3000.
+CI's `compose` job builds the app image with Buildx caching, starts Compose, and runs Mailpit, contract, and Playwright checks (Chromium and WebKit) against the mapped service ports on a GitHub-hosted Ubuntu runner.
 
 ## Ports
 

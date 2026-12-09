@@ -142,7 +142,7 @@ pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium web
 pnpm --filter @vietcalendar/web e2e
 ```
 
-CI trong [.github/workflows/ci.yml](.github/workflows/ci.yml) chạy 4 job: `rust` (API + PostgreSQL), `desktop` (ma trận `ubuntu-latest`, `windows-latest`, `macos-latest`), `workspace` (OpenAPI, OpenSpec `--strict`, kiểm tra mã sinh `packages/shared/src/generated`, lint/test/build), và `compose` (Mailpit, review regressions, contract, Playwright).
+CI trong [.github/workflows/ci.yml](.github/workflows/ci.yml) dùng runner do GitHub cung cấp. Các job Linux chạy trên `ubuntu-latest`. Job `desktop-windows` chạy trên `windows-latest` khi push vào `main` hoặc khi PR có nhãn `full-ci`. Job `ci-ok` tổng hợp kết quả kiểm tra.
 
 ## Cấu trúc repo
 
