@@ -19,7 +19,7 @@ permissions:
 jobs:
   changes:
     if: github.event_name == 'pull_request'
-    runs-on: [self-hosted, vietcal]
+    runs-on: ubuntu-latest
     permissions:
       pull-requests: read
     outputs:
@@ -76,7 +76,7 @@ jobs:
   rust:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true') }}
-    runs-on: [self-hosted, vietcal]
+    runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:17-alpine
@@ -99,6 +99,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: api-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +1.95 fmt --check
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
@@ -108,21 +112,92 @@ jobs:
   desktop:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Verify macOS builds manually before releases.
-        runner: ${{ fromJSON((github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '[["self-hosted", "vietcal"], ["windows-latest"]]' || '[["self-hosted", "vietcal"]]') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: '1.95'
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
       - uses: Swatinem/rust-cache@v2
-        if: runner.os == 'Windows'
         with:
-          shared-key: desktop-rust-${{ runner.os }}
+          shared-key: desktop-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo +1.95 fmt --all --check
+      - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo +1.95 test --workspace --locked
+      - run: cargo +1.95 build --workspace --locked
+
+  desktop-windows:
+              - 'apps/desktop/**'
+              - 'crates/**'
+              - 'Cargo.*'
+              - '.github/workflows/ci.yml'
+            compose:
+              - 'apps/api-rs/**'
+              - 'apps/web/**'
+              - 'packages/**'
+              - 'crates/**'
+              - 'Cargo.*'
+              - 'Dockerfile*'
+              - '**/Dockerfile*'
+              - '**/*compose*.yml'
+              - '**/*compose*.yaml'
+              - '**/.dockerignore'
+              - 'docs/api-contract.yaml'
+              - 'e2e/**'
+              - 'package.json'
+              - 'pnpm-*.yaml'
+              - 'tsconfig.base.json'
+              - '.github/workflows/ci.yml'
+
+  rust:
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: windows-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vietcalendar
+          POSTGRES_USER: vietcalendar
+          POSTGRES_PASSWORD: vietcalendar
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U vietcalendar"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
+    defaults:
+      run:
+        working-directory: apps/api-rs
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: api-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo +1.95 fmt --check
+      - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.95 test --locked
+        env:
+          VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
+
+  desktop:
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    runs-on: windows-latest
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo +1.95 fmt --all --check
       - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
@@ -132,7 +207,7 @@ jobs:
   workspace:
     needs: changes
     if: ${{ !cancelled() }}
-    runs-on: [self-hosted, vietcal]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -167,17 +242,24 @@ jobs:
   compose:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.compose == 'true') }}
-    runs-on: [self-hosted, vietcal]
+    runs-on: ubuntu-latest
     env:
       COMPOSE_PROJECT_NAME: vc-ci-${{ github.run_id }}-${{ github.run_attempt }}
       POSTGRES_PORT: '0'
       SMTP_PORT: '0'
       MAILPIT_PORT: '0'
       APP_PORT: '0'
-      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.COMPOSE_PROJECT_NAME }}-app
+          cache-from: type=gha,scope=compose-app
+          cache-to: type=gha,scope=compose-app,mode=max
+      - run: docker compose up --no-build --wait
       - name: Export Compose endpoints
         run: |
           echo "E2E_BASE_URL=http://$(docker compose port app 3000)" >> "$GITHUB_ENV"
@@ -197,27 +279,12 @@ jobs:
       - name: Verify backend review regressions
         run: python3 apps/api-rs/scripts/check-review.py
       - run: pnpm install --frozen-lockfile
-      - name: Install Playwright browsers and WebKit libraries
-        shell: bash
-        run: |
-          # Ubuntu 22.04 packages missing from the runner. Extract them locally.
-          libraries="$GITHUB_WORKSPACE/.playwright-libraries"
-          mkdir -p "$libraries"
-          (
-            cd "$libraries"
-            apt-get download libgstreamer-plugins-bad1.0-0 libavif13 libgav1-0 libyuv0
-            for package in ./*.deb; do
-              dpkg-deb -x "$package" .
-            done
-          )
-          library_dir="$libraries/usr/lib/x86_64-linux-gnu"
-          LD_LIBRARY_PATH="$library_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-            pnpm --filter @vietcalendar/web exec playwright install chromium webkit
-          webkit_launcher="$(pnpm --filter @vietcalendar/web exec node -p 'require("@playwright/test").webkit.executablePath()')"
-          # WebKit resets LD_LIBRARY_PATH to its bundled library directories.
-          for browser_lib in "$(dirname "$webkit_launcher")"/minibrowser-*/lib; do
-            cp -a "$library_dir"/lib{gstcodecparsers-1.0,avif,gav1,yuv}.so.* "$browser_lib/"
-          done
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Playwright browsers and system dependencies
+        run: pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
       - name: Contract and Playwright against Compose
         run: |
           pnpm qa:contract
@@ -236,8 +303,8 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, workspace, rust, desktop, compose]
-    runs-on: [self-hosted, vietcal]
+    needs: [changes, workspace, rust, desktop, desktop-windows, compose]
+    runs-on: ubuntu-latest
     steps:
       - name: Check CI results
         env:

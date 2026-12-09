@@ -45,7 +45,7 @@ Milestones D1, D2, D3, and D4 (`add-egui-desktop-client` + `add-device-notificat
 
 ## 4. Tests & Screenshots
 
-- **CI suite (runs headless on Linux/macOS/Windows):**
+- **CI suite (headless on GitHub-hosted Linux, plus Windows on pushes to main and PRs labeled `full-ci`):**
   ```sh
   cargo fmt --all --check
   cargo clippy --workspace --locked --all-targets -- -D warnings
