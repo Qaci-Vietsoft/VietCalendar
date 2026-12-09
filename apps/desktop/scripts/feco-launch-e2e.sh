@@ -12,7 +12,7 @@ set -euo pipefail
 #   3. A second launch hands off and exits without creating a second window/process.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-FECO_DIR="${FECO_DIR:-/home/huy_vu/orca/workspaces/f-ecosystem-software/cutlassfish}"
+FECO_DIR="${FECO_DIR:?Set FECO_DIR to your local F-Eco (f-ecosystem-software) checkout}"
 FECO_SERVER="${FECO_SERVER_URL:-http://127.0.0.1:8080}"
 HYDRA_PUBLIC="${FECO_ISSUER_URL:-http://127.0.0.1:4444}"
 KRATOS_PUBLIC="${FECO_KRATOS_URL:-http://127.0.0.1:4433}"
