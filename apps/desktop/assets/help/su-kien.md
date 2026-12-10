@@ -8,6 +8,16 @@ Mục đích: thêm sự kiện mới, sửa, dời hoặc xóa sự kiện có 
 2. Bấm vào một khung giờ trống, hoặc kéo qua nhiều giờ.
 3. Gõ tiêu đề rồi bấm **Lưu** hoặc nhấn Enter. Nhấn Esc để hủy.
 
+**Tạo nhanh bằng câu tiếng Việt**
+
+Bấm **Tạo** hoặc nhấp vào một ô giờ trong lịch. Chọn **Nhập theo câu**, gõ có dấu hoặc không dấu, rồi bấm **Xem trước**.
+
+- `họp nhóm 3 giờ chiều thứ Năm phòng 204` điền giờ và địa điểm.
+- `sinh nhật mẹ 15/8 âm lịch` điền ngày âm gần nhất sắp tới và lịch lặp hằng năm theo âm lịch.
+- `hoc tieng Anh 7h toi thu 2,4,6` điền lịch lặp thứ Hai, thứ Tư và thứ Sáu lúc 19:00.
+
+Kiểm tra và sửa bản xem trước rồi bấm **Lưu**. Ứng dụng phân tích câu trên máy, kể cả khi mất mạng.
+
 **Tạo đầy đủ**
 
 1. Bấm **Tạo**, rồi chọn **Sự kiện**.
@@ -54,13 +64,3 @@ Tiếp theo: [Mời khách và trả lời](/help/moi-khach)
 Trong trình sửa sự kiện, thêm **Nhắc nhở** và chọn thời gian báo trước. Chọn **Trong ứng dụng** để nhận thông báo của hệ điều hành hoặc **Email** để nhận thư từ máy chủ.
 
 Vào **Cài đặt** để bật **Thông báo máy tính** và bấm **Thử thông báo**. Nếu hệ điều hành hỏi, hãy cho phép gửi thông báo. Để VietCalendar tiếp tục chạy khi thu nhỏ cửa sổ. Khi mất mạng, ứng dụng vẫn báo các sự kiện đã đồng bộ. Bấm thông báo để mở đúng lần diễn ra của sự kiện.
-
-## Tạo nhanh bằng câu tiếng Việt
-
-Bấm **Tạo** hoặc nhấp vào một ô giờ trong lịch. Chọn **Nhập theo câu**, gõ có dấu hoặc không dấu, rồi bấm **Xem trước**.
-
-- `họp nhóm 3 giờ chiều thứ Năm phòng 204` điền giờ và địa điểm.
-- `sinh nhật mẹ 15/8 âm lịch` điền ngày âm gần nhất sắp tới và lịch lặp hằng năm theo âm lịch.
-- `hoc tieng Anh 7h toi thu 2,4,6` điền lịch lặp thứ Hai, thứ Tư và thứ Sáu lúc 19:00.
-
-Kiểm tra và sửa bản xem trước rồi bấm **Lưu**. Ứng dụng phân tích câu trên máy, kể cả khi mất mạng.

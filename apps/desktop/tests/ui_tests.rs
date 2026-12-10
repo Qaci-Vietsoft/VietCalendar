@@ -996,3 +996,31 @@ fn phrase_quick_create_previews_then_saves_edited_weekly_event() {
     );
     assert_eq!(harness.state().undo_count(), 1);
 }
+
+#[test]
+fn phrase_quick_create_keeps_invalid_input_available_for_correction() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Nhập theo câu").click();
+    harness.run();
+
+    let phrase = "Họp nhóm ngày 31/2";
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text(phrase.into()));
+    harness.run();
+    harness.get_by_label("Xem trước").click();
+    harness.run();
+
+    assert!(harness.state().event_editor.is_none());
+    assert!(
+        harness
+            .query_by_label("Ngày hoặc thứ không hợp lệ. Hãy sửa câu và thử lại.")
+            .is_some()
+    );
+    assert!(harness.query_all_by_value(phrase).next().is_some());
+}
