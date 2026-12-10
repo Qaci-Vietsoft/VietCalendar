@@ -21,3 +21,14 @@ Wave 1 requires full Vietnamese traditional calendar fidelity: Can Chi (Thiên C
 - `crates/vietcal-core`: Can Chi and 2026–2030 UTC+7 reference tests.
 - `docs/api-contract.yaml`: almanac Can Chi fields, `LunarRule.shortMonth`, contact birthday fields.
 - `apps/desktop`: Can Chi display in day header/almanac tooltip, contact birthday editor, and "Sinh nhật" toggle in sidebar.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): rows 9 (Lunar calendar) and 21 (Google — Birthdays).
+- WBS (`WBS & Gantt`): 7.3 (Lunar calendar) and 7.6 (Google).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No personal task management (owned by VietNotion) and no signed holiday bundle (separate change).

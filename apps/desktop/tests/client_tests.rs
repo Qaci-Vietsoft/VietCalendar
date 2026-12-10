@@ -226,6 +226,7 @@ fn server_error_shows_vietnamese_error_and_retry_recovers() {
     });
 }
 
+// OpenSpec Scenario (egui-desktop-client): Khởi chạy từ F-Launcher với mã khởi chạy
 #[test]
 fn feco_exchange_and_keychain_store_work_against_mock_server() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -423,6 +424,7 @@ fn live_e2e_d3_collaboration_and_ics() {
     harness.run();
 }
 
+// OpenSpec Scenario (egui-desktop-client): Tạo và sửa ngoại tuyến rồi kết nối lại
 #[test]
 fn offline_queue_replay_and_409_conflict_resolution() {
     let rt = tokio::runtime::Runtime::new().unwrap();

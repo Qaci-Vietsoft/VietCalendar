@@ -22,3 +22,14 @@ Wave 1 (MVP→Beta) calls for natural-language event quick-create in Vietnamese 
 
 - `apps/desktop`: optional local model runtime / local endpoint bridge and OS keychain storage for user API keys.
 - `apps/desktop` and `crates/vietcal-core`: natural-language input bar, deterministic Vietnamese fallback parser, preview-and-confirm form, and AI plug-in provider settings.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 4 (Home — Vietnamese natural-language quick-create).
+- WBS (`WBS & Gantt`): 7.2 (Home).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No built-in cloud AI service, no third-party code execution, no auto-saving unreviewed drafts, and no AI scheduling or summaries (row 24).

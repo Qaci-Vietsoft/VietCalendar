@@ -85,6 +85,7 @@ const expect = (ok, label) => {
 };
 
 await check('get', '/me', '/me', undefined, 401);
+// OpenSpec Scenario (auth-sessions): Đăng ký tài khoản cục bộ
 const owner = account();
 await check('post', '/auth/register', '/auth/register', owner);
 const ownerCookie = cookie;
@@ -99,10 +100,12 @@ await check(
 );
 cookie = ownerCookie;
 await check('get', '/me');
+// OpenSpec Scenario (auth-sessions): Lưu thiết lập tài khoản
 const settings = await check('get', '/me/settings');
 await check('put', '/me/settings', '/me/settings', settings);
 await check('get', '/directory/people', '/directory/people?search=linh');
 await check('get', '/directory/groups');
+// OpenSpec Scenario (calendar-sharing): Bảo vệ lịch chính và lịch tài nguyên
 const mine = await check('get', '/calendars');
 const input = { name: 'Contract QA', color: '#123456', orgDefault: 'none' };
 const cal = await check('post', '/calendars', '/calendars', input);
@@ -199,6 +202,7 @@ await check(
   { ...event, when: { ...event.when, timezone: 'Mars/Base' } },
   422,
 );
+// OpenSpec Scenario (calendar-events): Lưu sự kiện cả ngày
 const allDay = await check('post', '/events', '/events', {
   ...event,
   title: 'Giỗ',
@@ -255,6 +259,7 @@ for (const [path, url] of [
 ])
   await check('get', path, url, undefined, 404);
 
+// OpenSpec Scenario (calendar-sharing): Thử sửa khi chỉ có quyền đọc
 // Person grant (details): reads, cannot write or manage.
 await signInAs('admin');
 await check('get', '/events/{id}', `/events/${allDay.id}`);
@@ -267,6 +272,7 @@ await check(
 );
 await check('get', '/calendars/{id}/acl', acl, undefined, 403);
 
+// OpenSpec Scenario (calendar-sharing): Hiển thị khi chỉ có quyền rảnh/bận
 // Group grant (busy): intervals only.
 await signInAs('linh');
 const busy = await check('get', '/occurrences', range);
@@ -277,6 +283,7 @@ expect(
 await check('get', '/events/{id}', `/events/${allDay.id}`, undefined, 403);
 
 await signInAs('admin');
+// OpenSpec Scenario (lunar-holidays): Ghi ngày nghỉ bù hoặc làm bù
 const record = await check('post', '/adjustments', '/adjustments', adjustment);
 await check('put', '/adjustments/{id}', `/adjustments/${record.id}`, {
   ...adjustment,
@@ -312,6 +319,7 @@ await check(
   undefined,
   204,
 );
+// OpenSpec Scenario (auth-sessions): Đăng xuất
 await check('post', '/auth/logout', '/auth/logout', undefined, 204);
 
 // Every session-protected operation rejects an anonymous caller.

@@ -20,3 +20,14 @@ Vietnamese statutory holidays, compensatory days off, and make-up working Saturd
 - `apps/api-rs`: Ed25519 signature verifier (`ed25519-dalek`), signed holiday bundle loader/refresher, merge logic in `lunar.rs` and `availability.rs`.
 - `crates/vietcal-core`: bundled verified 2026–2027 holiday data for client/offline almanac display.
 - `docs/api-contract.yaml`: holiday bundle metadata endpoint (`GET /holidays/status`) and adjustment source indicator (`official_signed` vs `org_override`).
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 10 (Home — Holidays).
+- WBS (`WBS & Gantt`): 7.2 (Home).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+Does not replace organization-level day overrides or add two-way external calendar sync.

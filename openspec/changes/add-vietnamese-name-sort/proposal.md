@@ -18,3 +18,14 @@ Currently `GET /contacts` and `GET /directory/people` sort with raw UTF-8 `ORDER
 
 - `apps/api-rs`: Vietnamese name collation/sort helper and accent-insensitive search in `routes.rs` (contacts and directory queries).
 - `crates/vietcal-core` and `apps/desktop`: shared Vietnamese collation of `(givenName, fullName)` for UI consistency.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 22 (People / Contacts).
+- WBS (`WBS & Gantt`): 7.7 (People / Contacts).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No changes to contact schema fields or directory access permissions.

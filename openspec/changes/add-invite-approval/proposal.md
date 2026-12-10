@@ -20,3 +20,14 @@ Calendar spam occurs when unsolicited invitations from strangers automatically a
 - `apps/api-rs`: migration adding `attendee.approval_status` (`trusted`/`pending`/`approved`/`rejected`) and `trusted_sender` table; filtering in `events.rs`, `availability.rs`, `alarms.rs`; new routes in `invitations.rs`.
 - `docs/api-contract.yaml`: pending invitation list and approve/reject endpoints.
 - `apps/desktop`: pending-invite badge and approval panel.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 15 (Invitations — unknown senders).
+- WBS (`WBS & Gantt`): 7.4 (Invitations).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No VietMail bridge implementation and no general email spam filtering.

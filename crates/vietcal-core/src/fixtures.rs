@@ -8,6 +8,7 @@ fn fixtures() -> Value {
     serde_json::from_str(include_str!("../data/calendar-fixtures.json")).unwrap()
 }
 
+// OpenSpec Scenario (lunar-holidays): Hiển thị ngày Tết
 #[test]
 fn vietnamese_calendar() {
     for row in items(&fixtures()["lunar"]) {
@@ -45,6 +46,7 @@ fn starts(event: &Value, end: &str) -> Value {
     json!(starts)
 }
 
+// OpenSpec Scenario (calendar-events): Khai triển chuỗi có giờ qua lần đổi giờ mùa hè
 #[test]
 fn spring_gap_preserves_count() {
     let fixture = &fixtures()["springGap"];

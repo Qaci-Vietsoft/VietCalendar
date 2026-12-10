@@ -20,3 +20,14 @@ Currently VietCalendar only shows in-app notices while a window is open and send
 - `apps/desktop`: Rust native OS notification adapter, local `tokio` alarm scheduler reading from SQLite cache, click-to-focus event deep link.
 - `apps/api-rs`: `mail.rs` TLS/Auth SMTP transport & retry cap; `alarms.rs` F-Eco notification hook; settings schema in `docs/api-contract.yaml`.
 - `apps/desktop`: Settings notification controls and permission request prompt.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 7 (Home — Reminders / Notifications).
+- WBS (`WBS & Gantt`): 7.2 (Home).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No changes to stranger invitation approval and no bundled mail delivery infrastructure.

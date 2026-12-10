@@ -21,3 +21,14 @@ Wave 1 requires seamless handoff between VietCalendar and VietMail (sending invi
 - `apps/api-rs`: `POST /invites/import-ics`, outbound `METHOD=REPLY` builder in `mail.rs`, Windows TZID mapping & compatibility tests in `ics.rs`.
 - `apps/desktop`: custom protocol deep-link handler (`vietcalendar://`) opening the invite directly in the `egui` desktop client.
 - `docs/api-contract.yaml`: `/invites/import-ics` schema.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): rows 11 (Home — Import/Export), 14 (Invitations — Invite attendees, RSVP), and 16 (Integration — VietMail).
+- WBS (`WBS & Gantt`): 7.2 (Home), 7.4 (Invitations), and 7.5 (Integration).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No two-way Google/Outlook calendar sync and no changes to stranger invitation approval rules.

@@ -12,13 +12,20 @@ context: |
   API: http://localhost:3000. Mailpit: http://localhost:8025.
   See README.md for development setup and verification commands.
   Roadmap: see docs/roadmap.md for the F-Eco / VietSoft alignment roadmap, docs/f-eco-alignment.md for the gap analysis, and docs/adr/0001-f-eco-desktop-architecture.md for the desktop architecture decision.
+  Team process: docs/quy-trinh/ (VietSoft ECO-QT-01 knowledge base).
 
 rules:
   proposal:
+    - Include VS-FEAT-01 tab and row numbers, WBS work-group code, and explicit non-goals.
     - Reference affected capabilities under ## Capabilities and affected packages or endpoints under ## Impact.
     - Keep proposals focused on observable behavior and verification scope.
   specs:
+    - Write specs in English using RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
+    - Keep one observable behavior per requirement and include edge-case and error scenarios.
     - Add exactly one "**Đợt:** MVP", "**Đợt:** Beta", or "**Đợt:** GA" line immediately below every requirement heading, including removed requirements.
-    - Use RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
     - Keep /api/v1 paths relative to that prefix.
     - Keep schema definitions in docs/api-contract.yaml and preserve Vietnamese UI terminology where applicable.
+  tasks:
+    - Scenario tests are authored from specs by the verification agent; tasks must not modify or disable those tests.
+    - Include unit and integration tests for implemented code and a full regression run before finishing.
+    - Keep every task sized to at most 1 day.

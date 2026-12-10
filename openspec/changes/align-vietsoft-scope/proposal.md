@@ -18,3 +18,14 @@ VietCalendar users need to subscribe to external schedules, turn school and univ
 ## Impact
 
 This change records requirements. Delivery will affect the desktop client, Rust API, PostgreSQL and OpenAPI contract. Meeting links open their external service. VietCalendar provides no meeting hosting or conferencing.
+
+## Traceability
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): rows 11 (Home — URL subscription, class and exam schedules) and 20 (Teams meeting — paste meeting link only).
+- WBS (`WBS & Gantt`): 7.2 (Home) for calendar subscriptions, timetable import, and meeting links.
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Non-Goals
+
+No built-in meeting hosting or video conferencing, and no two-way external calendar sync.
