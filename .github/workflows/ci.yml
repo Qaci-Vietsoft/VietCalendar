@@ -113,9 +113,8 @@ jobs:
       - run: cargo +1.95 build --workspace --locked
 
   desktop-windows:
-    if: |
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: windows-latest
     env:
       RUSTUP_TOOLCHAIN: '1.95'
@@ -130,6 +129,65 @@ jobs:
       - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --workspace --locked
       - run: cargo +1.95 build --workspace --locked
+
+  desktop-macos:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    runs-on: macos-latest
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component clippy --component rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo +1.95 fmt --all --check
+      - run: cargo +1.95 clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo +1.95 test --workspace --locked
+      - run: cargo +1.95 build --workspace --locked
+
+  coverage:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.desktop == 'true') }}
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: vietcalendar
+          POSTGRES_USER: vietcalendar
+          POSTGRES_PASSWORD: vietcalendar
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U vietcalendar"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal --component llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Report Rust workspace line coverage
+        run: |
+          set -o pipefail
+          cargo +1.95 llvm-cov --workspace --locked --ignore-filename-regex '(vendor/|/tests/|sso_tests\.rs$)' | tee coverage.txt
+          {
+            echo '### Rust workspace coverage'
+            echo
+            echo 'Mục tiêu VietSoft cho mã mới là ≥ 70%. Số liệu bên dưới đo toàn workspace và chỉ dùng để báo cáo.'
+            echo
+            echo '~~~text'
+            cat coverage.txt
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   specifications:
     runs-on: ubuntu-latest
@@ -194,7 +252,7 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, specifications, rust, desktop, desktop-windows, compose]
+    needs: [changes, specifications, rust, desktop, desktop-windows, desktop-macos, coverage, compose]
     runs-on: ubuntu-latest
     steps:
       - name: Check CI results
