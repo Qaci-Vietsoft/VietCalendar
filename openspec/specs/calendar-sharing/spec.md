@@ -1,42 +1,42 @@
-# Đặc tả calendar-sharing
+# calendar-sharing Specification
 
 ## Purpose
 
-Quản lý vòng đời lịch, quyền mặc định của tổ chức và danh sách cấp quyền lịch. Liên kết khách mời và API đặt hẹn công khai thuộc phạm vi khác.
+Owns calendar lifecycle management, organization-wide defaults and delegated calendar access control lists. Excludes meeting invitation attendee links and public booking API operations.
 
 ## Requirements
 
-### Requirement: Quản lý lịch
+### Requirement: Calendar management
 **Đợt:** MVP
 
-Người dùng đã xác thực SHALL tạo, cập nhật hoặc xóa lịch mình sở hữu hay quản lý qua `POST /calendars`, `PUT /calendars/{id}` và `DELETE /calendars/{id}`. Lịch chính và lịch tài nguyên SHALL được bảo vệ khỏi thao tác xóa (`403`).
+Authenticated users SHALL be able to create, update and delete owned or managed calendars through `POST /calendars`, `PUT /calendars/{id}` and `DELETE /calendars/{id}`, while primary calendars and resource calendars SHALL be protected from deletion (`403`).
 
-#### Scenario: Bảo vệ lịch chính và lịch tài nguyên
+#### Scenario: Protect primary and resource calendars
 
-- **WHEN** người dùng cố xóa lịch chính hoặc lịch tài nguyên qua `DELETE /calendars/{id}`
-- **THEN** API từ chối với `403` (`Calendar protected`).
+- **WHEN** a user attempts to delete a primary calendar or a resource calendar via `DELETE /calendars/{id}`
+- **THEN** the API rejects the request with `403` (`Calendar protected`).
 
-### Requirement: Mức quyền truy cập lịch
+### Requirement: Calendar access levels
 **Đợt:** Beta
 
-Chủ hoặc người quản lý lịch SHALL thay được toàn bộ danh sách quyền `busy`, `details`, `edit` hoặc `manage` cho người và nhóm qua `PUT /calendars/{id}/acl` và đặt quyền mặc định của tổ chức qua `/calendars/{id}`. `effectiveRole` là mức cao nhất giữa `orgDefault` và các quyền cấp khớp người dùng hoặc nhóm.
+Calendar owners and managers SHALL be able to replace the full grant list of `busy`, `details`, `edit` or `manage` access for people and groups via `PUT /calendars/{id}/acl` and set an organization default via `/calendars/{id}`, with `effectiveRole` computed as the maximum of `orgDefault` and matching user or group grants.
 
-#### Scenario: Hiển thị khi chỉ có quyền rảnh/bận
+#### Scenario: Show busy-only access
 
-- **WHEN** thành viên có quyền `busy` yêu cầu lần diễn ra trong lịch
-- **THEN** thành viên thấy các khoảng bận mà không thấy tiêu đề hoặc mô tả sự kiện.
+- **WHEN** a member with busy access requests the calendar's occurrences
+- **THEN** the member can see blocked intervals without event titles or descriptions.
 
-#### Scenario: Thu hồi quyền chia sẻ
+#### Scenario: Revoke a share
 
-- **WHEN** người quản lý thay ACL qua `PUT /calendars/{id}/acl` để bỏ một quyền cấp và người xem không có quyền tương đương từ lượt cấp khác hoặc `orgDefault`
-- **THEN** yêu cầu trực tuyến tiếp theo phản ánh `effectiveRole` đã giảm.
+- **WHEN** a manager replaces the ACL via `PUT /calendars/{id}/acl` to remove a grant and the viewer has no equivalent access through another grant or `orgDefault`
+- **THEN** the next online request reflects the reduced `effectiveRole`.
 
-### Requirement: Kiểm soát thao tác ghi lịch
+### Requirement: Enforce calendar writes
 **Đợt:** Beta
 
-API SHALL áp dụng quyền chia sẻ khi chỉnh sửa sự kiện, tìm kiếm và trao đổi dữ liệu lịch.
+The API SHALL enforce sharing permissions on event mutations, searching and interchange.
 
-#### Scenario: Thử sửa khi chỉ có quyền đọc
+#### Scenario: Attempt a read-only edit
 
-- **WHEN** người dùng có quyền `details` cố sửa sự kiện
-- **THEN** API từ chối ghi và sự kiện giữ nguyên.
+- **WHEN** a user with details access tries to change an event
+- **THEN** the write is denied and the event is unchanged.

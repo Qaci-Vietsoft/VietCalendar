@@ -1,52 +1,52 @@
-# Đặc tả auth-sessions
+# auth-sessions Specification
 
 ## Purpose
 
-Đăng ký và đăng nhập bằng email/mật khẩu cục bộ, trao đổi danh tính F-Eco, phiên cookie và bearer, cùng thiết lập tài khoản được lưu. Quyền chia sẻ lịch và trạng thái giao diện trên thiết bị thuộc phạm vi khác.
+Owns local email/password registration, F-Eco identity exchange, cookie and bearer sessions, and persisted user account settings. Excludes calendar sharing permissions and device-local UI state.
 
 ## Requirements
 
-### Requirement: Đăng ký và đăng nhập
+### Requirement: Register and sign in
 **Đợt:** MVP
 
-Hệ thống SHALL cho đăng ký và đăng nhập bằng email/mật khẩu qua `/auth/register` và `/auth/login` và cấp phiên cookie khi thành công.
+The system SHALL accept email/password registration and sign-in through `/auth/register` and `/auth/login` and issue a cookie session on success.
 
-#### Scenario: Đăng ký tài khoản cục bộ
+#### Scenario: Register a local account
 
-- **WHEN** người dùng mới hoàn tất đăng ký
-- **THEN** tài khoản có lịch cá nhân và có thể mở ứng dụng ở trạng thái đã đăng nhập.
+- **WHEN** a new user completes registration
+- **THEN** the account has a personal calendar and can open the signed-in app.
 
-### Requirement: Kết thúc phiên
+### Requirement: End a session
 **Đợt:** MVP
 
-Đăng xuất qua `/auth/logout` SHALL kết thúc quyền truy cập dữ liệu tài khoản cần xác thực.
+Logout via `/auth/logout` SHALL end access to authenticated account data.
 
-#### Scenario: Đăng xuất
+#### Scenario: Log out
 
-- **WHEN** người dùng đăng xuất rồi gọi `/me` mà không có phiên hợp lệ
-- **THEN** API từ chối yêu cầu vì chưa xác thực.
+- **WHEN** the user signs out and subsequently requests `/me` without a valid session
+- **THEN** the request is rejected as unauthenticated.
 
-### Requirement: Thiết lập tài khoản
+### Requirement: Account settings
 **Đợt:** MVP
 
-Người dùng đã xác thực SHALL đọc và cập nhật được thiết lập lưu trữ (`timezone`, `locale`, `theme`, `showSolarTerms`, `showAuspicious`, `workingHours`, `hiddenCalendarIds`) qua `GET` và `PUT` `/me/settings`.
+Authenticated users SHALL be able to read and update persisted preferences (`timezone`, `locale`, `theme`, `showSolarTerms`, `showAuspicious`, `workingHours`, `hiddenCalendarIds`) through `GET` and `PUT` `/me/settings`.
 
-#### Scenario: Lưu thiết lập tài khoản
+#### Scenario: Persist account preferences
 
-- **WHEN** người dùng cập nhật thiết lập qua `PUT /me/settings` rồi tải lại hoặc đăng nhập lại
-- **THEN** `GET /me/settings` trả về múi giờ, tùy chọn lịch âm, giao diện, giờ làm việc và lịch ẩn đã cập nhật.
+- **WHEN** a user updates settings via `PUT /me/settings` and reloads or signs in again
+- **THEN** `GET /me/settings` returns the updated timezone, almanac flags, theme, working hours and hidden calendars.
 
-### Requirement: Đăng nhập một lần qua F-Eco OIDC
+### Requirement: F-Eco OIDC single sign-on
 **Đợt:** MVP
 
-Khi cấu hình SSO F-Eco, người dùng SHALL đăng nhập qua F-Eco OIDC bằng cách đổi token F-SDK của desktop qua `POST /auth/feco/exchange`. Máy chủ MUST xác minh token có chữ ký bằng JWKS của bên phát hành đã cấu hình hoặc xác thực token opaque qua introspection đã cấu hình, ánh xạ bên phát hành và định danh pairwise vào một người dùng duy nhất, và cấp tổ chức cá nhân biệt lập cho người đăng nhập lần đầu.
+When F-Eco SSO is configured, users SHALL sign in through F-Eco OIDC by exchanging desktop F-SDK tokens via `POST /auth/feco/exchange`. The server MUST verify signed access tokens with the configured issuer JWKS or validate opaque access tokens through configured introspection, map the issuer and pairwise subject to a unique user, and provision first-time users into an isolated personal organization.
 
-#### Scenario: Đăng nhập F-Eco lần đầu trên desktop
+#### Scenario: First-time F-Eco desktop sign-in
 
-- **WHEN** ứng dụng desktop gửi token F-Eco hợp lệ có `sub` pairwise chưa từng gặp tới `POST /auth/feco/exchange`
-- **THEN** máy chủ tạo tổ chức cá nhân biệt lập, tạo `app_user` có `feco_subject`, tạo lịch chính và trả về phiên VietCalendar.
+- **WHEN** a desktop client submits a valid F-Eco token to `POST /auth/feco/exchange` for an unseen pairwise `sub`
+- **THEN** the server creates an isolated personal organization, provisions the `app_user` with `feco_subject`, creates a primary calendar, and returns a VietCalendar session.
 
-#### Scenario: Tắt xác thực cục bộ trong chế độ F-Eco
+#### Scenario: Disabled local authentication in F-Eco mode
 
-- **WHEN** `AUTH_LOCAL_ENABLED` là `false` và client thử đăng nhập bằng mật khẩu hoặc đăng ký cục bộ
-- **THEN** máy chủ từ chối với mã `403`.
+- **WHEN** `AUTH_LOCAL_ENABLED` is `false` and a client attempts password login or local registration
+- **THEN** the server rejects the request with `403`.

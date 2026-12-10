@@ -1,27 +1,27 @@
-# Đặc tả contacts-directory
+# contacts-directory Specification
 
 ## Purpose
 
-Danh bạ riêng của người dùng và tra cứu người, nhóm, phòng ban trong tổ chức. Gửi lời mời họp và cấp quyền chia sẻ lịch thuộc phạm vi khác.
+Owns private user contacts and organization-wide directory discovery for people, groups and departments. Excludes meeting invitation delivery and calendar sharing grants.
 
 ## Requirements
 
-### Requirement: Danh bạ cá nhân
+### Requirement: Personal contacts
 **Đợt:** MVP
 
-Người dùng SHALL quản lý được danh bạ riêng qua `/contacts` và `/contacts/{id}`, lọc theo chuỗi con không phân biệt hoa thường và có phân biệt dấu tiếng Việt.
+Users SHALL be able to maintain private contacts through `/contacts` and `/contacts/{id}`, with filtering performed via case-insensitive substring matching (without Vietnamese diacritic folding).
 
-#### Scenario: Đọc danh bạ bằng tài khoản khác
+#### Scenario: Read another account's contacts
 
-- **WHEN** một tài khoản khác mở danh sách liên hệ của mình
-- **THEN** danh sách không có liên hệ riêng của tài khoản đầu tiên.
+- **WHEN** a different account opens its contact list
+- **THEN** the first account's private contacts are absent.
 
-### Requirement: Chọn người nhận từ danh bạ
+### Requirement: Directory selection
 **Đợt:** MVP
 
-Chọn khách SHALL hỗ trợ danh bạ cá nhân và người, nhóm, phòng ban trong tổ chức qua `/directory/people`, `/directory/groups` và `/directory/departments`, khớp chuỗi con không phân biệt hoa thường và có phân biệt dấu tiếng Việt.
+Guest selection SHALL support personal contacts and organization people, groups and departments via `/directory/people`, `/directory/groups` and `/directory/departments`, using case-insensitive substring matching (without Vietnamese diacritic folding).
 
-#### Scenario: Chọn người nhận trùng
+#### Scenario: Select overlapping recipients
 
-- **WHEN** người dùng chọn một nhóm và chọn riêng một thành viên của nhóm
-- **THEN** nhóm được khai triển thành các thành viên hiện tại và địa chỉ trùng chỉ được mời một lần.
+- **WHEN** the user chooses a group and separately chooses one of its members
+- **THEN** the group expands to current members and the duplicate address is invited once.

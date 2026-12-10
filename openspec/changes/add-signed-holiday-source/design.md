@@ -1,14 +1,14 @@
-# Thiết kế: Nguồn ngày lễ, nghỉ bù và làm bù có chữ ký số
+# Design: Digitally-Signed Holiday & Make-Up Day Source
 
-## Định dạng và xác minh gói
+## Bundle Format & Verification
 
-- Dữ liệu: JSON chính tắc gồm `schemaVersion`, `bundleVersion` (số nguyên không giảm), `publishedAt` (RFC 3339), `validYears` (ví dụ `[2026, 2027]`) và `entries` (`date`, `kind`: `holiday` | `compensatory_off` | `makeup_workday`, `nameVi`, `nameEn`, `decreeRef`).
-- Chữ ký: Ed25519 trên đúng các byte UTF-8 của dữ liệu, phát hành kèm dữ liệu (`.json` và `.sig`).
-- Khóa tin cậy: ghim khóa công khai Ed25519 khi biên dịch `apps/api-rs`, hỗ trợ xoay khóa qua tập khóa nhỏ.
-- Chống hạ phiên bản: từ chối gói có `bundleVersion` thấp hơn gói đã xác minh đang dùng.
+- Payload: canonical JSON containing `schemaVersion`, `bundleVersion` (monotonic integer), `publishedAt` (RFC 3339), `validYears` (e.g. `[2026, 2027]`), and `entries` (`date`, `kind`: `holiday` | `compensatory_off` | `makeup_workday`, `nameVi`, `nameEn`, `decreeRef`).
+- Signature: Ed25519 signature over the exact UTF-8 payload bytes, distributed alongside the payload (`.json` + `.sig`).
+- Trust anchor: pinned Ed25519 public key(s) compiled into `apps/api-rs` (supporting key rotation via a small keyset).
+- Rollback protection: reject any bundle whose `bundleVersion` is less than the currently active verified bundle.
 
-## Thứ tự ưu tiên và hoạt động ngoại tuyến
+## Precedence & Offline Resilience
 
-1. Gói chính thức đã xác minh chữ ký cung cấp ngày lễ và ngày làm bù toàn quốc, gồm Tết 2027.
-2. Bản ghi `day_adjustment` của quản trị viên tổ chức ghi đè gói chính thức trong tổ chức đó nếu trùng ngày.
-3. Khi nguồn HTTPS không truy cập được hoặc chữ ký không hợp lệ, VietCalendar ghi cảnh báo và tiếp tục dùng gói đã xác minh gần nhất hoặc gói nền nhúng.
+1. Verified signed official bundle provides nationwide holidays and make-up working days (including Tết 2027).
+2. Organization admin `day_adjustment` rows override the official bundle for that organization on matching dates.
+3. If the remote HTTPS source is unreachable or serves an invalid signature, VietCalendar logs a warning and continues using the last verified bundle (or embedded baseline).

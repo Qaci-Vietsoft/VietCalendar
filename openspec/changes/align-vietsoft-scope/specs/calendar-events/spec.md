@@ -1,61 +1,61 @@
 ## ADDED Requirements
 
-### Requirement: Đăng ký nguồn iCalendar chỉ đọc
+### Requirement: Read-only iCalendar feed subscription
 **Đợt:** MVP
 
-Người dùng SHALL đăng ký được URL nguồn iCalendar (`.ics`) qua HTTP hoặc HTTPS. Hệ thống SHALL hiển thị nguồn như một lịch chỉ đọc riêng và làm mới định kỳ, phản ánh mục thêm, đổi và xóa mà không tạo lần diễn ra trùng. Khi làm mới thất bại, hệ thống SHALL giữ ảnh chụp thành công gần nhất và hiển thị lỗi.
+Users SHALL be able to subscribe to an HTTP or HTTPS iCalendar (`.ics`) feed URL. The system SHALL show the feed as a separate read-only calendar and refresh it periodically, reflecting additions, changes and removals without duplicating occurrences. A failed refresh SHALL keep the last successful snapshot and show the failure status.
 
-#### Scenario: Đăng ký và làm mới
+#### Scenario: Subscribe and refresh
 
-- **WHEN** người dùng thêm URL nguồn hợp lệ rồi bên phát hành cập nhật hoặc xóa sự kiện
-- **THEN** sự kiện xuất hiện trong lịch chỉ đọc và lần làm mới thành công kế tiếp phản ánh thay đổi của bên phát hành mà không trùng lặp.
+- **WHEN** a user adds a valid feed URL and its publisher later updates or removes an event
+- **THEN** the events appear in a read-only calendar and the next successful refresh reflects the publisher's changes without duplicates.
 
-#### Scenario: Giữ ảnh chụp trước đó
+#### Scenario: Retain the previous snapshot
 
-- **WHEN** nguồn tạm thời không tải được hoặc trả dữ liệu lịch không hợp lệ
-- **THEN** sự kiện đã tải vẫn hiển thị và đăng ký nguồn báo lỗi làm mới.
+- **WHEN** the feed temporarily fails to load or returns invalid calendar data
+- **THEN** the previously loaded events remain visible and the subscription shows the refresh failure.
 
-### Requirement: Nhập thời khóa biểu bằng cách dán hoặc mở tệp
+### Requirement: Academic timetable paste and file import
 **Đợt:** MVP
 
-Ứng dụng SHALL nhận thời khóa biểu của trường phổ thông hoặc đại học bằng cách dán nội dung hay mở tệp, xem trước lớp học với thứ trong tuần, giờ bắt đầu và kết thúc địa phương, ngày đầu và cuối kỳ, và cho người có quyền ghi xác nhận nhập vào lịch đã chọn. Lớp đã xác nhận SHALL thành sự kiện lặp hằng tuần trong ngày của học kỳ. Trường thiếu hoặc sai SHALL được báo trước khi xác nhận.
+The application SHALL accept a school or university timetable as pasted content or from a file, preview the classes with their weekday, local start and end times and term dates, and let a user with write access confirm import to the selected calendar. Confirmed classes SHALL become weekly recurring events restricted to their scheduled term dates. Invalid or missing fields SHALL be reported before confirmation.
 
-#### Scenario: Nhập thời khóa biểu học kỳ
+#### Scenario: Import a semester timetable
 
-- **WHEN** người dùng dán hoặc mở tệp thời khóa biểu, xem trước giờ hằng tuần và khoảng học kỳ hợp lệ, rồi xác nhận nhập
-- **THEN** lịch đích hiện lớp vào giờ địa phương đã cho mỗi tuần theo lịch trong khoảng học kỳ.
+- **WHEN** a user pastes a timetable or opens a timetable file, previews its valid weekly times and term range, and confirms the import
+- **THEN** the destination calendar shows the classes at the given local times every scheduled week within the range.
 
-#### Scenario: Sửa thời khóa biểu không hợp lệ
+#### Scenario: Correct an invalid timetable
 
-- **WHEN** tệp có lớp với giờ kết thúc trước giờ bắt đầu
-- **THEN** bản xem trước đánh dấu mục đó và mục đó không được nhập.
+- **WHEN** the file gives a class an end time before its start time
+- **THEN** the preview flags that entry and it is not imported.
 
-### Requirement: Nhập lịch học và lịch thi từ cổng đào tạo
+### Requirement: Academic portal class and exam schedule import
 **Đợt:** Beta
 
-Khi CQ1 cấp quyền truy cập cổng đào tạo của trường, VietCalendar SHALL cho người dùng lấy lịch học và lịch thi từ cổng, xem trước các mục có sẵn và xác nhận nhập vào lịch họ có thể sửa. Lớp hằng tuần SHALL giữ giới hạn học kỳ và kỳ thi SHALL giữ ngày giờ riêng.
+Once CQ1 provides access to the institution's academic portal, VietCalendar SHALL let users retrieve their class and exam schedules from that portal, preview the available entries, and confirm import to a calendar they can edit. Weekly classes SHALL retain their term bounds and exams SHALL retain their individual dates and times.
 
-#### Scenario: Nhập lịch học và lịch thi qua CQ1
+#### Scenario: Import classes and exams through CQ1
 
-- **WHEN** sinh viên có quyền lấy lịch qua CQ1 và xác nhận bản xem trước
-- **THEN** lịch đích hiển thị lớp lặp trong kỳ đã định và từng kỳ thi vào ngày giờ từ cổng.
+- **WHEN** an authorized student retrieves a schedule through CQ1 and confirms the preview
+- **THEN** the destination calendar shows recurring classes within their scheduled terms and individual exams on the dates and times supplied by the portal.
 
-#### Scenario: Không truy cập được CQ1
+#### Scenario: CQ1 access is unavailable
 
-- **WHEN** tích hợp cổng qua CQ1 không khả dụng
-- **THEN** ứng dụng báo chưa thể lấy lịch qua cổng và người dùng vẫn có thể dán hoặc tải tệp thời khóa biểu lên.
+- **WHEN** the portal integration through CQ1 is unavailable
+- **THEN** the application reports that portal retrieval is unavailable and the user can still paste or upload a timetable.
 
-### Requirement: Dán liên kết họp vào sự kiện
+### Requirement: Pasted event meeting link
 **Đợt:** MVP
 
-Người chỉnh sửa sự kiện SHALL dán, thay hoặc xóa được URL họp. Chi tiết sự kiện SHALL nhận diện liên kết họp HTTP và HTTPS hợp lệ, gồm VietMeet, Microsoft Teams, Google Meet, Zoom và nhà cung cấp khác, và hiện nút «Tham gia» cho người có quyền xem chi tiết. Nút SHALL mở liên kết đã lưu bằng trình xử lý URL của hệ thống.
+An event editor SHALL be able to paste, replace, or remove a meeting URL. Event details SHALL recognize valid HTTP and HTTPS meeting links, including VietMeet, Microsoft Teams, Google Meet, Zoom and other providers, and show a “Tham gia” button to users with event detail access. The button SHALL open the saved link with the system URL handler.
 
-#### Scenario: Mở liên kết họp
+#### Scenario: Open a meeting link
 
-- **WHEN** người chỉnh sửa lưu URL VietMeet, Teams, Google Meet, Zoom hoặc URL họp hợp lệ khác và người xem có quyền chọn «Tham gia»
-- **THEN** hệ điều hành mở URL đó trong trình duyệt hoặc ứng dụng họp tương ứng.
+- **WHEN** an event editor saves a VietMeet, Teams, Google Meet, Zoom or other valid meeting URL and an authorized viewer selects “Tham gia”
+- **THEN** the operating system opens that URL in the associated browser or meeting application.
 
-#### Scenario: Gỡ liên kết họp
+#### Scenario: Remove the meeting link
 
-- **WHEN** người chỉnh sửa gỡ URL họp đã lưu
-- **THEN** chi tiết sự kiện không còn hiện «Tham gia».
+- **WHEN** an event editor removes a saved meeting URL
+- **THEN** the event details no longer show “Tham gia”.

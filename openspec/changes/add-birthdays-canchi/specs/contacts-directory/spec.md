@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: Sinh nhật dương lịch và âm lịch của liên hệ
+### Requirement: Contact solar and lunar birthdays
 **Đợt:** MVP
 
-Danh bạ cá nhân SHALL hỗ trợ sinh nhật dương hoặc âm lịch tùy chọn (tháng, ngày, năm sinh tùy chọn, loại lịch và cờ tháng nhuận). VietCalendar SHALL hiển thị các sinh nhật dưới dạng mục cả ngày lặp lại trên lớp lịch «Sinh nhật» có thể bật/tắt, dùng `clamp_last_day` cho tháng âm thiếu.
+Personal contacts SHALL support an optional solar or lunar birthday (month, day, optional birth year, calendar type, and leap-month flag), and VietCalendar SHALL project those birthdays as recurring all-day entries on a toggleable "Sinh nhật" overlay using `clamp_last_day` for lunar short months.
 
-#### Scenario: Sinh nhật âm lịch xuất hiện trên lịch
+#### Scenario: Lunar birthday appears on calendar
 
-- **WHEN** người dùng lưu liên hệ có sinh nhật âm lịch (ví dụ 15/08 âm lịch) và bật lớp «Sinh nhật»
-- **THEN** ngày dương tương ứng của mỗi năm được truy vấn hiển thị sinh nhật của liên hệ.
+- **WHEN** a user saves a contact with a lunar birthday (e.g., 15/08 âm lịch) and enables the "Sinh nhật" overlay
+- **THEN** the corresponding solar date for each queried year displays the contact's birthday entry.

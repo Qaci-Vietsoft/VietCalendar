@@ -1,14 +1,14 @@
-## 1. Email nhắc lịch qua SMTP sản xuất (`apps/api-rs`)
+## 1. Production SMTP email reminders (`apps/api-rs`)
 
-- [ ] 1.1 Mở rộng `apps/api-rs/src/mail.rs` với TLS/STARTTLS, xác thực SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`), chờ tăng theo cấp số nhân và giới hạn lần thử (trạng thái gửi thất bại trong `outbox`).
-- [ ] 1.2 Thêm unit test cho giới hạn thử lại và xử lý lỗi vĩnh viễn.
+- [ ] 1.1 Extend `apps/api-rs/src/mail.rs` with TLS/STARTTLS, SMTP authentication (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`), exponential backoff, and max retry limit (`outbox` dead-letter state).
+- [ ] 1.2 Add unit tests verifying bounded retries and permanent-error handling.
 
-## 2. Thông báo hệ điều hành trên desktop (`apps/desktop`)
+## 2. Native desktop notifications (`apps/desktop`)
 
-- [ ] 2.1 Viết bộ điều hợp thông báo hệ điều hành Rust và bộ lập lịch nền `tokio` trong `apps/desktop` cho các lần sắp diễn ra đã lưu đệm, làm mới khi đồng bộ và hoạt động qua giai đoạn ngoại tuyến.
-- [ ] 2.2 Khi bấm thông báo, đưa cửa sổ VietCalendar lên tiêu điểm và mở đúng lần diễn ra.
+- [ ] 2.1 Implement the Rust native OS notification adapter and background `tokio` alarm scheduler in `apps/desktop` for upcoming cached occurrences (refreshing on sync and surviving offline periods).
+- [ ] 2.2 Handle notification click to focus the VietCalendar window and open the target event occurrence.
 
-## 3. Tích hợp thông báo F-Eco và giao diện Thiết lập
+## 3. F-Eco notification integration and Settings UI
 
-- [ ] 3.1 Thêm bộ điều hợp gửi thông báo F-Eco cấu hình được trong `apps/api-rs/src/alarms.rs`, vô hiệu khi chưa cấu hình.
-- [ ] 3.2 Khai báo tùy chọn kênh (`desktopNotifications`, `emailReminders`) trong `docs/api-contract.yaml` và thiết lập desktop.
+- [ ] 3.1 Add configurable F-Eco notification delivery adapter in `apps/api-rs/src/alarms.rs` (gracefully disabled when unconfigured).
+- [ ] 3.2 Expose notification channel preferences (`desktopNotifications`, `emailReminders`) in `docs/api-contract.yaml` and desktop settings.

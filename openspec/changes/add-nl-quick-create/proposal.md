@@ -1,35 +1,35 @@
-# Thay đổi: Tạo nhanh sự kiện bằng tiếng Việt tự nhiên qua trình cắm AI
+# Change: Add Vietnamese natural-language quick-create via pluggable on-device AI provider
 
-## Lý do
+## Why
 
-Đợt 1 (MVP→Beta) dự kiến tạo nhanh sự kiện bằng tiếng Việt tự nhiên, ví dụ `"Họp nhóm thứ 5 tuần sau 9h30 đến 11h phòng 302"`. Quy tắc dùng chung của VietSoft yêu cầu AI qua trình cắm (mô hình nhỏ trên máy, khóa API do người dùng cấp hoặc MCP) và cấm thực thi mã bên thứ ba.
+Wave 1 (MVP→Beta) calls for natural-language event quick-create in Vietnamese (e.g., `"Họp nhóm thứ 5 tuần sau 9h30 đến 11h phòng 302"`), while VietSoft cross-suite rules strictly require that AI features work only as plug-ins (local on-device small model, user-supplied API key, or MCP) with zero third-party code execution.
 
-## Phạm vi thay đổi
+## What Changes
 
-- Định nghĩa giao diện `NlEventParser` chỉ nhận dữ liệu và trả bản nháp JSON đã kiểm tra (`title`, `start`, `end`, `allDay`, `timezone`, `location`, `repeat`, `lunarRule`), cấm chạy mã do mô hình sinh hoặc script tùy ý.
-- Thêm ba chế độ có thể chọn trong Thiết lập, mặc định tắt cho tới khi người dùng bật:
-  1. **Mô hình nhỏ trên máy** (lựa chọn mặc định trên desktop, chạy cục bộ qua endpoint suy luận tương thích OpenAI hoặc runtime mô hình nhỏ kèm trong `apps/desktop`, không gửi dữ liệu lên đám mây).
-  2. **Khóa API do người dùng cấp** (người dùng tự cấu hình endpoint và khóa được lưu trong kho xác thực hệ điều hành).
-  3. **MCP** (kết nối máy chủ MCP do người dùng cấu hình, có prompt hoặc tài nguyên phân tích lịch có cấu trúc).
-- Thêm bộ dự phòng phân tích ngày giờ tiếng Việt theo quy tắc để câu cơ bản hoạt động ngoại tuyến khi chưa có mô hình.
-- Đưa vào hộp tạo nhanh trên desktop, luôn xem trước và xác nhận trước khi lưu dữ liệu AI.
+- Define a strict, data-only `NlEventParser` plug-in interface returning a validated JSON draft (`title`, `start`, `end`, `allDay`, `timezone`, `location`, `repeat`, `lunarRule`) — never executing model-generated code or arbitrary tool scripts.
+- Implement three provider modes selectable in Settings (disabled by default until enabled by the user):
+  1. **Local on-device small model** (default desktop option, running locally via an OpenAI-compatible local inference endpoint or bundled small-model runtime in `apps/desktop` with zero cloud egress).
+  2. **User-supplied API key** (user configures their own endpoint and key stored in OS keychain).
+  3. **MCP** (connecting to a user-configured MCP server exposing a structured calendar-parse prompt/resource).
+- Add a deterministic rule-based Vietnamese date/time fallback parser so basic phrases work offline even when no model is installed.
+- Integrate into the desktop quick-create popover with a preview-and-confirm step (never silently saving unreviewed AI output).
 
-## Nhóm chức năng
+## Capabilities
 
-- **Sửa đổi:** `egui-desktop-client`
+- **Modified:** `egui-desktop-client`
 
-## Tác động
+## Impact
 
-- `apps/desktop`: runtime mô hình hoặc kết nối endpoint cục bộ tùy chọn và kho xác thực hệ điều hành cho khóa API.
-- `apps/desktop` và `crates/vietcal-core`: ô nhập ngôn ngữ tự nhiên, bộ phân tích dự phòng, biểu mẫu xem trước/xác nhận và thiết lập trình cắm AI.
+- `apps/desktop`: optional local model runtime / local endpoint bridge and OS keychain storage for user API keys.
+- `apps/desktop` and `crates/vietcal-core`: natural-language input bar, deterministic Vietnamese fallback parser, preview-and-confirm form, and AI plug-in provider settings.
 
-## Truy vết
+## Traceability
 
 - App: VietCalendar.
-- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 4 (Home — tạo nhanh bằng câu tiếng Việt).
-- WBS, sheet «WBS & Gantt»: 7.2 (Home).
-- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): row 4 (Home — Vietnamese natural-language quick-create).
+- WBS (`WBS & Gantt`): 7.2 (Home).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
 
-## Không làm
+## Non-Goals
 
-Không cung cấp dịch vụ AI đám mây tích hợp, chạy mã bên thứ ba, tự lưu bản nháp hay mở rộng sang tìm giờ và tóm tắt bằng AI (dòng 24).
+No built-in cloud AI service, no third-party code execution, no auto-saving unreviewed drafts, and no AI scheduling or summaries (row 24).

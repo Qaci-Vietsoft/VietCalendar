@@ -1,34 +1,34 @@
-# Thay đổi: Tích hợp lời mời VietMail và tương thích .ics của Google/Outlook
+# Change: Add VietMail invitation interoperability and Google/Outlook .ics compatibility
 
-## Lý do
+## Why
 
-Đợt 1 yêu cầu chuyển lời mời giữa VietCalendar và VietMail (gửi vào thư, thêm trực tiếp vào lịch, trả RSVP và cập nhật cuộc họp về VietMail), cùng nhập/xuất `.ics` tương thích Google Calendar và Microsoft Outlook.
+Wave 1 requires seamless handoff between VietCalendar and VietMail (sending invites into mail, adding an invitation from VietMail directly into VietCalendar, and returning RSVP/meeting updates back to VietMail), as well as reliable `.ics` import/export compatibility with Google Calendar and Microsoft Outlook.
 
-## Phạm vi thay đổi
+## What Changes
 
-- Định nghĩa hợp đồng liên thông với VietMail:
-  - Thư mời và cập nhật gửi đi kèm phần RFC 5545 `text/calendar` (`METHOD=REQUEST`, `CANCEL`, `REPLY`) và liên kết VietCalendar (`vietcalendar://invite?token=...` trên desktop).
-  - Thêm API xác thực «Thêm từ VietMail» (`POST /invites/import-ics`) và xử lý liên kết desktop để VietMail chuyển lời mời `.ics` trực tiếp, theo quy tắc duyệt người lạ.
-  - Khi người dùng trả lời Có/Không/Có thể cho sự kiện từ VietMail, gửi phản hồi `.ics` `METHOD=REPLY` về email người tổ chức để VietMail phản ánh trạng thái mới.
-- Củng cố `apps/api-rs/src/ics.rs` với ánh xạ bí danh múi giờ Windows sang IANA (ví dụ `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) và mẫu kiểm thử xuất từ Google Calendar và Outlook.
+- Define a VietMail interoperability contract:
+  - Outbound invitation and meeting-update emails include RFC 5545 `text/calendar` (`METHOD=REQUEST` / `CANCEL` / `REPLY`) parts plus a VietCalendar deep-link (`vietcalendar://invite?token=...` for desktop).
+  - Add an authenticated "Add from VietMail" endpoint (`POST /invites/import-ics`) and desktop deep-link handler so VietMail can hand an `.ics` invitation directly to VietCalendar (subject to stranger-approval rules).
+  - When a user responds (Yes/No/Maybe) to an event originated from VietMail, emit a `METHOD=REPLY` `.ics` response back to the organizer's mail address so VietMail reflects the updated meeting status.
+- Harden `apps/api-rs/src/ics.rs` with Windows-to-IANA timezone alias mapping (e.g., `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) and compatibility test fixtures exported from Google Calendar and Outlook.
 
-## Nhóm chức năng
+## Capabilities
 
-- **Sửa đổi:** `invitations-rsvp`, `calendar-events`
+- **Modified:** `invitations-rsvp`, `calendar-events`
 
-## Tác động
+## Impact
 
-- `apps/api-rs`: `POST /invites/import-ics`, tạo thư `METHOD=REPLY` trong `mail.rs`, ánh xạ TZID Windows và kiểm thử tương thích trong `ics.rs`.
-- `apps/desktop`: xử lý giao thức liên kết `vietcalendar://` để mở lời mời trực tiếp trong client `egui`.
-- `docs/api-contract.yaml`: lược đồ `/invites/import-ics`.
+- `apps/api-rs`: `POST /invites/import-ics`, outbound `METHOD=REPLY` builder in `mail.rs`, Windows TZID mapping & compatibility tests in `ics.rs`.
+- `apps/desktop`: custom protocol deep-link handler (`vietcalendar://`) opening the invite directly in the `egui` desktop client.
+- `docs/api-contract.yaml`: `/invites/import-ics` schema.
 
-## Truy vết
+## Traceability
 
 - App: VietCalendar.
-- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 11 (Home — Import/Export), 14 (Lời mời — Invite attendees, RSVP) và 16 (Tích hợp — VietMail).
-- WBS, sheet «WBS & Gantt»: 7.2 (Home), 7.4 (Lời mời) và 7.5 (Tích hợp).
-- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw): rows 11 (Home — Import/Export), 14 (Invitations — Invite attendees, RSVP), and 16 (Integration — VietMail).
+- WBS (`WBS & Gantt`): 7.2 (Home), 7.4 (Invitations), and 7.5 (Integration).
+- Related ADR: [Desktop ADR](../../../docs/adr/0002-egui-desktop-client.md).
 
-## Không làm
+## Non-Goals
 
-Không đồng bộ lịch Google/Outlook hai chiều hay thay đổi quy tắc duyệt người lạ.
+No two-way Google/Outlook calendar sync and no changes to stranger invitation approval rules.

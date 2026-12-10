@@ -1,37 +1,37 @@
-# Đặc tả egui-desktop-client
+# egui-desktop-client Specification
 
 ## Purpose
 
-Ứng dụng lịch native, đăng nhập an toàn từ F-Launcher hoặc trình duyệt hệ thống, cùng truy cập lịch, chỉnh sửa và lịch sử phiên bản cục bộ khi ngoại tuyến.
+Defines the native calendar client, secure sign-in from F-Launcher or the system browser, and local calendar access, edits and revision history while offline.
 
 ## Requirements
 
-### Requirement: Khởi chạy desktop Rust + egui, tương đương giao diện v2 và lưu thông tin xác thực
+### Requirement: Native Rust + egui desktop launch, UI v2 parity, and credential storage
 **Đợt:** MVP
 
-Desktop SHALL chạy native bằng Rust + `egui`/`eframe` trên Windows, macOS và Linux, giữ các chế độ xem và kiểu chữ tiếng Việt của UI v2, xác thực qua F-SDK với `FECO_LAUNCH_CODE` (hoặc PKCE qua trình duyệt khi cần), chỉ lưu refresh token trong kho xác thực an toàn của hệ điều hành, dùng `FECO_APP_DATA_DIR` cho bộ nhớ đệm lịch SQLite nếu biến đã đặt và chỉ cập nhật qua F-Launcher TUF, không có trình tự cập nhật tích hợp.
+The desktop application SHALL run as a native Rust + `egui`/`eframe` binary for Windows and macOS (with Linux support), reproduce the UI v2 calendar views and Vietnamese typography, authenticate through F-SDK using `FECO_LAUNCH_CODE` (or browser PKCE fallback), store refresh tokens exclusively in the OS secure credential store, store its SQLite calendar cache in `FECO_APP_DATA_DIR` when set, and contain no built-in self-updater so updates occur solely via F-Launcher TUF.
 
-#### Scenario: Khởi chạy từ F-Launcher với mã khởi chạy
+#### Scenario: Launch from F-Launcher with launch code
 
-- **WHEN** F-Launcher chạy VietCalendar với `FECO_LAUNCH_CODE` và `FECO_APP_DATA_DIR` đã đặt
-- **THEN** ứng dụng desktop `egui` đổi mã khởi chạy qua F-SDK, lưu refresh token vào kho bảo mật của hệ điều hành, mở phiên lịch của người dùng với phông chữ tiếng Việt đã nạp và chỉ lưu tệp bộ nhớ đệm trong `FECO_APP_DATA_DIR`.
+- **WHEN** F-Launcher starts VietCalendar with `FECO_LAUNCH_CODE` and `FECO_APP_DATA_DIR` set
+- **THEN** the `egui` desktop client exchanges the launch code via F-SDK, stores the refresh token in the OS keychain, opens the user's calendar session with Vietnamese fonts loaded, and stores cache files only under `FECO_APP_DATA_DIR`.
 
-#### Scenario: Không có trình tự cập nhật tích hợp
+#### Scenario: No built-in updater
 
-- **WHEN** tệp thực thi desktop được build để phân phối qua F-Eco
-- **THEN** tệp thực thi không có trình tự cập nhật hoặc endpoint cập nhật và không kiểm tra bản cập nhật ngoài luồng F-Launcher.
+- **WHEN** the desktop binary is built for F-Eco distribution
+- **THEN** the binary contains no self-update client or update endpoints and performs no out-of-band self-update checks.
 
-### Requirement: Chỉnh sửa ngoại tuyến và lịch sử phiên bản cục bộ trên desktop
+### Requirement: Desktop offline mutations and local version history
 **Đợt:** MVP
 
-Khi dùng ứng dụng desktop native mà không có mạng, người dùng SHALL xem được khoảng lịch đã lưu đệm (có khai triển lặp cục bộ), xếp thao tác tạo/sửa/xóa sự kiện vào hàng đợi cục bộ ở `FECO_APP_DATA_DIR`, gửi lại khi có mạng với phát hiện xung đột và xem hoặc khôi phục phiên bản cục bộ trước của sự kiện.
+When running in the native desktop client without network connectivity, users SHALL be able to view cached ranges (with local recurrence expansion), queue event create/edit/delete mutations locally in `FECO_APP_DATA_DIR`, replay queued mutations upon reconnect with conflict detection, and inspect or restore prior local revisions of an event.
 
-#### Scenario: Tạo và sửa ngoại tuyến rồi kết nối lại
+#### Scenario: Create and edit offline then reconnect
 
-- **WHEN** người dùng desktop tạo hoặc sửa sự kiện khi ngoại tuyến rồi có mạng trở lại
-- **THEN** bộ nhớ đệm phản ánh thay đổi ngay, ghi ảnh chụp phiên bản cục bộ và gửi thao tác trong hàng đợi tới máy chủ khi có mạng.
+- **WHEN** a desktop user creates or edits an event while offline and later regains connectivity
+- **THEN** the local cache reflects the change immediately, records a local version snapshot, and replays the queued mutation to the server on reconnect.
 
-#### Scenario: Khôi phục phiên bản cục bộ trước đó
+#### Scenario: Restore a prior local version
 
-- **WHEN** người dùng mở lịch sử phiên bản cục bộ của sự kiện trong ứng dụng desktop và khôi phục ảnh chụp trước đó
-- **THEN** các trường sự kiện trở về giá trị trong ảnh chụp đã chọn và lịch sử có thêm mục phiên bản mới.
+- **WHEN** a user opens an event's local version history in the desktop app and restores an earlier snapshot
+- **THEN** the event fields revert to the selected snapshot and a new revision entry is recorded.

@@ -1,10 +1,10 @@
-## 1. Lược đồ, bộ phân tích theo quy tắc và giao diện trình cắm
+## 1. Schema, deterministic parser, and plug-in interface
 
-- [ ] 1.1 Định nghĩa lược đồ JSON `NlEventDraft` chặt chẽ và bộ phân tích ngày giờ tiếng Việt theo quy tắc (ngày tương đối, thứ tiếng Việt, `XhYY`, gợi ý âm lịch như `mùng 1`, `rằm`) trong `crates/vietcal-core`.
-- [ ] 1.2 Cài đặt giao diện chung (`local_model`, `user_api_key`, `mcp`, `rule_only`) chỉ nhận dữ liệu JSON, không thực thi mã.
+- [ ] 1.1 Define the strict `NlEventDraft` JSON schema and deterministic Vietnamese date/time parser (relative days, Vietnamese weekdays, `XhYY`, lunar date hints like `mùng 1`, `rằm`) in `crates/vietcal-core`.
+- [ ] 1.2 Implement the plug-in provider abstraction (`local_model`, `user_api_key`, `mcp`, `rule_only`) ensuring data-only JSON responses with no code execution.
 
-## 2. Kết nối mô hình cục bộ và giao diện Tạo nhanh trên desktop
+## 2. Desktop local-model bridge and QuickCreate UI
 
-- [ ] 2.1 Thêm thiết lập desktop, lưu khóa API do người dùng cấp trong kho hệ điều hành hoặc cấu hình endpoint mô hình cục bộ trong `apps/desktop`.
-- [ ] 2.2 Thêm nhập ngôn ngữ tự nhiên và luồng xem trước rồi xác nhận trong `apps/desktop`.
-- [ ] 2.3 Thêm unit test cho phân tích câu tiếng Việt, từ chối đầu ra sai và chuyển sang phân tích theo quy tắc.
+- [ ] 2.1 Add desktop settings plus OS keychain storage for user-supplied API keys or local model endpoint configuration in `apps/desktop`.
+- [ ] 2.2 Add natural-language input mode with preview-and-confirm flow in `apps/desktop`.
+- [ ] 2.3 Add unit tests for Vietnamese phrase parsing, malformed model output rejection, and fallback to deterministic parsing.

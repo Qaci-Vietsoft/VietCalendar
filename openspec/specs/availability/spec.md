@@ -1,37 +1,37 @@
-# Đặc tả availability
+# availability Specification
 
 ## Purpose
 
-So sánh giờ rảnh/bận của người tham dự và tài nguyên, lớp lịch đồng nghiệp của «Tìm người» và gợi ý giờ họp. Khóa đặt phòng độc quyền và tạo khung giờ đặt hẹn công khai thuộc phạm vi khác.
+Owns multi-participant and resource free/busy comparison, `Tìm người` colleague overlays and meeting time suggestions. Excludes exclusive room reservation locking and public booking slot generation.
 
 ## Requirements
 
-### Requirement: Khung giờ rảnh chung
+### Requirement: Common openings
 **Đợt:** Beta
 
-Cả `/availability` và `/suggestions` SHALL nhận `resourceIds` tùy chọn cùng `userIds`, và `/suggestions` SHALL xếp đề xuất trong giờ làm việc đã cấu hình theo múi giờ địa phương của người tham dự, tránh khoảng bận và tài nguyên bị trùng.
+Both `/availability` and `/suggestions` SHALL accept optional `resourceIds` alongside `userIds`, and `/suggestions` SHALL fit participants' configured working windows in their local timezones while avoiding busy intervals and conflicting resources.
 
-#### Scenario: Tìm giờ họp qua các múi giờ
+#### Scenario: Find a meeting across zones
 
-- **WHEN** người tham dự có giờ làm việc khác nhau, cuộc họp đã nhận lời, giờ tập trung bận, thời gian vắng mặt hoặc phòng/thiết bị được chọn
-- **THEN** gợi ý nằm trong phần giao sau khi loại xung đột và cho phép các cuộc hẹn liền kề.
+- **WHEN** participants have different working windows, an accepted meeting, busy focus time, an absence or a selected room/device
+- **THEN** suggestions fit the intersection after blocking conflicts, allowing adjacent appointments.
 
-#### Scenario: Áp dụng điều chỉnh ngày làm việc
+#### Scenario: Use a workday adjustment
 
-- **WHEN** quản trị viên ghi đè một ngày thành `nghỉ bù` hoặc `làm bù`
-- **THEN** gợi ý tính đến điều chỉnh đó.
+- **WHEN** an administrator overrides a date as `nghỉ bù` or `làm bù`
+- **THEN** suggestions account for that override.
 
-### Requirement: Lớp lịch Tìm người
+### Requirement: Find people overlays
 **Đợt:** Beta
 
-«Tìm người» SHALL chồng lịch của tối đa năm đồng nghiệp đã chọn theo quyền lịch của người xem, bỏ lịch phòng/tài nguyên khi xác định quyền đối với đồng nghiệp, trừ các khoảng sự kiện chi tiết đã biết khỏi khoảng bận từ `/availability` để tránh hiển thị trùng, lưu người đã chọn theo tài khoản trên thiết bị, giữ các khối chỉ đọc và ẩn khi ngoại tuyến, đồng thời liệt kê đồng nghiệp có quyền `none` với nhãn không có quyền truy cập.
+`Tìm người` SHALL overlay up to five selected colleagues using the viewer's calendar permissions, excluding room/resource calendars when resolving colleague access, subtracting known detailed event intervals from `/availability` busy blocks to avoid duplicate rendering, persisting selected colleagues per account on the device, keeping overlay blocks read-only and hidden offline, and listing colleagues with `none` access with a no-access label.
 
-#### Scenario: So sánh quyền xem chi tiết, rảnh/bận và không có quyền
+#### Scenario: Compare detailed, busy and no access
 
-- **WHEN** người xem chọn đồng nghiệp ở chế độ ngày hoặc tuần
-- **THEN** lớp lịch dùng `/occurrences` cho lịch quyền `details`, dùng `/availability` cho khối giờ «Bận» sau khi loại trùng với sự kiện chi tiết, bỏ lịch tài nguyên và gắn nhãn không có quyền cho đồng nghiệp quyền `none`.
+- **WHEN** the viewer selects colleagues in day or week view
+- **THEN** the overlay uses `/occurrences` for `details` calendars, `/availability` (deduplicated against detailed events) for time-only `Bận` blocks, excludes resource calendars and shows `none`-access colleagues with a no-access label.
 
-#### Scenario: Chuyển chế độ xem hoặc ngoại tuyến
+#### Scenario: Use other views or offline mode
 
-- **WHEN** người xem chuyển sang tháng, danh sách hoặc năm, hoặc chuyển sang ngoại tuyến
-- **THEN** chế độ tháng và danh sách hiển thị lớp chi tiết, chế độ năm không có lớp Tìm người và chế độ ngoại tuyến ẩn lớp lịch đồng nghiệp.
+- **WHEN** the viewer switches to month, agenda or year, or goes offline
+- **THEN** month and agenda display detailed overlays, year displays no people overlay and offline mode hides colleague overlays.

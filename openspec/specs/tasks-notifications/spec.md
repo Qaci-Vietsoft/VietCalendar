@@ -1,22 +1,22 @@
-# Đặc tả tasks-notifications
+# tasks-notifications Specification
 
 ## Purpose
 
-Nhắc lịch theo giờ và trạng thái thông báo trong ứng dụng. Thư mời họp và xác nhận đặt hẹn thuộc phạm vi khác.
+Owns scheduled event reminders and in-app notification state. Excludes meeting invitation mail and appointment booking confirmations.
 
 ## Requirements
 
-### Requirement: Gửi nhắc lịch
+### Requirement: Reminder delivery
 **Đợt:** MVP
 
-Hệ thống SHALL kiểm tra thời gian nhắc trước là số nguyên phút từ `0` đến `40320`, gửi nhắc lịch đến hạn qua thông báo trong app hoặc email trong hàng đợi, vô hiệu email nhắc lịch đang chờ khi sửa hoặc xóa sự kiện và cung cấp thông báo qua `/notifications` và `/notifications/{id}/read`.
+The system SHALL validate event reminder offsets as integer minutes from `0` through `40320`, deliver due event reminders via in-app notifications or queued email, invalidate pending queued email reminders when an event is edited or deleted and expose notifications through `/notifications` and `/notifications/{id}/read`.
 
-#### Scenario: Gửi nhắc lịch đến hạn
+#### Scenario: Trigger a due event reminder
 
-- **WHEN** nhắc lịch đã cấu hình đến hạn và sự kiện vẫn còn
-- **THEN** hệ thống tạo thông báo trong ứng dụng hoặc email cục bộ tương ứng và mục trong `/notifications` có thể được đánh dấu đã đọc qua `/notifications/{id}/read`.
+- **WHEN** a configured event reminder becomes due while its event still exists
+- **THEN** the corresponding in-app notification or local email is produced and an in-app item from `/notifications` can be marked read via `/notifications/{id}/read`.
 
-#### Scenario: Vô hiệu email nhắc đang chờ khi sự kiện đổi
+#### Scenario: Invalidate pending email reminder on event change
 
-- **WHEN** sự kiện bị sửa hoặc xóa trước khi gửi email nhắc trong hàng đợi
-- **THEN** email nhắc đang chờ của sự kiện bị vô hiệu để thư cũ không được gửi.
+- **WHEN** an event is edited or deleted before a queued email reminder is sent
+- **THEN** the pending queued reminder for that event is invalidated so stale reminder mail is not delivered.

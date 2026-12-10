@@ -1,57 +1,57 @@
-# Đặc tả invitations-rsvp
+# invitations-rsvp Specification
 
 ## Purpose
 
-Gửi lời mời họp, giới hạn quyền khách mời, phản hồi RSVP và đề xuất giờ khác cho đồng nghiệp và khách bên ngoài. ACL chia sẻ lịch và luồng đặt hẹn công khai thuộc phạm vi khác.
+Owns meeting invitation delivery, attendee access boundaries, RSVP responses and alternative-time proposals for organization colleagues and external guests. Excludes calendar sharing ACLs and public appointment booking flows.
 
 ## Requirements
 
-### Requirement: Gửi lời mời
+### Requirement: Invitation delivery
 **Đợt:** MVP
 
-Người tổ chức SHALL mời được đồng nghiệp và địa chỉ bên ngoài và gửi thư mời, cập nhật, hủy. Thao tác thêm hoặc bỏ khách của chuỗi lặp SHALL bị từ chối khi chỉ sửa một lần (`scope=this`).
+Organizers SHALL be able to invite colleagues and external addresses and send invitation, update and cancellation mail, while guest-list additions or removals on recurring series SHALL be rejected on single-occurrence edits (`scope=this`).
 
-#### Scenario: Gửi và thay đổi lời mời
+#### Scenario: Send and change an invitation
 
-- **WHEN** người tổ chức lưu cuộc họp có khách rồi cập nhật hoặc hủy
-- **THEN** hệ thống thư cục bộ ghi nhận các bước, kèm tệp iCalendar để trao đổi lịch họp.
+- **WHEN** an organizer saves a meeting with guests and later updates or cancels it
+- **THEN** local mail records the lifecycle, with iCalendar attachments for meeting interchange.
 
-#### Scenario: Từ chối thay danh sách khách cho một lần diễn ra
+#### Scenario: Reject guest-list changes on a single occurrence
 
-- **WHEN** người tổ chức thử thêm hoặc bỏ khách với `scope=this`
-- **THEN** API trả `422` và hướng dẫn thay khách cho toàn bộ chuỗi.
+- **WHEN** an organizer attempts to add or remove guests with `scope=this`
+- **THEN** the API rejects the request with `422` and instructs changing guests for the whole series.
 
-### Requirement: Quyền truy cập và nhận lời mời của khách
+### Requirement: Attendee access and claim boundary
 **Đợt:** MVP
 
-Thành viên đáng tin cậy trong danh bạ (quản trị viên hoặc người thuộc phòng ban hay nhóm được quản lý trong tổ chức của người tổ chức) SHALL được liên kết tự động khi được mời để truy cập trong ứng dụng qua `/events/{id}`. Tài khoản chưa được tin cậy hoặc tự đăng ký SHALL nhận `404` trên `/events/{id}` và `/events/{id}/rsvp` cho đến khi nhận lời mời qua liên kết `/invites/{token}` trong email, với phiên đăng nhập có đúng địa chỉ được mời.
+Trusted directory members (organization admins or users assigned to a department or managed group in the organizer's organization) SHALL be linked automatically on invite for in-app access via `/events/{id}`, whereas untrusted or self-registered accounts SHALL receive `404` on `/events/{id}` and `/events/{id}/rsvp` until claiming the emailed `/invites/{token}` link while signed in with the matching email.
 
-#### Scenario: Thành viên đáng tin cậy và tài khoản tự đăng ký
+#### Scenario: Trusted member vs. self-registered account
 
-- **WHEN** người tổ chức mời thành viên đáng tin cậy trong danh bạ và tài khoản tự đăng ký ngoài danh bạ đáng tin cậy
-- **THEN** thành viên đáng tin cậy truy cập được `/events/{id}` ngay, còn tài khoản tự đăng ký nhận `404` cho đến khi mở `/invites/{token}` bằng phiên có đúng email được mời.
+- **WHEN** an organizer invites a trusted directory member and a self-registered account outside the trusted directory
+- **THEN** the trusted member can access `/events/{id}` immediately, while the self-registered account receives `404` until opening `/invites/{token}` while signed in with the invited email.
 
-#### Scenario: Tài khoản đăng nhập khác dùng liên kết riêng
+#### Scenario: Bearer link used by a different signed-in account
 
-- **WHEN** người dùng đăng nhập bằng email khác gửi RSVP hoặc đề xuất qua `/invites/{token}`
-- **THEN** phản hồi được ghi cho lời mời và tài khoản đó không được liên kết để truy cập `/events/{id}` trong ứng dụng.
+- **WHEN** a user signed in with a different email submits an RSVP or proposal via `/invites/{token}`
+- **THEN** the response is recorded for the invitation without linking that account for in-app `/events/{id}` access.
 
-### Requirement: Phản hồi của khách mời
+### Requirement: Guest responses
 **Đợt:** MVP
 
-Khách có quyền SHALL nhận, từ chối hoặc tạm nhận cả chuỗi với ghi chú tùy chọn qua `/events/{id}/rsvp`. Người có liên kết riêng SHALL phản hồi được qua `/invites/{token}/rsvp`.
+Authorized attendees SHALL be able to accept, decline or tentatively accept the series with an optional note through `/events/{id}/rsvp`, and bearer-link holders SHALL be able to respond through `/invites/{token}/rsvp`.
 
-#### Scenario: Trả lời qua liên kết riêng
+#### Scenario: Answer by private link
 
-- **WHEN** khách bên ngoài gửi phản hồi hợp lệ qua liên kết trong email
-- **THEN** người tổ chức thấy phản hồi và ghi chú của khách.
+- **WHEN** an external guest submits a valid answer from the emailed link
+- **THEN** the organizer sees that guest's answer and note.
 
-### Requirement: Đề xuất giờ khác
+### Requirement: Alternative times
 **Đợt:** Beta
 
-Khách có quyền SHALL đề xuất giờ qua `/events/{id}/proposal`. Người có liên kết riêng SHALL đề xuất giờ qua `/invites/{token}/proposal`.
+Authorized attendees SHALL be able to propose a time through `/events/{id}/proposal`, and bearer-link holders SHALL be able to propose a time through `/invites/{token}/proposal`.
 
-#### Scenario: Áp dụng giờ được đề xuất
+#### Scenario: Apply a proposed time
 
-- **WHEN** người tổ chức chọn một đề xuất đã gửi trong trình sửa sự kiện rồi lưu
-- **THEN** sự kiện chuyển sang khoảng giờ được đề xuất.
+- **WHEN** the organizer selects a submitted proposal in the event editor and saves
+- **THEN** the event moves to the proposed interval.

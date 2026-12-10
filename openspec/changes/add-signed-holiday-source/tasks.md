@@ -1,10 +1,10 @@
-## 1. Lược đồ gói ký số và dữ liệu 2026–2027
+## 1. Signed bundle schema and 2026–2027 dataset
 
-- [ ] 1.1 Định nghĩa lược đồ gói ngày lễ ký số và tạo gói nền 2026–2027 đã xác minh (gồm nghỉ Tết 2027 và ngày bù) bằng công cụ ký Ed25519.
-- [ ] 1.2 Thêm `GET /holidays/status` và thông tin nguồn vào `docs/api-contract.yaml`, cập nhật client Rust khi cần.
+- [ ] 1.1 Define the signed holiday bundle schema and create a verified baseline bundle covering 2026 and 2027 (including Tết 2027 holidays and make-up days) with Ed25519 signature tooling.
+- [ ] 1.2 Add `GET /holidays/status` and source metadata to `docs/api-contract.yaml` and update the Rust client as needed.
 
-## 2. Xác minh và tích hợp khi chạy (`apps/api-rs`)
+## 2. Verification and runtime integration (`apps/api-rs`)
 
-- [ ] 2.1 Kiểm tra chữ ký Ed25519 và phiên bản không giảm cho gói nhúng và gói tải qua HTTPS.
-- [ ] 2.2 Hợp nhất mục từ gói đã xác minh đang dùng vào `/almanac` và xử lý ngày làm việc trong `availability.rs`, giữ ưu tiên `day_adjustment` của tổ chức.
-- [ ] 2.3 Thêm test Rust cho chữ ký hợp lệ, từ chối nội dung bị sửa, từ chối phiên bản cũ và tính ngày nghỉ/làm bù Tết 2027.
+- [ ] 2.1 Implement Ed25519 signature and monotonic-version verification for embedded and remote HTTPS holiday bundles.
+- [ ] 2.2 Merge active verified bundle entries into `/almanac` and `availability.rs` working-day overrides, preserving org `day_adjustment` precedence.
+- [ ] 2.3 Add Rust tests verifying valid signature acceptance, tampered payload rejection, downgrade rejection, and Tết 2027 holiday/make-up resolution.
