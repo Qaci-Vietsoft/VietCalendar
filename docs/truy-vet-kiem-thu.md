@@ -7,7 +7,7 @@ Dấu `OpenSpec Scenario` trong mã kiểm thử ghi tên kịch bản. Bảng g
 | [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Đăng ký tài khoản cục bộ | [contract.mjs](../e2e/contract.mjs#L89). Một phần: đăng ký và lấy lịch. Chưa xác nhận mở giao diện sau đăng ký. |
 | [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Đăng xuất | [contract.mjs](../e2e/contract.mjs#L323). Một phần: logout và yêu cầu ẩn danh. Chưa gọi lại `/me` bằng cookie vừa bị hủy. |
 | [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Lưu thiết lập tài khoản | [contract.mjs](../e2e/contract.mjs#L104). Một phần: hợp đồng GET/PUT. Chưa đổi giá trị và đọc lại sau đăng nhập. |
-| [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Đăng nhập F-Eco lần đầu trên desktop | [desktop_exchange_and_account_linking](../apps/api-rs/src/sso_tests.rs#L46). Có: phiên, lịch chính và phạm vi tổ chức qua API với PostgreSQL. |
+| [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Đăng nhập F-Eco lần đầu trên desktop | [desktop_exchange_and_account_linking](../apps/api-rs/src/sso_tests.rs#L46). Lệch đặc tả: test xác nhận phiên, lịch chính và phạm vi tổ chức. Migration 009 chuyển định danh sang bảng `feco_identity`, thay cho `app_user.feco_subject` còn được nêu trong đặc tả. |
 | [auth-sessions](../openspec/specs/auth-sessions/spec.md) | Tắt xác thực cục bộ trong chế độ F-Eco | [sso_tests.rs](../apps/api-rs/src/sso_tests.rs#L283). Một phần: luồng đăng ký bị từ chối. Chưa kiểm tra đăng nhập mật khẩu riêng. |
 | [availability](../openspec/specs/availability/spec.md) | Tìm giờ họp qua các múi giờ | Chưa có. |
 | [availability](../openspec/specs/availability/spec.md) | Áp dụng điều chỉnh ngày làm việc | Chưa có. |
@@ -47,7 +47,7 @@ Dấu `OpenSpec Scenario` trong mã kiểm thử ghi tên kịch bản. Bảng g
 | [invitations-rsvp](../openspec/specs/invitations-rsvp/spec.md) | Áp dụng giờ được đề xuất | [rsvp_propose_time_organizer_view_and_invitation_list](../apps/desktop/tests/ui_tests.rs#L344). Một phần: gửi đề xuất. Chưa kiểm tra người tổ chức áp dụng đề xuất. |
 | [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Chuyển mức hiển thị ngày âm | [lunar_label_toggle_via_button_and_l_shortcut](../apps/desktop/tests/ui_tests.rs#L77). Lệch đặc tả: test xác nhận chuyển giữa «mùng 1 và rằm» và ẩn. Chưa có test xác nhận chuyển `off`/`key` → `all` và lưu theo thiết bị. |
 | [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Khai triển chuỗi âm lịch | Chưa có. |
-| [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Hiển thị ngày Tết | [vietnamese_calendar](../crates/vietcal-core/src/fixtures.rs#L13). Có: đối chiếu ngày âm bằng fixture và ngày Tết 2024 trong bộ lịch âm. Chưa thử trực tiếp giao diện. |
+| [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Hiển thị ngày Tết | [vietnamese_calendar](../crates/vietcal-core/src/fixtures.rs#L13). Một phần: đối chiếu ngày âm bằng fixture và ngày Tết 2024 trong bộ lịch âm. Chưa thử trực tiếp giao diện. |
 | [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Thay đổi một tùy chọn lịch âm | Chưa có. |
 | [lunar-holidays](../openspec/specs/lunar-holidays/spec.md) | Ghi ngày nghỉ bù hoặc làm bù | [contract.mjs](../e2e/contract.mjs#L287). Một phần: CRUD ngày điều chỉnh. Chưa kiểm tra tác động lên lịch và gợi ý giờ. |
 | [resources-rooms](../openspec/specs/resources-rooms/spec.md) | Thu hẹp danh sách tài nguyên | Chưa có. |
