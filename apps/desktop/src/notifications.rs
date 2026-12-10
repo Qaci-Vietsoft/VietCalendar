@@ -1,8 +1,8 @@
 //! Local alarm scheduler and native OS notifications with click-to-focus.
 
 use crate::{
-    cache::OfflineStore,
-    data::{Occurrence, When, map_occurrence},
+    cache::ReminderStore,
+    data::{Calendar, CalendarGroup, Occurrence, When, map_occurrence},
 };
 use chrono::{Duration, Local, NaiveDateTime};
 use std::collections::{HashMap, HashSet};
@@ -250,10 +250,12 @@ impl AlarmManager {
         (self.click_tx, self.click_rx) = mpsc::channel();
         let enabled = Arc::new(AtomicBool::new(self.enabled));
         let (snapshot_tx, snapshot_rx) = watch::channel(Vec::new());
+        let (calendar_tx, calendar_rx) = watch::channel(Vec::new());
         let worker = rt.spawn(run_live_alarms(
             client,
             subject,
             snapshot_tx,
+            calendar_rx,
             enabled.clone(),
             self.backend.clone(),
             self.click_tx.clone(),
@@ -262,6 +264,7 @@ impl AlarmManager {
         self.live = Some(LiveAlarms {
             enabled,
             snapshot_rx,
+            calendar_tx,
             worker,
         });
     }
@@ -274,6 +277,23 @@ impl AlarmManager {
     pub fn update_enabled(&self) {
         if let Some(live) = &self.live {
             live.enabled.store(self.enabled, Ordering::Relaxed);
+        }
+    }
+
+    pub fn update_calendars(&self, calendars: &[Calendar]) {
+        if let Some(live) = &self.live {
+            let owned: Vec<_> = calendars
+                .iter()
+                .filter(|c| c.group == CalendarGroup::Mine)
+                .map(|c| c.id.clone())
+                .collect();
+            live.calendar_tx.send_if_modified(|current| {
+                if *current == owned {
+                    return false;
+                }
+                *current = owned;
+                true
+            });
         }
     }
 
@@ -348,6 +368,7 @@ impl AlarmManager {
 struct LiveAlarms {
     enabled: Arc<AtomicBool>,
     snapshot_rx: watch::Receiver<Vec<ApiOccurrence>>,
+    calendar_tx: watch::Sender<Vec<String>>,
     worker: JoinHandle<()>,
 }
 
@@ -357,44 +378,51 @@ impl Drop for LiveAlarms {
     }
 }
 
-async fn refresh_reminders(client: Client, subject: String, tx: watch::Sender<Vec<ApiOccurrence>>) {
-    let open_store = || OfflineStore::open_for_subject(None, &subject).ok();
+async fn refresh_reminders(
+    client: Client,
+    subject: String,
+    tx: watch::Sender<Vec<ApiOccurrence>>,
+    mut calendars: watch::Receiver<Vec<String>>,
+) {
+    let open_store = || ReminderStore::open_for_subject(&subject).ok();
     if let Some(store) = open_store() {
-        tx.send_replace(store.load_reminder_occurrences());
+        tx.send_replace(store.load());
     }
     let mut refresh = tokio::time::interval(std::time::Duration::from_secs(30));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        refresh.tick().await;
+        tokio::select! {
+            _ = refresh.tick() => {}
+            changed = calendars.changed() => {
+                if changed.is_err() { return; }
+                refresh.reset();
+            }
+        }
+        let ids = calendars.borrow_and_update().clone();
+        if ids.is_empty() {
+            continue;
+        }
         let now = Local::now();
         let range = Range {
             start: (now - Duration::days(1)).to_rfc3339(),
             end: (now + Duration::days(29)).to_rfc3339(),
         };
-        let Ok(calendars) = client.calendars().await else {
+        let Ok(items) = client.occurrences(&range, &ids, None).await else {
             continue;
         };
-        let ids: Vec<_> = calendars
-            .into_iter()
-            .filter(|calendar| calendar.owner_id == subject)
-            .map(|calendar| calendar.id)
-            .collect();
-        let mut upcoming = Vec::new();
-        if !ids.is_empty() {
-            let Ok(items) = client.occurrences(&range, &ids, None).await else {
-                continue;
-            };
-            upcoming = items
-                .into_iter()
-                .filter(|item| {
-                    item.reminders
-                        .iter()
-                        .any(|r| r.channel == ReminderChannel::InApp)
-                })
-                .collect();
+        if calendars.has_changed().unwrap_or(true) {
+            continue;
         }
+        let upcoming: Vec<_> = items
+            .into_iter()
+            .filter(|item| {
+                item.reminders
+                    .iter()
+                    .any(|r| r.channel == ReminderChannel::InApp)
+            })
+            .collect();
         if let Some(store) = open_store() {
-            let _ = store.save_reminder_occurrences(&upcoming);
+            let _ = store.replace(&upcoming);
         }
         tx.send_replace(upcoming);
     }
@@ -450,6 +478,7 @@ async fn run_live_alarms(
     client: Client,
     subject: String,
     tx: watch::Sender<Vec<ApiOccurrence>>,
+    calendars: watch::Receiver<Vec<String>>,
     enabled: Arc<AtomicBool>,
     backend: Arc<dyn NotificationBackend>,
     click_tx: mpsc::Sender<NotificationClick>,
@@ -457,7 +486,7 @@ async fn run_live_alarms(
 ) {
     let rx = tx.subscribe();
     tokio::join!(
-        refresh_reminders(client, subject, tx),
+        refresh_reminders(client, subject, tx, calendars),
         dispatch_reminders(rx, enabled, backend, click_tx, ctx),
     );
 }
@@ -574,8 +603,8 @@ mod tests {
                 minutes_before: 0,
             }],
         };
-        let store = OfflineStore::open_in_memory().unwrap();
-        store.save_reminder_occurrences(&[cached]).unwrap();
+        let store = ReminderStore::new(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        store.replace(&[cached]).unwrap();
 
         let backend = Arc::new(RecordingNotificationBackend::default());
         let (tx, rx) = watch::channel(Vec::new());
@@ -587,7 +616,7 @@ mod tests {
             click_tx,
             egui::Context::default(),
         ));
-        tx.send_replace(store.load_reminder_occurrences());
+        tx.send_replace(store.load());
         drop(tx);
         worker.await.unwrap();
         let sent = backend.sent.lock().unwrap();

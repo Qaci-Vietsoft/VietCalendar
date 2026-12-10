@@ -788,6 +788,7 @@ impl VietCalendarApp {
                         ));
                     }
                     self.calendars = self.source.list_calendars();
+                    self.alarm_manager.update_calendars(&self.calendars);
                     eprintln!("[vietcalendar] auth=signed_in user={}", session.user.email);
                     eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
                     self.session = Some(session);
@@ -1074,6 +1075,7 @@ impl eframe::App for VietCalendarApp {
 
         if self.source.poll() {
             self.calendars = self.source.list_calendars();
+            self.alarm_manager.update_calendars(&self.calendars);
             eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
             self.last_overlay_key.clear();
         }
