@@ -1,5 +1,7 @@
+use crate::fonts::font_bold;
 use crate::icons::{Icon, icon_button};
-use crate::theme::ThemeTokens;
+use crate::theme::{ThemeTokens, ds};
+use crate::widgets::vs::vs_dialog_frame;
 use egui::{
     Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, ScrollArea, Stroke,
     pos2, vec2,
@@ -134,13 +136,7 @@ pub fn show_manual_window(ctx: &egui::Context, tokens: &ThemeTokens, state: &mut
         .resizable(true)
         .default_size(vec2(780.0, 560.0))
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(16)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
             // Top bar: search + close
             ui.horizontal(|ui| {
@@ -556,35 +552,37 @@ pub fn show_tour_overlay(
         .fixed_pos(pos)
         .show(ctx, |ui| {
             Frame::new()
-                .fill(tokens.accent)
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(16))
+                .fill(tokens.primary_strong)
+                .corner_radius(ds::RADIUS_LG)
+                .shadow(tokens.menu_shadow())
+                .inner_margin(Margin::same(ds::PAD_COMPACT as i8))
                 .show(ui, |ui| {
                     ui.set_width(card_w - 32.0);
                     ui.label(
                         RichText::new(title)
-                            .size(16.0)
-                            .strong()
-                            .color(tokens.accent_ink),
+                            .font(font_bold(16.0))
+                            .color(tokens.on_primary),
                     );
                     ui.add_space(4.0);
-                    ui.label(RichText::new(body).size(13.5).color(tokens.accent_ink));
+                    ui.label(RichText::new(body).size(13.5).color(tokens.on_primary));
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{} / {}", step + 1, steps.len()))
                                 .size(12.5)
-                                .color(tokens.accent_ink),
+                                .color(tokens.on_primary),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let next_label = if last { "Xong" } else { "Tiếp" };
                             let next_btn = egui::Button::new(
-                                RichText::new(next_label).size(13.0).color(tokens.accent),
+                                RichText::new(next_label)
+                                    .font(font_bold(13.0))
+                                    .color(tokens.link_color()),
                             )
-                            .fill(tokens.surface)
+                            .fill(tokens.card)
                             .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(16))
-                            .min_size(vec2(64.0, 30.0));
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(72.0, 34.0));
                             if ui.add(next_btn).clicked() {
                                 if last {
                                     state.open = false;

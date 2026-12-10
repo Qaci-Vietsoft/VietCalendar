@@ -2,9 +2,13 @@
 
 use crate::cache::{EventRevision, MutationKind, QueuedMutation};
 use crate::data::{AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, Occurrence, When};
+use crate::fonts::font_bold;
 use crate::icons::{Icon, icon_button};
-use crate::theme::ThemeTokens;
+use crate::theme::{ThemeTokens, ds};
 use crate::views::format_dd_mm_yyyy;
+use crate::widgets::vs::{
+    VsButtonVariant, VsTone, vs_button, vs_chip, vs_dialog_frame, vs_menu_frame, vs_message,
+};
 use egui::{Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, vec2};
 use std::path::PathBuf;
 use vietcal_client::{BirthdayCalendar, Contact, ContactInput, Reply};
@@ -136,22 +140,16 @@ pub fn show_ics_dialog(
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(400.0);
 
             ui.label(
                 RichText::new("Xuất lịch (.ics)")
-                    .size(14.0)
-                    .color(tokens.ink),
+                    .font(font_bold(ds::TEXT_SMALL))
+                    .color(tokens.heading),
             );
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             let export_name = readable
                 .iter()
                 .find(|c| c.id == state.export_calendar_id)
@@ -168,39 +166,37 @@ pub fn show_ics_dialog(
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Lịch xuất"));
 
-            ui.add_space(6.0);
-            let export_btn = egui::Button::new(
-                RichText::new("Xuất .ics")
-                    .size(13.0)
-                    .color(tokens.accent_ink),
-            )
-            .fill(tokens.accent)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(16))
-            .min_size(vec2(96.0, 30.0));
-            if ui
-                .add_enabled(
-                    !state.export_calendar_id.is_empty() && !state.busy,
-                    export_btn,
-                )
-                .clicked()
-            {
+            ui.add_space(8.0);
+            let export_clicked = ui
+                .add_enabled_ui(!state.export_calendar_id.is_empty() && !state.busy, |ui| {
+                    vs_button(
+                        ui,
+                        tokens,
+                        "Xuất .ics",
+                        VsButtonVariant::Primary,
+                        112.0,
+                        true,
+                    )
+                    .clicked()
+                })
+                .inner;
+            if export_clicked {
                 state.busy = true;
                 state.status = None;
                 state.error = None;
                 source.export_ics(&state.export_calendar_id, ctx);
             }
 
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.separator();
-            ui.add_space(10.0);
+            ui.add_space(12.0);
 
             ui.label(
                 RichText::new("Nhập lịch (.ics)")
-                    .size(14.0)
-                    .color(tokens.ink),
+                    .font(font_bold(ds::TEXT_SMALL))
+                    .color(tokens.heading),
             );
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             let import_name = writable
                 .iter()
                 .find(|c| c.id == state.import_calendar_id)
@@ -217,20 +213,21 @@ pub fn show_ics_dialog(
                 .response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Lịch nhập"));
 
-            ui.add_space(6.0);
-            let import_btn =
-                egui::Button::new(RichText::new("Chọn tệp .ics").size(13.0).color(tokens.ink))
-                    .fill(tokens.field)
-                    .stroke(Stroke::new(1.0, tokens.line))
-                    .corner_radius(CornerRadius::same(16))
-                    .min_size(vec2(116.0, 30.0));
-            if ui
-                .add_enabled(
-                    !state.import_calendar_id.is_empty() && !state.busy,
-                    import_btn,
-                )
-                .clicked()
-            {
+            ui.add_space(8.0);
+            let import_clicked = ui
+                .add_enabled_ui(!state.import_calendar_id.is_empty() && !state.busy, |ui| {
+                    vs_button(
+                        ui,
+                        tokens,
+                        "Chọn tệp .ics",
+                        VsButtonVariant::Secondary,
+                        136.0,
+                        true,
+                    )
+                    .clicked()
+                })
+                .inner;
+            if import_clicked {
                 let content = state.pending_import_source.take().or_else(|| {
                     let path = rfd::FileDialog::new()
                         .add_filter("iCalendar", &["ics"])
@@ -246,25 +243,18 @@ pub fn show_ics_dialog(
             }
 
             if let Some(status) = &state.status {
-                ui.add_space(8.0);
-                ui.label(RichText::new(status).size(12.5).color(tokens.accent));
+                ui.add_space(10.0);
+                vs_message(ui, tokens, VsTone::Ok, status, |_| {});
             }
             if let Some(err) = &state.error {
-                ui.add_space(8.0);
-                ui.label(RichText::new(err).size(12.5).color(tokens.now));
+                ui.add_space(10.0);
+                vs_message(ui, tokens, VsTone::Error, err, |_| {});
             }
 
-            ui.add_space(12.0);
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Đóng").size(13.0).color(tokens.ink))
-                                .fill(tokens.field)
-                                .stroke(Stroke::new(1.0, tokens.line))
-                                .corner_radius(CornerRadius::same(16))
-                                .min_size(vec2(72.0, 30.0)),
-                        )
+                    if vs_button(ui, tokens, "Đóng", VsButtonVariant::Secondary, 84.0, true)
                         .clicked()
                     {
                         close = true;
@@ -303,26 +293,23 @@ pub fn show_bell_panel(
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(14, 12))
+            vs_menu_frame(tokens)
+                .inner_margin(Margin::symmetric(16, 14))
                 .show(ui, |ui| {
-                    ui.set_width(w - 28.0);
+                    ui.set_width(w - 32.0);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("Lời mời & Thông báo")
-                                .size(14.5)
-                                .color(tokens.ink),
+                                .font(font_bold(15.0))
+                                .color(tokens.heading),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if icon_button(
                                 ui,
                                 28.0,
                                 Icon::Close,
-                                tokens.muted,
-                                tokens.field,
+                                tokens.muted_fg,
+                                tokens.muted_bg,
                                 "Đóng",
                             )
                             .clicked()
@@ -331,25 +318,28 @@ pub fn show_bell_panel(
                             }
                         });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     if invitations.is_empty() {
                         ui.label(
                             RichText::new("Không có lời mời nào.")
                                 .size(13.0)
-                                .color(tokens.muted),
+                                .color(tokens.muted_fg),
                         );
                     } else {
                         for inv in invitations {
                             Frame::new()
-                                .fill(tokens.field)
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::symmetric(10, 8))
+                                .fill(tokens.bg)
+                                .stroke(Stroke::new(1.0, tokens.border))
+                                .corner_radius(ds::RADIUS_SM)
+                                .inner_margin(Margin::symmetric(12, 10))
                                 .show(ui, |ui| {
-                                    ui.set_width(w - 48.0);
+                                    ui.set_width(w - 56.0);
                                     let open_resp = ui.add(
                                         egui::Button::new(
-                                            RichText::new(&inv.title).size(13.5).color(tokens.ink),
+                                            RichText::new(&inv.title)
+                                                .font(font_bold(13.5))
+                                                .color(tokens.heading),
                                         )
                                         .fill(Color32::TRANSPARENT)
                                         .stroke(Stroke::NONE),
@@ -376,9 +366,9 @@ pub fn show_bell_panel(
                                         ),
                                     };
                                     ui.label(
-                                        RichText::new(when_text).size(12.0).color(tokens.muted),
+                                        RichText::new(when_text).size(12.0).color(tokens.muted_fg),
                                     );
-                                    ui.add_space(4.0);
+                                    ui.add_space(6.0);
                                     ui.horizontal(|ui| {
                                         for (reply, ans_match, label) in [
                                             (Reply::Yes, AttendeeAnswer::Yes, "Có"),
@@ -386,21 +376,7 @@ pub fn show_bell_panel(
                                             (Reply::Maybe, AttendeeAnswer::Maybe, "Có thể"),
                                         ] {
                                             let active = inv.answer == ans_match;
-                                            let btn = egui::Button::new(
-                                                RichText::new(label).size(12.0).color(if active {
-                                                    tokens.accent_ink
-                                                } else {
-                                                    tokens.ink
-                                                }),
-                                            )
-                                            .fill(if active {
-                                                tokens.accent
-                                            } else {
-                                                tokens.surface
-                                            })
-                                            .stroke(Stroke::new(1.0, tokens.line))
-                                            .corner_radius(CornerRadius::same(12));
-                                            if ui.add(btn).clicked() {
+                                            if vs_chip(ui, tokens, label, active, true).clicked() {
                                                 action = BellPanelAction::Rsvp {
                                                     event_id: inv.event_id.clone(),
                                                     reply,
@@ -409,7 +385,7 @@ pub fn show_bell_panel(
                                         }
                                     });
                                 });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                         }
                     }
                 });
@@ -459,43 +435,39 @@ pub fn show_conflict_dialog(
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.now))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
-            ui.set_width(400.0);
+            ui.set_width(420.0);
             let kind_label = match conflict.kind {
                 MutationKind::Create => "Tạo sự kiện",
                 MutationKind::Update => "Cập nhật sự kiện",
                 MutationKind::Delete => "Xóa sự kiện",
             };
-            ui.label(
-                RichText::new(format!(
-                    "{kind_label} bị xung đột với thay đổi mới hơn trên máy chủ (HTTP 409)."
-                ))
-                .size(13.5)
-                .color(tokens.ink),
+            vs_message(
+                ui,
+                tokens,
+                VsTone::Error,
+                &format!("{kind_label} bị xung đột với thay đổi mới hơn trên máy chủ (HTTP 409)."),
+                |_| {},
             );
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.label(
                 RichText::new(format!(
                     "Thời điểm lưu ngoại tuyến: {}",
                     conflict.created_at
                 ))
-                .size(12.0)
-                .color(tokens.muted),
+                .size(12.5)
+                .color(tokens.muted_fg),
             );
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if let Some(ev_id) = &conflict.event_id
                     && ui
                         .add(
                             egui::Button::new(
-                                RichText::new("Xem lịch sử").size(12.5).color(tokens.accent),
+                                RichText::new("Xem lịch sử")
+                                    .font(font_bold(13.0))
+                                    .color(tokens.link_color()),
                             )
                             .fill(Color32::TRANSPARENT)
                             .stroke(Stroke::NONE),
@@ -505,34 +477,28 @@ pub fn show_conflict_dialog(
                     action = ConflictAction::OpenHistory(ev_id.clone());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Giữ bản cục bộ")
-                                    .size(13.0)
-                                    .color(tokens.accent_ink),
-                            )
-                            .fill(tokens.accent)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(16)),
-                        )
-                        .clicked()
+                    if vs_button(
+                        ui,
+                        tokens,
+                        "Giữ bản cục bộ",
+                        VsButtonVariant::Primary,
+                        120.0,
+                        true,
+                    )
+                    .clicked()
                     {
                         action = ConflictAction::KeepLocal;
                     }
-                    ui.add_space(6.0);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Dùng bản máy chủ")
-                                    .size(13.0)
-                                    .color(tokens.ink),
-                            )
-                            .fill(tokens.field)
-                            .stroke(Stroke::new(1.0, tokens.line))
-                            .corner_radius(CornerRadius::same(16)),
-                        )
-                        .clicked()
+                    ui.add_space(8.0);
+                    if vs_button(
+                        ui,
+                        tokens,
+                        "Dùng bản máy chủ",
+                        VsButtonVariant::Secondary,
+                        132.0,
+                        true,
+                    )
+                    .clicked()
                     {
                         action = ConflictAction::UseServer;
                     }
@@ -568,27 +534,21 @@ pub fn show_history_dialog(
     egui::Window::new("Lịch sử phiên bản")
         .collapsible(false)
         .resizable(true)
-        .default_size(vec2(440.0, 380.0))
+        .default_size(vec2(460.0, 400.0))
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
             ui.label(
                 RichText::new(&state.event_title)
-                    .size(15.0)
-                    .color(tokens.ink),
+                    .font(font_bold(15.5))
+                    .color(tokens.heading),
             );
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             if revisions.is_empty() {
                 ui.label(
                     RichText::new("Chưa có phiên bản cục bộ nào được lưu.")
                         .size(13.0)
-                        .color(tokens.muted),
+                        .color(tokens.muted_fg),
                 );
             } else {
                 egui::ScrollArea::vertical()
@@ -596,39 +556,39 @@ pub fn show_history_dialog(
                     .show(ui, |ui| {
                         for rev in revisions {
                             Frame::new()
-                                .fill(tokens.field)
-                                .corner_radius(CornerRadius::same(6))
-                                .inner_margin(Margin::symmetric(10, 8))
+                                .fill(tokens.bg)
+                                .stroke(Stroke::new(1.0, tokens.border))
+                                .corner_radius(ds::RADIUS_SM)
+                                .inner_margin(Margin::symmetric(12, 10))
                                 .show(ui, |ui| {
-                                    ui.set_width(390.0);
+                                    ui.set_width(400.0);
                                     ui.horizontal(|ui| {
                                         ui.vertical(|ui| {
                                             ui.label(
                                                 RichText::new(&rev.event.title)
-                                                    .size(13.5)
-                                                    .color(tokens.ink),
+                                                    .font(font_bold(13.5))
+                                                    .color(tokens.heading),
                                             );
                                             ui.label(
                                                 RichText::new(format!(
                                                     "{} · {}",
                                                     rev.saved_at, rev.summary
                                                 ))
-                                                .size(11.5)
-                                                .color(tokens.muted),
+                                                .size(12.0)
+                                                .color(tokens.muted_fg),
                                             );
                                         });
                                         ui.with_layout(
                                             egui::Layout::right_to_left(egui::Align::Center),
                                             |ui| {
-                                                let btn = egui::Button::new(
-                                                    RichText::new("Khôi phục")
-                                                        .size(12.5)
-                                                        .color(tokens.accent_ink),
-                                                )
-                                                .fill(tokens.accent)
-                                                .stroke(Stroke::NONE)
-                                                .corner_radius(CornerRadius::same(14));
-                                                let resp = ui.add(btn);
+                                                let resp = vs_button(
+                                                    ui,
+                                                    tokens,
+                                                    "Khôi phục",
+                                                    VsButtonVariant::Primary,
+                                                    88.0,
+                                                    true,
+                                                );
                                                 resp.widget_info(|| {
                                                     egui::WidgetInfo::labeled(
                                                         egui::Role::Button,
@@ -648,20 +608,14 @@ pub fn show_history_dialog(
                                         );
                                     });
                                 });
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                         }
                     });
             }
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Đóng").size(13.0).color(tokens.ink))
-                                .fill(tokens.field)
-                                .stroke(Stroke::new(1.0, tokens.line))
-                                .corner_radius(CornerRadius::same(16)),
-                        )
+                    if vs_button(ui, tokens, "Đóng", VsButtonVariant::Secondary, 84.0, true)
                         .clicked()
                     {
                         action = HistoryAction::Close;

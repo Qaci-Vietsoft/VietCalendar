@@ -17,10 +17,11 @@ mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
 stage_common() {
   local dest="$1"
-  mkdir -p "$dest/assets"
+  mkdir -p "$dest/assets/fonts"
   cp "$APP_DIR/LICENSE" "$dest/LICENSE"
   cp "$APP_DIR/assets/vietcalendar-icon.svg" "$dest/assets/"
   cp "$APP_DIR/assets/vietcalendar-icon-128.png" "$dest/assets/"
+  cp "$APP_DIR/assets/fonts/OFL-be-vietnam-pro.txt" "$dest/assets/fonts/"
 }
 
 build_host() {

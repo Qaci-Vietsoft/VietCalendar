@@ -1,14 +1,14 @@
 use crate::data::{
     AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, Occurrence, When, format_local_rfc3339,
 };
+use crate::fonts::font_bold;
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::lunar::solar_to_lunar;
-use crate::theme::ThemeTokens;
+use crate::theme::{ThemeTokens, anim_duration, ds};
 use crate::views::{format_dd_mm_yyyy, weekday_full_vi};
+use crate::widgets::vs::{VsButtonVariant, vs_button, vs_chip, vs_dialog_frame};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use egui::{
-    Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, pos2, vec2,
-};
+use egui::{Align2, Color32, CornerRadius, Key, Margin, Pos2, Rect, RichText, Stroke, pos2, vec2};
 use vietcal_client::{
     AllDay as ApiAllDay, Answer, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat,
     Reply, Response, Scope, Timed as ApiTimed, When as ApiWhen,
@@ -117,23 +117,24 @@ pub fn show_quick_create_popover(
     state: &mut QuickCreateState,
 ) -> QuickCreateAction {
     let mut action = QuickCreateAction::None;
-    let _anim = ctx.animate_bool_with_time(egui::Id::NULL.with("quick_create_anim"), true, 0.16);
+    let _anim = ctx.animate_bool_with_time(
+        egui::Id::NULL.with("quick_create_anim"),
+        true,
+        anim_duration(ctx, ds::DUR_FAST),
+    );
     let screen = ctx.content_rect();
-    let pop_w = 400.0;
-    let pop_h = 310.0;
+    let pop_w = 408.0;
+    let pop_h = 330.0;
     let pos = clamp_popover_pos(state.anchor_rect, pop_w, pop_h, screen);
 
     let area_resp = egui::Area::new(egui::Id::NULL.with("quick_create_popover"))
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(16, 12))
+            vs_dialog_frame(tokens)
+                .inner_margin(Margin::symmetric(20, 16))
                 .show(ui, |ui| {
-                    ui.set_width(pop_w - 32.0);
+                    ui.set_width(pop_w - 40.0);
 
                     // Top right close button
                     ui.horizontal(|ui| {
@@ -208,7 +209,7 @@ pub fn show_quick_create_popover(
 
                     ui.add_space(8.0);
 
-                    // Type tabs
+                    // Type chips (VietSoft Chip: r-pill)
                     ui.horizontal(|ui| {
                         for (kind, label) in [
                             (ApiEventKind::Event, "Sự kiện"),
@@ -216,21 +217,7 @@ pub fn show_quick_create_popover(
                             (ApiEventKind::OutOfOffice, "Vắng mặt"),
                         ] {
                             let active = state.kind == kind;
-                            let btn = egui::Button::new(
-                                RichText::new(label).size(12.5).color(if active {
-                                    tokens.accent
-                                } else {
-                                    tokens.muted
-                                }),
-                            )
-                            .fill(if active {
-                                tokens.accent_soft
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(6));
-                            if ui.add(btn).clicked() {
+                            if vs_chip(ui, tokens, label, active, true).clicked() {
                                 state.kind = kind;
                             }
                         }
@@ -329,14 +316,9 @@ pub fn show_quick_create_popover(
                     // Footer: Thêm tùy chọn + Lưu
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let save_btn = egui::Button::new(
-                                RichText::new("Lưu").size(13.5).color(tokens.accent_ink),
-                            )
-                            .fill(tokens.accent)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(18))
-                            .min_size(vec2(72.0, 34.0));
-                            if ui.add(save_btn).clicked() {
+                            if vs_button(ui, tokens, "Lưu", VsButtonVariant::Primary, 84.0, true)
+                                .clicked()
+                            {
                                 action = QuickCreateAction::Save;
                             }
 
@@ -344,12 +326,13 @@ pub fn show_quick_create_popover(
 
                             let more_btn = egui::Button::new(
                                 RichText::new("Thêm tùy chọn")
-                                    .size(13.5)
-                                    .color(tokens.accent),
+                                    .font(font_bold(ds::TEXT_SMALL))
+                                    .color(tokens.link_color()),
                             )
                             .fill(Color32::TRANSPARENT)
                             .stroke(Stroke::NONE)
-                            .min_size(vec2(110.0, 34.0));
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(116.0, 36.0));
                             if ui.add(more_btn).clicked() {
                                 action = QuickCreateAction::MoreOptions;
                             }
@@ -493,13 +476,10 @@ pub fn show_event_popover(
         .order(egui::Order::Foreground)
         .fixed_pos(pos)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(16, 12))
+            vs_dialog_frame(tokens)
+                .inner_margin(Margin::symmetric(20, 14))
                 .show(ui, |ui| {
-                    ui.set_width(pop_w - 32.0);
+                    ui.set_width(pop_w - 40.0);
 
                     // Tools row: Edit, Delete, Close
                     ui.horizontal(|ui| {
@@ -795,7 +775,9 @@ pub fn show_event_popover(
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new(prop_label).size(12.0).color(tokens.accent),
+                                        RichText::new(prop_label)
+                                            .font(font_bold(12.5))
+                                            .color(tokens.link_color()),
                                     )
                                     .fill(Color32::TRANSPARENT)
                                     .stroke(Stroke::NONE),
@@ -846,18 +828,15 @@ pub fn show_event_popover(
                                         "Giờ kết thúc đề xuất",
                                     )
                                 });
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Gửi")
-                                                .size(12.5)
-                                                .color(tokens.accent_ink),
-                                        )
-                                        .fill(tokens.accent)
-                                        .stroke(Stroke::NONE)
-                                        .corner_radius(CornerRadius::same(14)),
-                                    )
-                                    .clicked()
+                                if vs_button(
+                                    ui,
+                                    tokens,
+                                    "Gửi",
+                                    VsButtonVariant::Primary,
+                                    56.0,
+                                    true,
+                                )
+                                .clicked()
                                 {
                                     if let Some(timed) = build_proposal_timed(
                                         &state.propose_date,
@@ -934,15 +913,9 @@ pub fn show_scope_dialog(
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
-            ui.set_width(340.0);
+            ui.set_width(356.0);
             for (scope, label) in [
                 (Scope::This, "Chỉ sự kiện này"),
                 (Scope::Following, "Sự kiện này và các sự kiện sau"),
@@ -957,31 +930,24 @@ pub fn show_scope_dialog(
                 Scope::Following => format!("Từ ngày {date_str} trở đi; các lần trước giữ nguyên."),
                 Scope::All => "Toàn bộ chuỗi, kể cả các lần đã qua.".to_string(),
             };
-            ui.label(RichText::new(preview).size(12.5).color(tokens.muted));
-            ui.add_space(14.0);
+            ui.label(RichText::new(preview).size(12.5).color(tokens.muted_fg));
+            ui.add_space(16.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ok_btn = egui::Button::new(
-                        RichText::new("Xác nhận")
-                            .size(13.5)
-                            .color(tokens.accent_ink),
+                    if vs_button(
+                        ui,
+                        tokens,
+                        "Xác nhận",
+                        VsButtonVariant::Primary,
+                        100.0,
+                        true,
                     )
-                    .fill(tokens.accent)
-                    .stroke(Stroke::NONE)
-                    .corner_radius(CornerRadius::same(18))
-                    .min_size(vec2(92.0, 32.0));
-                    if ui.add(ok_btn).clicked() {
+                    .clicked()
+                    {
                         result = ScopeDialogResult::Confirmed(state.selected);
                     }
-                    ui.add_space(6.0);
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Hủy").size(13.5).color(tokens.ink))
-                                .fill(tokens.field)
-                                .stroke(Stroke::new(1.0, tokens.line))
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(vec2(72.0, 32.0)),
-                        )
+                    ui.add_space(8.0);
+                    if vs_button(ui, tokens, "Hủy", VsButtonVariant::Secondary, 76.0, true)
                         .clicked()
                     {
                         result = ScopeDialogResult::Cancelled;
