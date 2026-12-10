@@ -135,7 +135,7 @@ python3 apps/api-rs/scripts/check-review.py
 
 CI trong [.github/workflows/ci.yml](.github/workflows/ci.yml) dùng runner GitHub-hosted. Các job desktop chạy trên `ubuntu-latest`, `windows-latest` và `macos-latest` khi PR đổi mã desktop hay thư viện dùng chung, khi PR có nhãn `full-ci`, khi push vào `main`, theo lịch chạy đêm hoặc khi chạy thủ công. Job `ci-ok` tổng hợp kết quả kiểm tra.
 
-Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in bảng `cargo llvm-cov` trong log và phần tóm tắt của GitHub Actions. Mốc ban đầu là **69,18% độ phủ dòng** (11.074/16.007 dòng đo được, bỏ qua mã vendor và tệp test riêng). Tiêu chí VietSoft cho mã mới là **≥ 70%**. CI hiện báo cáo độ phủ toàn workspace và chưa chặn PR theo ngưỡng này.
+Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in bảng `cargo llvm-cov` trong log và phần tóm tắt của GitHub Actions. Độ phủ dòng toàn workspace hiện đạt **71,48%** (11.442/16.007 dòng đo được, bỏ qua mã vendor và tệp test riêng), vượt mục tiêu **≥ 70%** của VietSoft. CI báo cáo số liệu độ phủ này trong phần tóm tắt của mỗi lượt chạy.
 
 [Bảng truy vết kiểm thử](docs/truy-vet-kiem-thu.md) dẫn tới các test hiện có và ghi phần còn thiếu theo từng kịch bản. CI build và chạy bộ test tự động trên Windows/macOS. Cài mới gói phát hành, chạy ứng dụng qua F-Launcher và xác minh độc lập trên bản build vẫn là các bước riêng trước khi nộp bản phát hành.
 
