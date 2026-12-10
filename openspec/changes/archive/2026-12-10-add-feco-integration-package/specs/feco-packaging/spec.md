@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: F-Eco manifest and PoC packaging
+**Đợt:** MVP
 
 VietCalendar SHALL maintain a desktop `f-app.toml` manifest with Windows and macOS entries, required `profile` and `email` scopes, optional `locale` scope and user-facing descriptions. The packaging script SHALL stage the desktop binary, license and icons, and invoke the applicable F-Eco validation and packaging commands when `f-dev` is available.
 

@@ -20,4 +20,4 @@ Mục đích: xem ngày âm, tiết khí và ngày lễ Việt Nam ngay trên l�
 
 > Mẹo: năm hoặc tháng âm thiếu ngày 30 sẽ bỏ qua ngày đó. Sự kiện giỗ vẫn hiện ở các năm sau, đúng theo lịch âm.
 
-Tiếp theo: [Việc cần làm](/help/viec-can-lam)
+Tiếp theo: [Nhập, xuất .ics](/help/nhap-xuat)

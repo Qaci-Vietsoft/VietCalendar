@@ -57,8 +57,7 @@ The PoC archives record deferred work for [desktop verification](../openspec/cha
 - Inbound iMIP email RSVP (`.ics` replies from Gmail/Outlook).
 - Personal contacts vCard (`.vcf`) import and export.
 - Organization directory synchronization from F-Eco / org directory service.
-- Subscribed external `.ics` feed URLs (read-only refresh).
-- Academic timetable and exam schedule import.
+- [Subscribe to an external `.ics` feed and import an academic timetable](../openspec/changes/align-vietsoft-scope/proposal.md) (Beta).
 - Hardening free/busy privacy controls and ≥5-person common-time finder UX on top of existing `availability` and `resources-rooms` capabilities.
 
 ---
@@ -74,6 +73,6 @@ The PoC archives record deferred work for [desktop verification](../openspec/cha
 
 ## Explicitly Out of Scope (Cross-Suite Boundaries)
 
-- **Video meetings**: VietCalendar accepts and displays any pasted meeting link; a dedicated meeting app (VietMeet) is separate.
-- **Tasks**: Task management belongs to **VietNotion**; existing PoC task UI will be hidden/deprecated under the F-Eco suite profile.
+- **Video meetings**: VietCalendar plans to open pasted links in their meeting service (MVP). VietMeet owns video conferencing.
+- **Tasks**: **VietNotion** owns task management.
 - **AI execution**: AI features are strictly plug-ins (user-supplied API key, local on-device model, or MCP) with zero third-party code execution.

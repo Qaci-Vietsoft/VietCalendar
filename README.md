@@ -26,9 +26,9 @@ _VietCalendar is a PoC native Rust + `egui` desktop calendar for the F-Eco / Vie
 
 ## Trạng thái dự án
 
-- **Đặc tả:** Hoàn thành theo chuẩn OpenSpec với **12 nhóm chức năng**, **34 yêu cầu** và **54 kịch bản** (`openspec/specs/`): sự kiện và lặp lại, lịch âm và ngày lễ Việt Nam, mời họp và RSVP, tìm giờ rảnh, chia sẻ lịch, phòng và thiết bị, API đặt lịch hẹn, danh bạ, nhắc lịch, đăng nhập, ứng dụng desktop egui và đóng gói F-Eco.
-- **Phát triển:** Hoàn thành bản PoC: app desktop Rust + egui cho Windows, macOS và Linux, chạy được khi mất mạng và tự đồng bộ lại; máy chủ Rust Axum + PostgreSQL; đăng nhập bằng tài khoản F-Eco, cài và mở qua F-Launcher. **56 bài test** (logic lịch âm, RRULE, `.ics`, API, client desktop, giao diện) đều pass. CI trên GitHub chạy fmt, clippy, test và build trên Linux và Windows, kiểm tra OpenSpec, dựng Docker và thử đầu-cuối gửi lời mời qua email. CI đang xanh.
-- **Tiếp theo:** Lên kế hoạch MVP cùng F-Eco/VietSoft. Gắn phòng họp VietMeet vào sự kiện. Các đề xuất đang chờ trong `openspec/changes/`: Can Chi và sinh nhật âm lịch, gói ngày lễ có ký số, sắp xếp tên tiếng Việt, duyệt lời mời từ người lạ, cầu nối VietMail, thông báo F-Eco và tạo sự kiện bằng tiếng Việt tự nhiên.
+- **Đặc tả:** Hoàn thành theo chuẩn OpenSpec với **12 nhóm chức năng**, **35 yêu cầu** và **53 kịch bản** (`openspec/specs/`): sự kiện và lặp lại, lịch âm và ngày lễ Việt Nam, mời họp và RSVP, tìm giờ rảnh, chia sẻ lịch, phòng và thiết bị, API đặt lịch hẹn, danh bạ, nhắc lịch, đăng nhập, ứng dụng desktop egui và đóng gói F-Eco. Mỗi yêu cầu có nhãn Đợt MVP, Beta hoặc GA.
+- **Phát triển:** Hoàn thành bản PoC: app desktop Rust + egui cho Windows, macOS và Linux, chạy được khi mất mạng và tự đồng bộ lại; máy chủ Rust Axum + PostgreSQL; đăng nhập bằng tài khoản F-Eco, cài và mở qua F-Launcher. Bộ test Rust mặc định chạy **56 bài test** (logic lịch âm, RRULE, `.ics`, API, client desktop, giao diện). CI trên GitHub kiểm tra định dạng, clippy, test, build, OpenSpec, OpenAPI và các luồng API qua Docker Compose.
+- **Tiếp theo:** Lên kế hoạch MVP cùng F-Eco/VietSoft. Đề xuất [phạm vi lịch và họp](openspec/changes/align-vietsoft-scope/proposal.md) gồm dán link họp vào sự kiện (MVP), đăng ký lịch qua feed `.ics` và nhập thời khóa biểu từ tệp (Beta). Các đề xuất khác đang chờ trong `openspec/changes/` gồm Can Chi và sinh nhật âm lịch, gói ngày lễ có ký số, sắp xếp tên tiếng Việt, duyệt lời mời từ người lạ, cầu nối VietMail, thông báo thiết bị và tạo sự kiện bằng tiếng Việt tự nhiên.
 
 ## Tính năng chính
 

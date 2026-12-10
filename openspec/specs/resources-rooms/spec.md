@@ -7,6 +7,7 @@ Owns organization room and equipment discovery, exclusive reservation enforcemen
 ## Requirements
 
 ### Requirement: Resource discovery
+**Đợt:** Beta
 
 The resource picker SHALL list rooms and equipment from `/resources`, with floor, capacity and equipment filters and a way to show their calendars.
 
@@ -16,6 +17,7 @@ The resource picker SHALL list rooms and equipment from `/resources`, with floor
 - **THEN** the picker displays matching resources for selection.
 
 ### Requirement: Exclusive reservations
+**Đợt:** Beta
 
 Event writes SHALL enforce exclusive reservations for rooms and equipment over half-open `[start, end)` intervals (permitting back-to-back bookings), SHALL reject recurring resource reservations whose occurrences extend beyond 366 days from the first occurrence (`422`), and SHALL project reservations onto the resource calendar while masking projected events as `Bận` (and excluding them from text search) when the viewer lacks `details` access to the source calendar.
 

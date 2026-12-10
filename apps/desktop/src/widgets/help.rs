@@ -32,13 +32,7 @@ pub const HELP_GROUPS: &[HelpGroup] = &[
     },
     HelpGroup {
         title: "Khác",
-        slugs: &[
-            "viec-can-lam",
-            "nhap-xuat",
-            "phim-tat",
-            "hoi-dap",
-            "co-gi-moi",
-        ],
+        slugs: &["nhap-xuat", "phim-tat", "hoi-dap", "co-gi-moi"],
     },
 ];
 
@@ -82,11 +76,6 @@ pub const HELP_ARTICLES: &[HelpArticle] = &[
         slug: "lich-am",
         title: "Lịch âm và ngày lễ",
         body: include_str!("../../assets/help/lich-am.md"),
-    },
-    HelpArticle {
-        slug: "viec-can-lam",
-        title: "Việc cần làm",
-        body: include_str!("../../assets/help/viec-can-lam.md"),
     },
     HelpArticle {
         slug: "nhap-xuat",
@@ -508,7 +497,7 @@ pub fn show_tour_overlay(
     let steps = [
         (
             "Tạo sự kiện",
-            "Bấm “Tạo” hoặc phím C để thêm sự kiện, việc cần làm hoặc giờ tập trung.",
+            "Bấm “Tạo” hoặc phím C để thêm sự kiện hoặc giờ tập trung.",
         ),
         (
             "Bấm hoặc kéo trên lưới",

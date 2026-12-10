@@ -7,6 +7,7 @@ Owns host-managed appointment schedules, public slot discovery, capacity enforce
 ## Requirements
 
 ### Requirement: Publish bookable times
+**Đợt:** Beta
 
 Hosts SHALL configure weekly windows, duration, buffers and a daily cap (`maxPerDay`) through `/schedules` and `/schedules/{id}`, and public callers SHALL be able to read schedule metadata via `GET /public/{slug}` and eligible slots via `/public/{slug}/slots` in the schedule's local timezone.
 
@@ -21,6 +22,7 @@ Hosts SHALL configure weekly windows, duration, buffers and a daily cap (`maxPer
 - **THEN** conflicting or over-cap slots are omitted from `/public/{slug}/slots` and rejected on booking writes.
 
 ### Requirement: Reserve a slot
+**Đợt:** Beta
 
 The public flow SHALL accept a visitor's name and email through `/public/{slug}/bookings` and enforce capacity on write.
 
@@ -30,6 +32,7 @@ The public flow SHALL accept a visitor's name and email through `/public/{slug}/
 - **THEN** only one obtains the slot and the successful visitor receives a private management link.
 
 ### Requirement: Manage a reservation
+**Đợt:** Beta
 
 Visitors SHALL be able to view, reschedule or cancel an appointment via `/bookings/{token}`, host edits (`scope=all` on the linked single timed event) or deletions SHALL stay synchronized with the booking and notify the visitor, deleting the host calendar SHALL cancel confirmed bookings with mail, and visitor cancellation via `DELETE /bookings/{token}` SHALL remain available even if the schedule is disabled or the host loses calendar `edit` access.
 

@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: F-Eco OIDC single sign-on
+**Đợt:** MVP
 
 When F-Eco SSO is configured, users SHALL sign in through F-Eco OIDC by exchanging desktop F-SDK tokens via `POST /auth/feco/exchange`. The server MUST verify signed access tokens with the configured issuer JWKS or validate opaque access tokens through configured introspection, map the issuer and pairwise subject to a unique user, and provision first-time users into an isolated personal organization.
 

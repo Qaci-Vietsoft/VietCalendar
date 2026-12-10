@@ -10,7 +10,7 @@ Reviewed `main` at `1625da0`. No code was changed.
 - Recurrence: 500 random RRULE cases (4 time zones, timed and all-day, one-year window) produced the same instance keys as the shared TypeScript expansion. Lunar *recurrence* was not fuzzed.
 - SQL injection: values are bound parameters. Every `format!` into SQL inserts a constant fragment.
 - Tokens: session, invite and booking tokens are 256 bits from a CSPRNG, stored as SHA-256 digests. Passwords use bcrypt cost 10 over a SHA-256 prehash.
-- Ownership checks on calendar, event, contact, task, notification, schedule and adjustment routes. Exceptions are listed below.
+- Ownership checks on calendar, event, contact, notification, schedule and adjustment routes. Exceptions are listed below.
 - Room exclusion and booking daily cap: writes are serialised by one advisory lock, and exclusion constraints back up reservations and bookings. This was checked by inspection, not by a new load test.
 
 ## Blockers
@@ -19,7 +19,7 @@ Reviewed `main` at `1625da0`. No code was changed.
 
 `alarms.rs:23-24`, `docs/api-contract.yaml:2175`, `ics.rs:479`
 
-`minutesBefore` has no maximum. The alarm query casts it with `::int`, so one stored value above 2³¹−1 makes the whole query fail. Every tick then logs `Alarms unavailable`, and no in-app, email or task reminder is delivered to anyone until the row is removed by hand.
+`minutesBefore` has no maximum. The alarm query casts it with `::int`, so one stored value above 2³¹−1 makes the whole query fail. Every tick then logs `Alarms unavailable`, and no in-app or email reminder is delivered to anyone until the row is removed by hand.
 
 Two ways in, both reproduced:
 

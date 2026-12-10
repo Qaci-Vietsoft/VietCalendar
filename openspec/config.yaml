@@ -18,6 +18,7 @@ rules:
     - Reference affected capabilities under ## Capabilities and affected packages or endpoints under ## Impact.
     - Keep proposals focused on observable behavior and verification scope.
   specs:
+    - Add exactly one "**Đợt:** MVP", "**Đợt:** Beta", or "**Đợt:** GA" line immediately below every requirement heading, including removed requirements.
     - Use RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
     - Keep /api/v1 paths relative to that prefix.
     - Keep schema definitions in docs/api-contract.yaml and preserve Vietnamese UI terminology where applicable.

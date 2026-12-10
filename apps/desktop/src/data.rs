@@ -1728,16 +1728,6 @@ impl InMemoryFixtureSource {
                 resource_id: None,
             },
             Calendar {
-                id: "cal-todo".into(),
-                name: "Việc cần làm".into(),
-                color: "#5d6b1c".into(),
-                group: CalendarGroup::Mine,
-                visible: true,
-                effective_role: EffectiveRole::Manage,
-                owner_id: "user-me".into(),
-                resource_id: None,
-            },
-            Calendar {
                 id: "cal-hol".into(),
                 name: "Ngày lễ Việt Nam".into(),
                 color: "#5d6b1c".into(),
@@ -2237,8 +2227,8 @@ impl InMemoryFixtureSource {
         // Extra items on Fri Dec 11 to trigger "+N mục khác" in Month view
         out.push(Self::timed(
             "dec-11-extra1",
-            "cal-todo",
-            "Gửi báo cáo tuần",
+            "cal-me",
+            "Họp báo cáo tuần",
             d(2026, 12, 11),
             (15, 0),
             (15, 30),

@@ -50,10 +50,6 @@ DO $$
 BEGIN
  INSERT INTO demo_seed VALUES(4) ON CONFLICT DO NOTHING;
  IF NOT FOUND OR NOT EXISTS(SELECT FROM calendar WHERE id='admin-personal') THEN RETURN; END IF;
- INSERT INTO task(owner_id,title,done,due,reminder) VALUES
-  ('admin','Chuẩn bị mâm cỗ giỗ ông',false,now()+interval '3 days',now()+interval '2 days'),
-  ('admin','Gửi báo cáo tuần',false,now()+interval '1 day',NULL),
-  ('admin','Đặt phòng họp quý',true,NULL,NULL);
  INSERT INTO event(id,calendar_id,organizer_id,body)
  SELECT 'standup','admin-personal','admin',jsonb_build_object('calendarId','admin-personal','title','Họp giao ban','kind','event','busy',true,
   'guests','[]'::jsonb,'resourceIds','[]'::jsonb,'location','Phòng Sen','reminders','[{"channel":"inApp","minutesBefore":10},{"channel":"email","minutesBefore":10}]'::jsonb,
@@ -64,5 +60,5 @@ BEGIN
   'guests','[]'::jsonb,'resourceIds','[]'::jsonb,'reminders','[{"channel":"inApp","minutesBefore":1440}]'::jsonb,
   'repeat','{"frequency":"yearly","month":3,"day":10,"leapMonth":"regular"}'::jsonb,
   'when',jsonb_build_object('startDate','2026-04-26','endDate','2026-04-27','timezone','Asia/Ho_Chi_Minh'));
- INSERT INTO notification(user_id,message) VALUES('admin','Chào mừng đến VietCalendar: thử nhập/xuất ICS và nhắc việc.');
+ INSERT INTO notification(user_id,message) VALUES('admin','Chào mừng đến VietCalendar: thử nhập/xuất ICS và nhắc lịch.');
 END $$;

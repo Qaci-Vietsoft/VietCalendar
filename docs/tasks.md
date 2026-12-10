@@ -17,7 +17,7 @@ Start each milestone from the versioned OpenAPI contract. Frontend can use fixtu
 | M3 rooms + booking pages + contacts | Backend | Reservations, public schedules, private management tokens, contacts and full org directory. Simultaneous writes enforce room exclusion, host buffers and daily cap. |
 | M3 | Frontend | Resource filters/calendar, contacts/groups autocomplete, host schedule editor, public mobile booking and manage views. Guest books, reschedules and cancels from the confirmation link. |
 | M3 | QA | Race two room and public booking requests, fail a reschedule and verify old slot survives. Check personal contact isolation and group deduplication. |
-| M4 polish/PWA | Backend | Range search, task list, alarms, notification inbox and ICS import/export. Duplicate import skips existing UIDs and changed events invalidate stale alarms. |
-| M4 | Frontend | Install manifest, offline snapshots, themes, shortcuts, tasks, notifications, search and ICS workflows. Reopen a cached week offline and clear private data on logout. |
+| M4 polish/PWA | Backend | Range search, alarms, notification inbox and ICS import/export. Duplicate import skips existing UIDs and changed events invalidate stale alarms. |
+| M4 | Frontend | Install manifest, offline snapshots, themes, shortcuts, notifications, search and ICS workflows. Reopen a cached week offline and clear private data on logout. |
 | M4 | DevOps | Document launch, seed credentials, ports and persistence. Repeat launch on clean Docker host and verify all services healthy. |
 | M4 | QA | Run every spec acceptance row on desktop/mobile, test offline account switching, lunar ICS round-trip and Mailpit reminder delivery. Record reproducible results before demo. |

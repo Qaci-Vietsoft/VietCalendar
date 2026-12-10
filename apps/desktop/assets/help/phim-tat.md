@@ -12,7 +12,6 @@ Mục đích: dùng bàn phím để chuyển chế độ xem và tạo sự ki�
 | Lịch biểu                  | `A`                        |
 | Hiện hoặc ẩn bớt lịch âm   | `L`                        |
 | Tìm sự kiện                | `/`                        |
-| Việc cần làm               | `V`                        |
 | Thông báo                  | `B`                        |
 | Hoàn tác                   | `Z`                        |
 | Xem danh sách phím tắt     | `?`                        |

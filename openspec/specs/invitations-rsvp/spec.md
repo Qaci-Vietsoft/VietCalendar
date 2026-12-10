@@ -7,6 +7,7 @@ Owns meeting invitation delivery, attendee access boundaries, RSVP responses and
 ## Requirements
 
 ### Requirement: Invitation delivery
+**Đợt:** MVP
 
 Organizers SHALL be able to invite colleagues and external addresses and send invitation, update and cancellation mail, while guest-list additions or removals on recurring series SHALL be rejected on single-occurrence edits (`scope=this`).
 
@@ -21,6 +22,7 @@ Organizers SHALL be able to invite colleagues and external addresses and send in
 - **THEN** the API rejects the request with `422` and instructs changing guests for the whole series.
 
 ### Requirement: Attendee access and claim boundary
+**Đợt:** MVP
 
 Trusted directory members (organization admins or users assigned to a department or managed group in the organizer's organization) SHALL be linked automatically on invite for in-app access via `/events/{id}`, whereas untrusted or self-registered accounts SHALL receive `404` on `/events/{id}` and `/events/{id}/rsvp` until claiming the emailed `/invites/{token}` link while signed in with the matching email.
 
@@ -35,6 +37,7 @@ Trusted directory members (organization admins or users assigned to a department
 - **THEN** the response is recorded for the invitation without linking that account for in-app `/events/{id}` access.
 
 ### Requirement: Guest responses
+**Đợt:** MVP
 
 Authorized attendees SHALL be able to accept, decline or tentatively accept the series with an optional note through `/events/{id}/rsvp`, and bearer-link holders SHALL be able to respond through `/invites/{token}/rsvp`.
 
@@ -44,6 +47,7 @@ Authorized attendees SHALL be able to accept, decline or tentatively accept the 
 - **THEN** the organizer sees that guest's answer and note.
 
 ### Requirement: Alternative times
+**Đợt:** Beta
 
 Authorized attendees SHALL be able to propose a time through `/events/{id}/proposal`, and bearer-link holders SHALL be able to propose a time through `/invites/{token}/proposal`.
 

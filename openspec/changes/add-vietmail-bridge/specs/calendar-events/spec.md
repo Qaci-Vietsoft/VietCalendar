@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Google and Outlook .ics timezone and recurrence compatibility
+**Đợt:** MVP
 
 The `.ics` importer SHALL map common Windows timezone identifiers (such as `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) to IANA zones and preserve `RRULE`, `EXDATE`, and `RECURRENCE-ID` semantics when importing recurring events exported from Google Calendar or Microsoft Outlook.
 

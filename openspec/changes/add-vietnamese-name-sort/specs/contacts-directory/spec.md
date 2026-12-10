@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Vietnamese name sorting and accent-insensitive search
+**Đợt:** MVP
 
 Personal contacts (`GET /contacts`) and organization directory listings (`GET /directory/people`) SHALL sort people primarily by Vietnamese given name (last whitespace-delimited token) and secondarily by full name using Vietnamese alphabetical collation (`A < Ă < Â`, `D < Đ`, `E < Ê`, `O < Ô < Ơ`, `U < Ư`), and SHALL support accent-insensitive search queries.
 
