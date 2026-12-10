@@ -1,10 +1,10 @@
-## 1. Vietnamese collation and given-name sorting (`apps/api-rs`)
+## 1. Thứ tự tiếng Việt và sắp theo tên gọi (`apps/api-rs`)
 
-- [ ] 1.1 Implement Vietnamese given-name extraction and collation key in `apps/api-rs` (handling `A/Ă/Â`, `D/Đ`, `E/Ê`, `O/Ô/Ơ`, `U/Ư`, and tone order) and apply it to `GET /contacts` and `GET /directory/people`.
-- [ ] 1.2 Add accent-insensitive search matching for contact and directory queries.
-- [ ] 1.3 Add Rust tests verifying sorting of Vietnamese names (e.g., `Trần Văn An` before `Nguyễn Minh Bình`, `Lê Quốc Dũng` before `Phạm Thành Đạt`, `Vũ An` before `Vũ Ân`).
+- [ ] 1.1 Tách tên gọi và tạo khóa sắp xếp tiếng Việt trong `apps/api-rs` (xử lý `A/Ă/Â`, `D/Đ`, `E/Ê`, `O/Ô/Ơ`, `U/Ư` và thứ tự thanh điệu), áp dụng cho `GET /contacts` và `GET /directory/people`.
+- [ ] 1.2 Thêm tìm kiếm không phân biệt dấu cho truy vấn liên hệ và danh bạ.
+- [ ] 1.3 Kiểm thử Rust thứ tự tên Việt, ví dụ `Trần Văn An` trước `Nguyễn Minh Bình`, `Lê Quốc Dũng` trước `Phạm Thành Đạt`, `Vũ An` trước `Vũ Ân`.
 
-## 2. Frontend consistency (`crates/vietcal-core`, `apps/desktop`)
+## 2. Thứ tự nhất quán trên desktop (`crates/vietcal-core`, `apps/desktop`)
 
-- [ ] 2.1 Add shared `compareVietnameseName` helper in `crates/vietcal-core` and use it for desktop contacts and people search.
-- [ ] 2.2 Add Rust tests verifying consistent API and desktop ordering.
+- [ ] 2.1 Thêm hàm dùng chung `compareVietnameseName` trong `crates/vietcal-core` và dùng trong danh bạ và tìm người trên desktop.
+- [ ] 2.2 Kiểm thử Rust thứ tự nhất quán giữa API và desktop.

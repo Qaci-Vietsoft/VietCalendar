@@ -41,6 +41,7 @@ async fn listen() -> (TcpListener, String) {
     (listener, url)
 }
 
+// OpenSpec Scenario (auth-sessions): Đăng nhập F-Eco lần đầu trên desktop
 #[tokio::test]
 async fn desktop_exchange_and_account_linking() {
     let Ok(database) = std::env::var("VIETCAL_TEST_DATABASE_URL") else {
@@ -278,6 +279,7 @@ async fn desktop_exchange_and_account_linking() {
 
     let (listener, url) = listen().await;
     let disabled = router(ApiState {
+        // OpenSpec Scenario (auth-sessions): Tắt xác thực cục bộ trong chế độ F-Eco
         local_auth: false,
         ..state
     })

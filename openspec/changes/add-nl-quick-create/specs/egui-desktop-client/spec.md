@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
-### Requirement: Vietnamese natural-language quick-create via plug-in AI
+### Requirement: Tạo nhanh bằng tiếng Việt tự nhiên qua trình cắm AI
 **Đợt:** Beta
 
-The quick-create UI SHALL accept Vietnamese natural-language event descriptions and produce a reviewable event draft using a user-selected plug-in provider (on-device small model, user-supplied API key, MCP, or deterministic local parser). The parser MUST accept only structured JSON draft data, MUST NOT execute third-party code, and MUST require user confirmation before creating the event.
+Giao diện tạo nhanh SHALL nhận mô tả sự kiện bằng tiếng Việt tự nhiên và tạo bản nháp để duyệt qua nhà cung cấp do người dùng chọn (mô hình nhỏ trên máy, khóa API do người dùng cấp, MCP hoặc bộ phân tích cục bộ theo quy tắc). Bộ phân tích MUST chỉ nhận dữ liệu bản nháp JSON có cấu trúc, MUST NOT chạy mã bên thứ ba và MUST yêu cầu người dùng xác nhận trước khi tạo sự kiện.
 
-#### Scenario: Parse Vietnamese phrase with local provider and confirm
+#### Scenario: Phân tích câu tiếng Việt bằng bộ xử lý cục bộ và xác nhận
 
-- **WHEN** a user enters `"Họp nhóm thứ 5 tuần sau 9h30 đến 11h"` in Quick Create
-- **THEN** the active provider (or deterministic fallback) populates a preview draft with the title, date, and 09:30–11:00 range in the user's timezone for confirmation before saving.
+- **WHEN** người dùng nhập `"Họp nhóm thứ 5 tuần sau 9h30 đến 11h"` trong Tạo nhanh
+- **THEN** bộ xử lý hiện hành (hoặc bộ dự phòng theo quy tắc) điền tiêu đề, ngày và khoảng 09:30–11:00 theo múi giờ người dùng vào bản xem trước để xác nhận trước khi lưu.
 
-#### Scenario: Reject invalid or unsafe provider output
+#### Scenario: Từ chối đầu ra không hợp lệ hoặc không an toàn
 
-- **WHEN** an AI provider returns non-JSON or out-of-schema output
-- **THEN** VietCalendar discards the response without executing it, falls back to the deterministic parser, and shows a Vietnamese notice.
+- **WHEN** nhà cung cấp AI trả kết quả không phải JSON hoặc sai lược đồ
+- **THEN** VietCalendar bỏ phản hồi mà không thực thi, chuyển sang bộ phân tích theo quy tắc và hiển thị thông báo tiếng Việt.

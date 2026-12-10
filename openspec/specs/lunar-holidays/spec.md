@@ -1,52 +1,52 @@
-# lunar-holidays Specification
+# Đặc tả lunar-holidays
 
 ## Purpose
 
-Owns Vietnamese lunar date conversion, lunar recurrence, almanac preferences, holiday display and compensatory workday adjustments. Excludes general event lifecycle and meeting suggestions outside date classification.
+Đổi ngày âm Việt Nam, lặp theo lịch âm, tùy chọn lịch âm, hiển thị ngày lễ và điều chỉnh ngày làm việc bù. Vòng đời sự kiện nói chung và gợi ý giờ họp ngoài việc phân loại ngày thuộc phạm vi khác.
 
 ## Requirements
 
-### Requirement: Lunar display modes
+### Requirement: Chế độ hiển thị lịch âm
 **Đợt:** MVP
 
-Calendar views SHALL support `key` (mùng 1 and rằm, default), `all` and `off` lunar display modes stored per device (`localStorage`), with the header moon button and `L` shortcut switching `off` or `key` to `all` and `all` to `key`, and touch devices showing a full lunar tooltip on day-number tap.
+Chế độ xem lịch SHALL hỗ trợ `key` (mùng 1 và rằm, mặc định), `all` và `off`, lưu theo thiết bị (`localStorage`). Nút mặt trăng ở đầu lịch và phím `L` chuyển `off` hoặc `key` sang `all`, và `all` sang `key`. Thiết bị cảm ứng hiển thị chú thích lịch âm đầy đủ khi chạm số ngày.
 
-#### Scenario: Toggle lunar density
+#### Scenario: Chuyển mức hiển thị ngày âm
 
-- **WHEN** the user activates the moon button or presses `L` outside a text field
-- **THEN** `off` or `key` switches to `all` and `all` switches to `key`, remembering the mode on this device.
+- **WHEN** người dùng kích hoạt nút mặt trăng hoặc nhấn `L` ngoài ô nhập văn bản
+- **THEN** `off` hoặc `key` chuyển sang `all`, `all` chuyển sang `key` và chế độ được lưu trên thiết bị.
 
-### Requirement: Lunar recurrence and conversion
+### Requirement: Lặp theo lịch âm và đổi ngày
 **Đợt:** MVP
 
-Lunar events SHALL support monthly and yearly recurrence with the selected regular/leap month policy, and lunar data from `/almanac` SHALL cover civil dates `1900-01-01` through `2099-12-31` and distinguish leap months.
+Sự kiện âm lịch SHALL hỗ trợ lặp theo tháng và năm với lựa chọn tháng thường hoặc nhuận, và dữ liệu âm lịch từ `/almanac` SHALL phủ các ngày dân sự từ `1900-01-01` đến `2099-12-31` và phân biệt tháng nhuận.
 
-#### Scenario: Expand a lunar series
+#### Scenario: Khai triển chuỗi âm lịch
 
-- **WHEN** a recurrence requests lunar day 30 in a short month
-- **THEN** that month is skipped.
+- **WHEN** quy tắc lặp chọn ngày 30 âm lịch trong tháng thiếu
+- **THEN** tháng đó được bỏ qua.
 
-#### Scenario: Display Tết
+#### Scenario: Hiển thị ngày Tết
 
-- **WHEN** the calendar shows 10 February 2024 with lunar dates enabled
-- **THEN** the date is lunar 01/01.
+- **WHEN** lịch hiển thị ngày 10 tháng 2 năm 2024 với ngày âm đã bật
+- **THEN** ngày âm là 01/01.
 
-### Requirement: Almanac preferences
+### Requirement: Tùy chọn lịch âm
 **Đợt:** MVP
 
-The calendar SHALL display solar terms and auspicious day/hour information according to their separate settings.
+Lịch SHALL hiển thị tiết khí và thông tin ngày, giờ tốt theo các thiết lập riêng.
 
-#### Scenario: Change one almanac preference
+#### Scenario: Thay đổi một tùy chọn lịch âm
 
-- **WHEN** the user changes the solar-term setting
-- **THEN** auspicious day and hour visibility remains governed by its own setting.
+- **WHEN** người dùng đổi thiết lập tiết khí
+- **THEN** hiển thị ngày và giờ tốt vẫn theo thiết lập riêng của chúng.
 
-### Requirement: Holidays and adjustments
+### Requirement: Ngày lễ và điều chỉnh ngày làm việc
 **Đợt:** MVP
 
-Calendar views SHALL display Vietnamese solar and lunar holidays and merged workday adjustments read from `/almanac` (over `1900-01-01` through `2099-12-31`), administrators SHALL manage adjustments via `/adjustments` and `/adjustments/{id}` (`403` for non-admins), and Vietnamese holidays SHALL default to `dayOff` in `/suggestions` unless overridden by an adjustment.
+Các chế độ xem lịch SHALL hiển thị ngày lễ dương, âm của Việt Nam và điều chỉnh ngày làm việc đã hợp nhất từ `/almanac` (từ `1900-01-01` đến `2099-12-31`). Quản trị viên SHALL quản lý điều chỉnh qua `/adjustments` và `/adjustments/{id}` (người thường nhận `403`). Ngày lễ Việt Nam SHALL mặc định là `dayOff` trong `/suggestions` trừ khi có điều chỉnh ghi đè.
 
-#### Scenario: Record a compensatory day
+#### Scenario: Ghi ngày nghỉ bù hoặc làm bù
 
-- **WHEN** an administrator records `nghỉ bù` or `làm bù` via `/adjustments`
-- **THEN** `/almanac` reflects the adjustment on the calendar and `/suggestions` accounts for it (otherwise treating Vietnamese holidays as `dayOff`).
+- **WHEN** quản trị viên ghi `nghỉ bù` hoặc `làm bù` qua `/adjustments`
+- **THEN** `/almanac` phản ánh điều chỉnh trên lịch và `/suggestions` tính đến điều chỉnh đó (nếu không có điều chỉnh thì coi ngày lễ Việt Nam là `dayOff`).

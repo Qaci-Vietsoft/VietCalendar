@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: Google and Outlook .ics timezone and recurrence compatibility
+### Requirement: Tương thích múi giờ và lặp trong .ics của Google và Outlook
 **Đợt:** MVP
 
-The `.ics` importer SHALL map common Windows timezone identifiers (such as `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) to IANA zones and preserve `RRULE`, `EXDATE`, and `RECURRENCE-ID` semantics when importing recurring events exported from Google Calendar or Microsoft Outlook.
+Trình nhập `.ics` SHALL ánh xạ mã múi giờ Windows phổ biến (như `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) sang IANA và giữ ngữ nghĩa của `RRULE`, `EXDATE` và `RECURRENCE-ID` khi nhập sự kiện lặp xuất từ Google Calendar hoặc Microsoft Outlook.
 
-#### Scenario: Import Outlook recurring event with Windows TZID
+#### Scenario: Nhập sự kiện Outlook lặp với TZID Windows
 
-- **WHEN** a user imports an `.ics` file containing `TZID=SE Asia Standard Time` and a weekly `RRULE` with one `EXDATE`
-- **THEN** VietCalendar normalizes the event timezone to `Asia/Ho_Chi_Minh` and preserves the recurrence rule and excluded date.
+- **WHEN** người dùng nhập tệp `.ics` có `TZID=SE Asia Standard Time` và `RRULE` hằng tuần với một `EXDATE`
+- **THEN** VietCalendar chuẩn hóa múi giờ sự kiện thành `Asia/Ho_Chi_Minh` và giữ quy tắc lặp cùng ngày bị loại.

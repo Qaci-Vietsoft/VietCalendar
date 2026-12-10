@@ -1,22 +1,33 @@
-# Change: Add native OS desktop notifications, production email reminders, and F-Eco notification integration
+# Thay đổi: Thông báo desktop native, email nhắc lịch và tích hợp thông báo F-Eco
 
-## Why
+## Lý do
 
-Currently VietCalendar only shows in-app notices while a window is open and sends email to local Mailpit without TLS or authentication. Wave 1 requires reliable device notifications (firing on time even when minimized or offline), real email reminders, and integration with F-Eco notifications.
+VietCalendar hiện chỉ hiển thị thông báo trong ứng dụng khi có cửa sổ mở và gửi email tới Mailpit cục bộ không có TLS hoặc xác thực. Đợt 1 cần thông báo thiết bị đúng giờ kể cả khi thu nhỏ hoặc ngoại tuyến, email nhắc lịch thực tế và tích hợp kênh F-Eco.
 
-## What Changes
+## Phạm vi thay đổi
 
-- Add native OS desktop notifications directly in the Rust `egui` client (`apps/desktop`), backed by a background `tokio` upcoming-alarm scheduler reading from the local SQLite cache so reminders fire on time even when offline or minimized.
-- Upgrade `apps/api-rs/src/mail.rs` to support production SMTP with STARTTLS/TLS, username/password authentication, configurable `SMTP_FROM`, exponential backoff, and bounded retries (fixing infinite retry on permanent SMTP errors).
-- Add a server-side notification dispatcher interface to forward eligible calendar alerts (invites, reminders) to F-Eco's notification channel when configured.
-- Add user notification preferences (desktop OS alert toggle, email reminder toggle, test notification button) in Settings.
+- Thêm thông báo hệ điều hành vào client Rust `egui` (`apps/desktop`), với bộ lập lịch nhắc nền `tokio` đọc bộ đệm SQLite để thông báo đúng giờ khi thu nhỏ hoặc ngoại tuyến.
+- Nâng cấp `apps/api-rs/src/mail.rs` để hỗ trợ SMTP sản xuất qua STARTTLS/TLS, xác thực bằng tên người dùng/mật khẩu, `SMTP_FROM` tùy chỉnh và thử lại có giới hạn với thời gian chờ tăng theo cấp số nhân, khắc phục lỗi SMTP vĩnh viễn bị thử lại vô hạn.
+- Thêm giao diện chuyển tiếp phía máy chủ cho lời mời và nhắc lịch đủ điều kiện tới kênh thông báo F-Eco khi được cấu hình.
+- Thêm tùy chọn thông báo trong Thiết lập, gồm bật/tắt thông báo hệ điều hành, bật/tắt email nhắc lịch và nút gửi thông báo thử.
 
-## Capabilities
+## Nhóm chức năng
 
-- **Modified:** `tasks-notifications`
+- **Sửa đổi:** `tasks-notifications`
 
-## Impact
+## Tác động
 
-- `apps/desktop`: Rust native OS notification adapter, local `tokio` alarm scheduler reading from SQLite cache, click-to-focus event deep link.
-- `apps/api-rs`: `mail.rs` TLS/Auth SMTP transport & retry cap; `alarms.rs` F-Eco notification hook; settings schema in `docs/api-contract.yaml`.
-- `apps/desktop`: Settings notification controls and permission request prompt.
+- `apps/desktop`: bộ điều hợp thông báo hệ điều hành, lập lịch `tokio` đọc bộ đệm SQLite và liên kết mở sự kiện khi bấm thông báo.
+- `apps/api-rs`: SMTP có TLS/xác thực và giới hạn thử lại trong `mail.rs`, điểm tích hợp F-Eco trong `alarms.rs` và lược đồ thiết lập trong `docs/api-contract.yaml`.
+- `apps/desktop`: điều khiển thông báo trong Thiết lập và lời nhắc xin quyền.
+
+## Truy vết
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 7 (Home — Reminders / Notifications).
+- WBS, sheet «WBS & Gantt»: 7.2 (Home).
+- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Không làm
+
+Không thay đổi quy trình duyệt lời mời hoặc cung cấp hạ tầng gửi thư.

@@ -150,6 +150,7 @@ with subprocess.Popen(sql(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text
     finally:
         lock.stdin.close()
 
+# OpenSpec Scenario (invitations-rsvp): Thành viên đáng tin cậy và tài khoản tự đăng ký
 external = f"invite-{RUN}@example.test"
 invited = owner.request("POST", "/events", event(cal, "Private invitation", guests=[{"email": external}]))
 path = "/events/" + invited["id"]
@@ -160,6 +161,7 @@ reply = {"answer": "yes", "note": "Read the received link"}
 claimant.request("PUT", path + "/rsvp", reply, 404)
 assert not occurrence(claimant, primary)
 link = invite_path(external, invited["title"])
+# OpenSpec Scenario (invitations-rsvp): Tài khoản đăng nhập khác dùng liên kết riêng
 # A different signed-in account may use the bearer link but does not gain in-app access.
 guest.request("PUT", link + "/rsvp", reply)
 guest.request("GET", path, status=404)
@@ -167,6 +169,7 @@ claimant.request("PUT", link + "/rsvp", reply)
 assert claimant.request("GET", path)["title"] == invited["title"]
 assert occurrence(claimant, primary)[0]["answer"] == "yes"
 
+# OpenSpec Scenario (calendar-events): Tìm bằng tiếng Việt không dấu
 searchable = owner.request("POST", "/events", event(
     cal, "Họp giao ban", description=normalize("NFD", "Điều phối"), location="Đà Nẵng",
 ))
@@ -186,6 +189,8 @@ series_cal = calendar(owner, "Series")
 repeat = {"rrule": "FREQ=DAILY;COUNT=5"}
 series = event(series_cal, "Series", repeat=repeat)
 series_path = "/events/" + owner.request("POST", "/events", series)["id"]
+# OpenSpec Scenario (calendar-events): Đổi giờ một lần ngoại lệ
+# OpenSpec Scenario (calendar-events): Tách chuỗi lặp
 keys = [o["instanceKey"] for o in occurrence(owner, series_cal)]
 owner.request("PUT", scoped(series_path, "this", keys[1]), {
     **series, "when": {**series["when"], "start": "2026-03-08T16:00:00Z", "end": "2026-03-08T17:00:00Z"}})
@@ -237,10 +242,12 @@ booking_input = {"start": slots[0]["start"], "name": "Visitor", "email": visitor
 booked = public.request("POST", public_path + "/bookings", booking_input)
 manage = re.search(r"/api/v1(/bookings/[a-f0-9]{64})$", booked["manageUrl"])[1]
 mail_for(visitor, schedule["title"], "REQUEST", 0)
+# OpenSpec Scenario (booking-pages): Hủy khi chủ lịch mất quyền hoặc lịch hẹn bị tắt
 owner.request("PUT", acl, [], 204)
 public.request("POST", public_path + "/bookings", {**booking_input, "start": slots[5]["start"]}, 404)
 public.request("PUT", manage, {"start": slots[5]["start"]}, 404)
 owner.request("PUT", acl, [{"principalType": "user", "principalId": guest_user["id"], "role": "edit"}], 204)
+# OpenSpec Scenario (booking-pages): Chủ lịch sửa hoặc hủy sự kiện liên kết hay xóa lịch
 linked = occurrence(owner, host_cal, **slot_range)[0]
 linked_path = "/events/" + linked["eventId"]
 linked_body = owner.request("GET", linked_path)

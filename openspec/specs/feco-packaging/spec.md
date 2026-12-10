@@ -1,17 +1,17 @@
-# feco-packaging Specification
+# Đặc tả feco-packaging
 
 ## Purpose
 
-Defines the desktop manifest and the packaging script used to prepare VietCalendar for distribution through F-Launcher.
+Manifest desktop và script đóng gói chuẩn bị VietCalendar để phân phối qua F-Launcher.
 
 ## Requirements
 
-### Requirement: F-Eco manifest and PoC packaging
+### Requirement: Manifest F-Eco và đóng gói PoC
 **Đợt:** MVP
 
-VietCalendar SHALL maintain a desktop `f-app.toml` manifest with Windows and macOS entries, required `profile` and `email` scopes, optional `locale` scope and user-facing descriptions. The packaging script SHALL stage the desktop binary, license and icons, and invoke the applicable F-Eco validation and packaging commands when `f-dev` is available.
+VietCalendar SHALL duy trì manifest desktop `f-app.toml` có mục Windows và macOS, quyền `profile` và `email` bắt buộc, quyền `locale` tùy chọn và mô tả cho người dùng. Script đóng gói SHALL chuẩn bị tệp thực thi desktop, giấy phép và biểu tượng, rồi gọi các lệnh kiểm tra và đóng gói F-Eco thích hợp khi có `f-dev`.
 
-#### Scenario: Package a supported desktop target
+#### Scenario: Đóng gói cho nền tảng desktop được hỗ trợ
 
-- **WHEN** the packaging script stages a Windows or macOS target with `f-dev` available
-- **THEN** it stages the desktop binary, license and icons, validates the manifest and invokes `f-dev pack`.
+- **WHEN** script chuẩn bị bản Windows hoặc macOS và có `f-dev`
+- **THEN** script chuẩn bị tệp thực thi desktop, giấy phép và biểu tượng, kiểm tra manifest và gọi `f-dev pack`.

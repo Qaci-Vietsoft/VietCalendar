@@ -1,24 +1,30 @@
 schema: spec-driven
 context: |
-  VietCalendar is a Vietnamese-first local calendar PoC for families, coworkers,
-  resource coordinators, appointment hosts, external guests and administrators.
-  The native Rust + egui desktop client (apps/desktop) uses the Rust Axum API
-  (apps/api-rs), backed by sqlx and PostgreSQL. Local mail is captured by Mailpit.
-  Use Vietnamese labels, Monday-start weeks and the Asia/Ho_Chi_Minh default.
-  Keep civil dates and exclusive all-day ends distinct from timed instants.
-  docs/api-contract.yaml is the API source of truth for /api/v1. In specs,
-  reference paths relative to that prefix and keep schemas in OpenAPI.
-  Compose startup: docker compose up --build -d --wait
-  API: http://localhost:3000. Mailpit: http://localhost:8025.
-  See README.md for development setup and verification commands.
-  Roadmap: see docs/roadmap.md for the F-Eco / VietSoft alignment roadmap, docs/f-eco-alignment.md for the gap analysis, and docs/adr/0001-f-eco-desktop-architecture.md for the desktop architecture decision.
-
+  App: VietCalendar, thuộc bộ VietSoft (Viet Dragon AI 2027). Bản PoC lịch tiếng Việt dành cho cá nhân, nhóm và tổ chức.
+  Stack: Rust, egui/eframe + wgpu trên desktop, SQLite cho bộ đệm ngoại tuyến và F-SDK để đăng nhập F-Eco. API Rust Axum dùng sqlx và PostgreSQL. Mailpit thu thư khi phát triển cục bộ.
+  Dùng tiếng Việt trên giao diện, tuần bắt đầu thứ Hai và múi giờ mặc định Asia/Ho_Chi_Minh.
+  Phân biệt ngày dân sự và ngày kết thúc loại trừ của sự kiện cả ngày với mốc thời gian của sự kiện có giờ.
+  docs/api-contract.yaml là nguồn chuẩn cho /api/v1. Trong đặc tả, ghi đường dẫn tương đối theo tiền tố này và giữ lược đồ trong OpenAPI.
+  Chạy môi trường cục bộ bằng docker compose up --build -d --wait. API ở http://localhost:3000 và Mailpit ở http://localhost:8025.
+  Xem README.md để thiết lập và kiểm tra, docs/roadmap.md và docs/f-eco-alignment.md để biết lộ trình VietSoft / F-Eco.
+  Tuân theo các ADR trong docs/adr/.
+  Quy trình nhóm: docs/quy-trinh/ (knowledge base quy trình VietSoft).
 rules:
   proposal:
-    - Reference affected capabilities under ## Capabilities and affected packages or endpoints under ## Impact.
-    - Keep proposals focused on observable behavior and verification scope.
+    - Ghi tab và dòng VS-FEAT-01, mã nhóm việc WBS
+    - Ghi rõ phần không làm
+    - Ghi nhóm chức năng bị ảnh hưởng ở mục Nhóm chức năng và gói hoặc API bị ảnh hưởng ở mục Tác động
+    - Tập trung vào hành vi quan sát được và phạm vi xác minh
   specs:
-    - Add exactly one "**Đợt:** MVP", "**Đợt:** Beta", or "**Đợt:** GA" line immediately below every requirement heading, including removed requirements.
-    - Use RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
-    - Keep /api/v1 paths relative to that prefix.
-    - Keep schema definitions in docs/api-contract.yaml and preserve Vietnamese UI terminology where applicable.
+    - Nội dung tiếng Việt; giữ từ khóa Requirement, Scenario, SHALL, MUST, GIVEN, WHEN, THEN
+    - Mỗi requirement một hành vi; có scenario cho trường hợp biên và trường hợp lỗi
+    - Giữ tiêu đề delta ADDED Requirements, MODIFIED Requirements và REMOVED Requirements
+    - Thêm đúng một dòng "**Đợt:** MVP", "**Đợt:** Beta" hoặc "**Đợt:** GA" ngay dưới tiêu đề requirement, kể cả requirement bị xóa
+    - Dùng từ khóa RFC 2119 SHALL/MUST và khối Scenario có WHEN và THEN
+    - Ghi đường dẫn tương đối theo tiền tố /api/v1 và giữ lược đồ trong docs/api-contract.yaml
+    - Giữ thuật ngữ giao diện tiếng Việt
+  tasks:
+    - Test theo scenario do agent kiểm thử viết từ spec; tasks không gồm việc sửa các test đó
+    - Có việc viết unit test và test tích hợp cho phần cài đặt
+    - Có việc chạy toàn bộ bộ test (hồi quy) trước khi báo xong
+    - Không việc nào quá 1 ngày

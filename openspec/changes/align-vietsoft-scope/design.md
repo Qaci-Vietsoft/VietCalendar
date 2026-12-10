@@ -1,21 +1,21 @@
-## Context
+## Bối cảnh
 
-VietCalendar already imports a local iCalendar file and supports weekly recurring events. Subscriptions add a calendar whose publisher controls the contents, while timetable imports create events that users own and can edit.
+VietCalendar đã nhập được tệp iCalendar cục bộ và hỗ trợ lặp hằng tuần. Khi đăng ký nguồn lịch, bên phát hành kiểm soát nội dung. Khi nhập thời khóa biểu, người dùng sở hữu và có thể sửa các sự kiện tạo ra.
 
-## Goals / Non-Goals
+## Mục tiêu và giới hạn
 
-- Show externally published calendars with periodic refresh and clear refresh status.
-- Give students and teachers a preview before importing a term's classes.
-- Open meeting links directly from event details using the system URL handler. Conferencing stays in the meeting provider's application.
+- Hiển thị lịch do bên ngoài phát hành, làm mới định kỳ và báo rõ trạng thái làm mới.
+- Cho sinh viên và giáo viên xem trước lớp học trước khi nhập học kỳ.
+- Mở liên kết họp từ chi tiết sự kiện bằng trình xử lý URL của hệ thống. Cuộc họp diễn ra trong ứng dụng của nhà cung cấp.
 
-## Decisions
+## Quyết định
 
-- Store a feed subscription separately from writable calendars. Publish each successful refresh as a snapshot and reuse feed event identities across refreshes so updates and deletions stay consistent.
-- Convert valid pasted or file-based timetable rows into weekly series in the selected calendar timezone. Apply the term bounds to each series and reuse normal event write permissions and recurrence handling.
-- Retrieve class and exam schedules only when the institution's portal is available through CQ1. Reuse the import preview and treat dated exams as individual events.
-- Store the meeting URL with event details so viewers with details access can open it. Accept HTTP and HTTPS meeting URLs across providers. Provider recognition may inform display without gating the join action.
+- Lưu nguồn đăng ký riêng với lịch có thể ghi. Công bố ảnh chụp sau mỗi lần làm mới thành công và dùng lại định danh sự kiện từ nguồn để cập nhật hoặc xóa nhất quán.
+- Chuyển dòng thời khóa biểu hợp lệ được dán hoặc mở từ tệp sang chuỗi lặp hằng tuần theo múi giờ lịch đích. Giới hạn chuỗi theo học kỳ và dùng lại quyền ghi sự kiện cùng xử lý lặp hiện có.
+- Chỉ lấy lịch học và lịch thi khi cổng đào tạo của trường truy cập được qua CQ1. Dùng lại bản xem trước và xử lý kỳ thi có ngày riêng thành từng sự kiện.
+- Lưu URL họp cùng chi tiết sự kiện để người có quyền xem chi tiết mở được. Chấp nhận HTTP và HTTPS. Nhận diện nhà cung cấp có thể dùng để trình bày giao diện mà không hạn chế thao tác tham gia.
 
-## Risks / Trade-offs
+## Rủi ro và đánh đổi
 
-- Feed outages can leave a stale calendar visible. Keep the last successful snapshot and show refresh status.
-- Timetable formats vary by school. Choose the initial supported file format during implementation and document its required columns. Use the preview to surface invalid dates and times.
+- Nguồn lịch gián đoạn có thể khiến dữ liệu hiển thị bị cũ. Giữ ảnh chụp thành công gần nhất và báo trạng thái làm mới.
+- Định dạng thời khóa biểu khác nhau giữa các trường. Chọn định dạng ban đầu khi thực hiện, ghi rõ cột bắt buộc và dùng bản xem trước để báo ngày giờ sai.

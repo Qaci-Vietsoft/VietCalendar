@@ -1,12 +1,12 @@
-# Design: Pluggable Vietnamese NL Quick-Create
+# Thiết kế: Trình cắm tạo nhanh bằng tiếng Việt tự nhiên
 
-## Cross-Suite AI Guardrails
+## Giới hạn AI dùng chung
 
-- **No built-in hosted AI service:** VietCalendar ships no hardcoded vendor API keys and sends zero user text to any remote AI service unless the user explicitly configures their own API key or MCP server.
-- **No third-party code execution:** Provider outputs are parsed strictly as JSON against a static schema (`NlEventDraft`) and validated before populating the `QuickCreate` form. No eval, script execution, or dynamic plugin code loading is permitted.
-- **Human in the loop:** Parsed results always populate the quick-create preview for user review and confirmation before calling `POST /events`.
+- **Dịch vụ AI:** VietCalendar không kèm khóa API nhà cung cấp và chỉ gửi văn bản người dùng tới dịch vụ AI từ xa khi người dùng chủ động cấu hình khóa API hoặc máy chủ MCP riêng.
+- **Đầu ra của trình cắm:** Phân tích đầu ra dưới dạng JSON theo lược đồ tĩnh `NlEventDraft` và xác minh trước khi điền biểu mẫu `QuickCreate`. Cấm eval, chạy script và nạp mã trình cắm động.
+- **Xác nhận của người dùng:** Luôn điền kết quả đã phân tích vào bản xem trước để người dùng xem lại và xác nhận trước khi gọi `POST /events`.
 
-## Provider Resolution Order
+## Thứ tự chọn bộ xử lý
 
-1. User-selected provider in Settings: `local_model` (on-device small model), `user_api_key`, `mcp`, or `rule_only` (deterministic Vietnamese parser).
-2. If the selected model provider is unavailable or times out (>3s), gracefully fall back to the deterministic Vietnamese date/time parser and notify the user.
+1. Dùng bộ xử lý chọn trong Thiết lập: `local_model` (mô hình nhỏ trên máy), `user_api_key`, `mcp` hoặc `rule_only` (bộ phân tích tiếng Việt theo quy tắc).
+2. Nếu mô hình được chọn không khả dụng hoặc quá thời gian chờ (>3 giây), chuyển sang bộ phân tích ngày giờ tiếng Việt theo quy tắc và thông báo cho người dùng.

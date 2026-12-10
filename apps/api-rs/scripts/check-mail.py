@@ -40,11 +40,13 @@ def capture(subject, sequence, method, recipient=None):
 
 
 request("POST", "/auth/login", {"email": "admin@vietcalendar.local", "password": "VietCalendarDemo"})
+# OpenSpec Scenario (invitations-rsvp): Gửi và thay đổi lời mời
 event = {"calendarId": "admin-personal", "title": f"Compose invitation {time.time_ns()}", "kind": "event", "busy": True,
          "guests": [{"email": "external@example.test"}], "resourceIds": [], "reminders": [],
          "when": {"startDate": "2026-03-01", "endDate": "2026-03-02", "timezone": "Asia/Ho_Chi_Minh"}}
 path = "/events/" + request("POST", "/events", event)["id"]
 uid, text = capture(event["title"], 1, "REQUEST")
+# OpenSpec Scenario (invitations-rsvp): Trả lời qua liên kết riêng
 link = re.search(r"/api/v1(/invites/[a-f0-9]{64})", text)[1]
 assert request("PUT", link + "/rsvp", {"answer": "maybe", "note": "From Mailpit"})["answer"] == "maybe"
 assert request("GET", path + "/attendees")[0]["note"] == "From Mailpit"
@@ -54,6 +56,8 @@ assert capture(event["title"], 2, "REQUEST")[0] == uid
 request("DELETE", path + "?scope=all")
 assert capture(event["title"], 3, "CANCEL")[0] == uid
 
+# OpenSpec Scenario (booking-pages): Đọc lịch hẹn đã công bố
+# OpenSpec Scenario (booking-pages): Hai khách cùng đặt
 # Public booking on the seeded schedule: confirmation and cancellation carry the private link.
 now = time.time()
 window = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3600)), time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 21 * 86400))
@@ -68,6 +72,7 @@ request("DELETE", manage)
 assert capture("Tư vấn 30 phút", 1, "CANCEL", visitor)[0] == uid
 assert request("GET", manage)["status"] == "cancelled"
 
+# OpenSpec Scenario (tasks-notifications): Gửi nhắc lịch đến hạn
 # An email reminder becomes due within the alarm loop's 15-second tick and reaches Mailpit once.
 title = f"Compose reminder {time.time_ns()}"
 start = time.time() + 300

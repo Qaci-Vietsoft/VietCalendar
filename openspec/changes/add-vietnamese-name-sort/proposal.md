@@ -1,20 +1,31 @@
-# Change: Sort personal contacts and organization directory by Vietnamese given-name collation
+# Thay đổi: Sắp danh bạ cá nhân và tổ chức theo tên gọi tiếng Việt
 
-## Why
+## Lý do
 
-Currently `GET /contacts` and `GET /directory/people` sort with raw UTF-8 `ORDER BY name`, which groups Vietnamese people by family name (e.g., all "Nguyễn ..." entries together) and misorders Vietnamese diacritics (`Đ` vs `D`, `Â` vs `A`). Wave 1 requires Vietnamese name sorting across personal and organization contacts.
+`GET /contacts` và `GET /directory/people` hiện sắp theo UTF-8 với `ORDER BY name`, gom theo họ (ví dụ các tên «Nguyễn ...») và sai thứ tự chữ tiếng Việt như `Đ` với `D` hoặc `Â` với `A`. Đợt 1 yêu cầu sắp tên tiếng Việt nhất quán ở danh bạ cá nhân và tổ chức.
 
-## What Changes
+## Phạm vi thay đổi
 
-- Implement a deterministic Vietnamese name sort key function (extracting the trailing given name, followed by family and middle names, with Vietnamese alphabetical order for base letters and diacritics).
-- Apply Vietnamese given-name-first sorting consistently to `GET /contacts`, `GET /directory/people`, and client-side contact/guest picker lists in the desktop app.
-- Support accent-insensitive search matching so typing `"An"` or `"Nguyen"` matches `"Nguyễn Văn Ân"` and `"Nguyễn Văn An"`.
+- Tạo khóa sắp xếp ổn định theo tên gọi ở cuối, rồi họ và tên đệm, theo thứ tự chữ cái và dấu tiếng Việt.
+- Sắp theo tên gọi nhất quán trong `GET /contacts`, `GET /directory/people` và danh sách liên hệ/chọn khách trên desktop.
+- Cho tìm kiếm không phân biệt dấu để từ khóa như `"An"` hoặc `"Nguyen"` khớp các tên như `"Nguyễn Văn Ân"` và `"Nguyễn Văn An"`.
 
-## Capabilities
+## Nhóm chức năng
 
-- **Modified:** `contacts-directory`
+- **Sửa đổi:** `contacts-directory`
 
-## Impact
+## Tác động
 
-- `apps/api-rs`: Vietnamese name collation/sort helper and accent-insensitive search in `routes.rs` (contacts and directory queries).
-- `crates/vietcal-core` and `apps/desktop`: shared Vietnamese collation of `(givenName, fullName)` for UI consistency.
+- `apps/api-rs`: sắp thứ tự tên tiếng Việt và tìm không phân biệt dấu trong truy vấn liên hệ và danh bạ ở `routes.rs`.
+- `crates/vietcal-core` và `apps/desktop`: dùng chung thứ tự tiếng Việt của `(givenName, fullName)`.
+
+## Truy vết
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 22 (People / Contacts).
+- WBS, sheet «WBS & Gantt»: 7.7 (People / Contacts).
+- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Không làm
+
+Không đổi trường dữ liệu liên hệ hoặc phân quyền danh bạ.

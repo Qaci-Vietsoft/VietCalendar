@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
-### Requirement: VietMail invitation handoff and reply-back
+### Requirement: Nhận lời mời từ VietMail và gửi phản hồi
 **Đợt:** MVP
 
-VietCalendar SHALL accept `METHOD=REQUEST` `.ics` payloads via `POST /invites/import-ics` (and `vietcalendar://` deep links) from VietMail, route unknown senders through invitation approval, and send a `text/calendar; method=REPLY` message back to the organizer when the user responds Yes, No, or Maybe.
+VietCalendar SHALL nhận dữ liệu `.ics` `METHOD=REQUEST` từ VietMail qua `POST /invites/import-ics` (và liên kết sâu `vietcalendar://`), đưa người gửi chưa biết qua luồng duyệt lời mời và gửi thư `text/calendar; method=REPLY` tới người tổ chức khi người dùng phản hồi Có, Không hoặc Có thể.
 
-#### Scenario: Add invite from VietMail and send RSVP back
+#### Scenario: Thêm lời mời từ VietMail và gửi RSVP
 
-- **WHEN** VietMail hands a `METHOD=REQUEST` `.ics` invitation to `POST /invites/import-ics` and the recipient responds Yes
-- **THEN** VietCalendar adds the event to the recipient's calendar and queues a `METHOD=REPLY` `.ics` message to the organizer's email.
+- **WHEN** VietMail chuyển lời mời `.ics` `METHOD=REQUEST` tới `POST /invites/import-ics` và người nhận trả lời Có
+- **THEN** VietCalendar thêm sự kiện vào lịch người nhận và đặt thư `.ics` `METHOD=REPLY` gửi đến email người tổ chức vào hàng đợi.

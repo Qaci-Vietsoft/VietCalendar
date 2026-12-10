@@ -12,6 +12,7 @@ fn test_app() -> VietCalendarApp {
     )
 }
 
+// OpenSpec Scenario (calendar-events): Điều hướng lịch
 #[test]
 fn view_switching_via_dropdown_and_shortcuts() {
     let mut harness = Harness::builder()
@@ -71,6 +72,7 @@ fn theme_toggle_via_settings_menu() {
     assert_eq!(harness.state().theme_mode, ThemeMode::Light);
 }
 
+// OpenSpec Scenario (lunar-holidays): Chuyển mức hiển thị ngày âm
 #[test]
 fn lunar_label_toggle_via_button_and_l_shortcut() {
     let mut harness = Harness::builder()
@@ -337,6 +339,7 @@ fn guest_autocomplete_vietnamese_no_diacritics_and_save() {
     assert!(harness.query_by_label("Trần Thu Hà").is_some());
 }
 
+// OpenSpec Scenario (invitations-rsvp): Áp dụng giờ được đề xuất
 #[test]
 fn rsvp_propose_time_organizer_view_and_invitation_list() {
     let mut harness = Harness::builder()
@@ -382,6 +385,7 @@ fn rsvp_propose_time_organizer_view_and_invitation_list() {
     );
 }
 
+// OpenSpec Scenario (availability): So sánh quyền xem chi tiết, rảnh/bận và không có quyền
 #[test]
 fn tim_nguoi_overlay_details_and_busy() {
     let mut harness = Harness::builder()
@@ -415,6 +419,7 @@ fn tim_nguoi_overlay_details_and_busy() {
     assert_eq!(harness.state().followed_people.len(), 1);
 }
 
+// OpenSpec Scenario (resources-rooms): Đặt trùng và đặt liền kề
 #[test]
 fn room_picker_shows_conflict_when_overlapping() {
     let mut harness = Harness::builder()
@@ -457,6 +462,7 @@ fn room_picker_shows_conflict_when_overlapping() {
     );
 }
 
+// OpenSpec Scenario (calendar-events): Xuất rồi nhập sự kiện được hỗ trợ
 #[test]
 fn ics_export_and_import_round_trip() {
     let temp_dir = std::env::temp_dir();
@@ -522,6 +528,7 @@ fn notification_click_focuses_target_event_popover() {
     assert!(harness.query_by_label("Bạn tham gia?").is_some());
 }
 
+// OpenSpec Scenario (egui-desktop-client): Khôi phục phiên bản cục bộ trước đó
 #[test]
 fn history_viewer_and_restore_reverts_event_title() {
     let mut harness = Harness::builder()

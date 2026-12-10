@@ -1,42 +1,42 @@
-# resources-rooms Specification
+# Đặc tả resources-rooms
 
 ## Purpose
 
-Owns organization room and equipment discovery, exclusive reservation enforcement and projected resource calendar views. Excludes personal calendars and public appointment booking schedules.
+Tra cứu phòng và thiết bị trong tổ chức, áp dụng đặt chỗ độc quyền và chiếu lịch tài nguyên. Lịch cá nhân và lịch đặt hẹn công khai thuộc phạm vi khác.
 
 ## Requirements
 
-### Requirement: Resource discovery
+### Requirement: Tra cứu tài nguyên
 **Đợt:** Beta
 
-The resource picker SHALL list rooms and equipment from `/resources`, with floor, capacity and equipment filters and a way to show their calendars.
+Bộ chọn tài nguyên SHALL liệt kê phòng và thiết bị từ `/resources`, cho lọc theo tầng, sức chứa, thiết bị và cho xem lịch của chúng.
 
-#### Scenario: Narrow the resource list
+#### Scenario: Thu hẹp danh sách tài nguyên
 
-- **WHEN** a meeting organizer applies floor, capacity or equipment filters
-- **THEN** the picker displays matching resources for selection.
+- **WHEN** người tổ chức họp lọc theo tầng, sức chứa hoặc thiết bị
+- **THEN** bộ chọn hiển thị các tài nguyên phù hợp.
 
-### Requirement: Exclusive reservations
+### Requirement: Đặt tài nguyên độc quyền
 **Đợt:** Beta
 
-Event writes SHALL enforce exclusive reservations for rooms and equipment over half-open `[start, end)` intervals (permitting back-to-back bookings), SHALL reject recurring resource reservations whose occurrences extend beyond 366 days from the first occurrence (`422`), and SHALL project reservations onto the resource calendar while masking projected events as `Bận` (and excluding them from text search) when the viewer lacks `details` access to the source calendar.
+Thao tác ghi sự kiện SHALL áp dụng đặt độc quyền phòng và thiết bị trên khoảng nửa mở `[start, end)` (cho phép đặt liền kề), SHALL từ chối đặt tài nguyên lặp có lần diễn ra cách lần đầu quá 366 ngày (`422`) và SHALL chiếu lượt đặt lên lịch tài nguyên, che thành «Bận» và bỏ khỏi tìm kiếm văn bản khi người xem thiếu quyền `details` trên lịch nguồn.
 
-#### Scenario: Competing vs. adjacent reservations
+#### Scenario: Đặt trùng và đặt liền kề
 
-- **WHEN** two writes attempt to reserve the same resource for overlapping times
-- **THEN** one succeeds and the other reports a conflict, whereas a reservation starting exactly when another ends is permitted.
+- **WHEN** hai thao tác ghi cố đặt cùng tài nguyên vào thời gian chồng nhau
+- **THEN** một thao tác thành công và thao tác kia báo xung đột, còn lượt bắt đầu đúng lúc lượt trước kết thúc được phép.
 
-#### Scenario: Reject long recurring resource series
+#### Scenario: Từ chối chuỗi đặt tài nguyên quá dài
 
-- **WHEN** a user saves a recurring event reserving a resource with occurrences more than 366 days after the first occurrence
-- **THEN** the API rejects the write with `422` (`Resource series must end within 366 days`).
+- **WHEN** người dùng lưu sự kiện lặp đặt tài nguyên với lần diễn ra cách lần đầu quá 366 ngày
+- **THEN** API từ chối ghi với `422` (`Resource series must end within 366 days`).
 
-#### Scenario: Failed recurring edit
+#### Scenario: Chỉnh sửa lần lặp thất bại
 
-- **WHEN** an edited occurrence conflicts with a resource reservation
-- **THEN** previous reservations are retained.
+- **WHEN** lần diễn ra được chỉnh sửa xung đột với một lượt đặt tài nguyên
+- **THEN** các lượt đặt trước đó được giữ.
 
-#### Scenario: Projected resource calendar privacy
+#### Scenario: Quyền riêng tư trên lịch tài nguyên
 
-- **WHEN** a viewer opens a resource calendar containing a reservation from a source calendar where the viewer lacks `details` access
-- **THEN** the projected interval renders as `Bận` and is excluded from `/occurrences?search=...`.
+- **WHEN** người xem mở lịch tài nguyên có lượt đặt từ lịch nguồn mà người xem thiếu quyền `details`
+- **THEN** khoảng được chiếu hiển thị là «Bận» và bị bỏ khỏi `/occurrences?search=...`.

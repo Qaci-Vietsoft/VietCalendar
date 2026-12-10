@@ -1,14 +1,14 @@
-## 1. Can Chi and 2026–2030 lunar verification
+## 1. Can Chi và đối chiếu âm lịch 2026–2030
 
-- [ ] 1.1 Implement Can Chi (year, month, day) in `crates/vietcal-core/src/lunar.rs` and expose `canChiYear`, `canChiMonth`, `canChiDay` in `/almanac`.
-- [ ] 1.2 Add a deterministic 2026–2030 UTC+7 Vietnamese lunar reference fixture covering every month start, leap month, Tết, and Can Chi check, verified by `cargo test`.
+- [ ] 1.1 Tính Can Chi cho năm, tháng và ngày trong `crates/vietcal-core/src/lunar.rs`, trả `canChiYear`, `canChiMonth`, `canChiDay` qua `/almanac`.
+- [ ] 1.2 Thêm dữ liệu đối chiếu âm lịch Việt Nam UTC+7 2026–2030 cố định cho mọi đầu tháng, tháng nhuận, Tết và Can Chi, kiểm bằng `cargo test`.
 
-## 2. Short-month lunar recurrence rule
+## 2. Quy tắc lặp trong tháng âm thiếu
 
-- [ ] 2.1 Add optional `shortMonth` (`clamp_last_day` | `skip`, default `skip` for backward compatibility, `clamp_last_day` default for birthdays) to `LunarRule` in `docs/api-contract.yaml` and `apps/api-rs/src/time.rs`.
-- [ ] 2.2 Add tests verifying lunar day 30 in 29-day months under both `clamp_last_day` and `skip`.
+- [ ] 2.1 Thêm `shortMonth` tùy chọn (`clamp_last_day` | `skip`, mặc định `skip` để tương thích ngược, mặc định `clamp_last_day` cho sinh nhật) vào `LunarRule` trong `docs/api-contract.yaml` và `apps/api-rs/src/time.rs`.
+- [ ] 2.2 Kiểm thử ngày 30 âm trong tháng 29 ngày cho cả `clamp_last_day` và `skip`.
 
-## 3. Solar and lunar birthdays
+## 3. Sinh nhật dương và âm lịch
 
-- [ ] 3.1 Add migration adding `birthday_month`, `birthday_day`, `birthday_year` (optional), `birthday_calendar` (`solar`/`lunar`), and `birthday_leap_month` to `contact`.
-- [ ] 3.2 Project contact birthdays into a toggleable "Sinh nhật" calendar overlay in `/occurrences` and add birthday inputs in desktop contacts and Can Chi labels in calendar views.
+- [ ] 3.1 Thêm migration cho `birthday_month`, `birthday_day`, `birthday_year` (tùy chọn), `birthday_calendar` (`solar`/`lunar`) và `birthday_leap_month` trong `contact`.
+- [ ] 3.2 Hiển thị lớp «Sinh nhật» có thể bật/tắt trong `/occurrences`, thêm trường sinh nhật trên desktop và nhãn Can Chi ở chế độ xem lịch.

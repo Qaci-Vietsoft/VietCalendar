@@ -1,16 +1,16 @@
 ## ADDED Requirements
 
-### Requirement: Vietnamese name sorting and accent-insensitive search
+### Requirement: Sắp xếp tên tiếng Việt và tìm kiếm không dấu
 **Đợt:** MVP
 
-Personal contacts (`GET /contacts`) and organization directory listings (`GET /directory/people`) SHALL sort people primarily by Vietnamese given name (last whitespace-delimited token) and secondarily by full name using Vietnamese alphabetical collation (`A < Ă < Â`, `D < Đ`, `E < Ê`, `O < Ô < Ơ`, `U < Ư`), and SHALL support accent-insensitive search queries.
+Danh bạ cá nhân (`GET /contacts`) và danh bạ tổ chức (`GET /directory/people`) SHALL sắp theo tên gọi tiếng Việt (từ cuối phân tách bằng khoảng trắng) trước, họ tên đầy đủ sau theo thứ tự chữ cái tiếng Việt (`A < Ă < Â`, `D < Đ`, `E < Ê`, `O < Ô < Ơ`, `U < Ư`), và SHALL hỗ trợ tìm kiếm không phân biệt dấu.
 
-#### Scenario: Sort by Vietnamese given name and diacritics
+#### Scenario: Sắp theo tên gọi và dấu tiếng Việt
 
-- **WHEN** a contact list contains `Nguyễn Minh Bình`, `Trần Văn An`, and `Phạm Thành Đạt`
-- **THEN** `GET /contacts` returns them in the order `Trần Văn An`, `Nguyễn Minh Bình`, `Phạm Thành Đạt`.
+- **WHEN** danh bạ có `Nguyễn Minh Bình`, `Trần Văn An` và `Phạm Thành Đạt`
+- **THEN** `GET /contacts` trả theo thứ tự `Trần Văn An`, `Nguyễn Minh Bình`, `Phạm Thành Đạt`.
 
-#### Scenario: Accent-insensitive contact search
+#### Scenario: Tìm danh bạ không phân biệt dấu
 
-- **WHEN** a user searches contacts with query `dat`
-- **THEN** `Phạm Thành Đạt` is included in the results.
+- **WHEN** người dùng tìm danh bạ với từ khóa `dat`
+- **THEN** kết quả có `Phạm Thành Đạt`.

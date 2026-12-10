@@ -1,23 +1,34 @@
-# Change: Add Can Chi almanac labels, solar/lunar birthdays, short-month rules, and 2026–2030 lunar verification
+# Thay đổi: Bổ sung Can Chi, sinh nhật dương và âm lịch, quy tắc tháng thiếu và xác minh âm lịch 2026–2030
 
-## Why
+## Lý do
 
-Wave 1 requires full Vietnamese traditional calendar fidelity: Can Chi (Thiên Can / Địa Chi) labels, 100% verified UTC+7 lunar accuracy on the 2026–2030 reference set, explicit short-month and leap-month lunar recurrence rules, and built-in solar and lunar birthdays.
+Đợt 1 yêu cầu lịch truyền thống Việt Nam đầy đủ: nhãn Can Chi (Thiên Can/Địa Chi), độ chính xác âm lịch UTC+7 đạt 100% trên bộ đối chiếu 2026–2030, quy tắc lặp rõ ràng cho tháng thiếu và tháng nhuận, và sinh nhật dương hoặc âm lịch tích hợp.
 
-## What Changes
+## Phạm vi thay đổi
 
-- Add Can Chi calculation (Thiên Can + Địa Chi for lunar year, lunar month, and civil day) to both `crates/vietcal-core/src/lunar.rs`, exposed in `/almanac`.
-- Add an explicit `shortMonth` policy (`clamp_last_day` | `skip`) to lunar recurrence rules (e.g., day 30 in a 29-day lunar month resolves to day 29 when `clamp_last_day` is selected, matching Vietnamese lunar birthday/anniversary practice).
-- Add a 2026–2030 Vietnamese UTC+7 lunar reference verification test suite (new moons, leap months, Tết, solar terms, and Can Chi) executed in Rust CI.
-- Add optional solar or lunar birthday fields (`birthday`, `birthdayCalendar: 'solar' | 'lunar'`, `birthdayLeapMonth`) on personal contacts and project them into a toggleable read-only "Sinh nhật" calendar overlay with optional reminders.
+- Tính Can Chi (Thiên Can + Địa Chi cho năm âm, tháng âm và ngày dân sự) tại `crates/vietcal-core/src/lunar.rs` và trả qua `/almanac`.
+- Thêm chính sách `shortMonth` (`clamp_last_day` hoặc `skip`) cho lặp âm lịch. Chọn `clamp_last_day` chuyển ngày 30 sang ngày 29 trong tháng thiếu theo thông lệ sinh nhật và ngày giỗ âm lịch.
+- Chạy bộ kiểm thử đối chiếu âm lịch Việt Nam UTC+7 giai đoạn 2026–2030 (ngày sóc, tháng nhuận, Tết, tiết khí và Can Chi) trong CI Rust.
+- Thêm sinh nhật dương hoặc âm lịch tùy chọn (`birthday`, `birthdayCalendar: 'solar' | 'lunar'`, `birthdayLeapMonth`) vào danh bạ cá nhân và hiển thị trong lớp «Sinh nhật» chỉ đọc, có thể bật/tắt và có nhắc lịch tùy chọn.
 
-## Capabilities
+## Nhóm chức năng
 
-- **Modified:** `lunar-holidays`, `contacts-directory`
+- **Sửa đổi:** `lunar-holidays`, `contacts-directory`
 
-## Impact
+## Tác động
 
-- `apps/api-rs`: `lunar.rs` (Can Chi + 2026–2030 reference tests), `time.rs` (`shortMonth` lunar recurrence rule), migration adding birthday fields to `contact`, birthday overlay projection.
-- `crates/vietcal-core`: Can Chi and 2026–2030 UTC+7 reference tests.
-- `docs/api-contract.yaml`: almanac Can Chi fields, `LunarRule.shortMonth`, contact birthday fields.
-- `apps/desktop`: Can Chi display in day header/almanac tooltip, contact birthday editor, and "Sinh nhật" toggle in sidebar.
+- `apps/api-rs`: `lunar.rs` (Can Chi và kiểm thử đối chiếu 2026–2030), `time.rs` (quy tắc `shortMonth`), migration thêm sinh nhật cho `contact` và lớp sinh nhật.
+- `crates/vietcal-core`: Can Chi và kiểm thử tham chiếu UTC+7 2026–2030.
+- `docs/api-contract.yaml`: trường Can Chi, `LunarRule.shortMonth` và trường sinh nhật.
+- `apps/desktop`: Can Chi ở đầu ngày/chú thích lịch âm, sửa sinh nhật và nút bật/tắt «Sinh nhật» ở thanh bên.
+
+## Truy vết
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 9 (Âm lịch) và 21 (Google — Birthdays).
+- WBS, sheet «WBS & Gantt»: 7.3 (Âm lịch) và 7.6 (Google).
+- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Không làm
+
+Quản lý công việc (Tasks thuộc VietNotion) và nguồn ngày lễ ký số (change riêng).

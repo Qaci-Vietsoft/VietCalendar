@@ -1,22 +1,33 @@
-# Change: Load yearly Vietnamese holidays and make-up days from a digitally-signed source
+# Thay đổi: Nạp ngày lễ và ngày làm bù Việt Nam từ nguồn ký số hằng năm
 
-## Why
+## Lý do
 
-Vietnamese statutory holidays, compensatory days off, and make-up working Saturdays (including multi-day Tết schedules such as Tết 2027) change every year by government decree. Hardcoding fixed labels or requiring manual admin entry per organization is error-prone and unauthenticated. Wave 1 requires consuming a digitally-signed yearly holiday bundle.
+Ngày nghỉ lễ, nghỉ bù và thứ Bảy làm bù theo quy định Việt Nam (gồm kỳ Tết nhiều ngày như Tết 2027) thay đổi theo văn bản hằng năm. Ghi cứng nhãn hoặc nhập thủ công theo tổ chức dễ sai và thiếu xác thực. Đợt 1 yêu cầu dùng gói ngày lễ hằng năm có chữ ký số.
 
-## What Changes
+## Phạm vi thay đổi
 
-- Define a versioned Vietnamese holiday and make-up day JSON bundle schema (covering fixed holidays, multi-day Tết periods including Tết 2027, compensatory days off, and make-up working days) signed with an Ed25519 detached signature.
-- Embed a trusted public key and a verified baseline signed bundle (covering 2026–2027) in the repository for offline use, and allow the server (and desktop cache) to refresh newer signed bundles from a configured HTTPS URL.
-- Verify the Ed25519 signature and monotonic `version` / `publishedAt` before activating any fetched bundle; reject tampered, expired, or unsigned payloads without overwriting the last valid bundle.
-- Merge verified bundle entries into `/almanac` and availability/working-day calculations while preserving organization-specific `day_adjustment` overrides on top.
+- Định nghĩa lược đồ gói JSON có phiên bản cho ngày lễ cố định, kỳ Tết nhiều ngày gồm Tết 2027, nghỉ bù và làm bù, với chữ ký rời Ed25519.
+- Nhúng khóa công khai tin cậy và gói nền 2026–2027 đã xác minh để dùng ngoại tuyến. Máy chủ và bộ đệm desktop có thể cập nhật gói ký mới từ URL HTTPS đã cấu hình.
+- Xác minh chữ ký Ed25519 và `version`/`publishedAt` không giảm trước khi kích hoạt. Từ chối dữ liệu bị sửa, hết hạn hoặc thiếu chữ ký, đồng thời giữ gói hợp lệ gần nhất.
+- Hợp nhất mục đã xác minh vào `/almanac` và phép tính rảnh/bận, ngày làm việc, với ưu tiên cho `day_adjustment` theo tổ chức.
 
-## Capabilities
+## Nhóm chức năng
 
-- **Modified:** `lunar-holidays`
+- **Sửa đổi:** `lunar-holidays`
 
-## Impact
+## Tác động
 
-- `apps/api-rs`: Ed25519 signature verifier (`ed25519-dalek`), signed holiday bundle loader/refresher, merge logic in `lunar.rs` and `availability.rs`.
-- `crates/vietcal-core`: bundled verified 2026–2027 holiday data for client/offline almanac display.
-- `docs/api-contract.yaml`: holiday bundle metadata endpoint (`GET /holidays/status`) and adjustment source indicator (`official_signed` vs `org_override`).
+- `apps/api-rs`: xác minh chữ ký (`ed25519-dalek`), nạp và làm mới gói ngày lễ, hợp nhất trong `lunar.rs` và `availability.rs`.
+- `crates/vietcal-core`: dữ liệu ngày lễ 2026–2027 đã xác minh để hiển thị lịch âm ở client và ngoại tuyến.
+- `docs/api-contract.yaml`: API thông tin gói (`GET /holidays/status`) và nguồn điều chỉnh (`official_signed` hoặc `org_override`).
+
+## Truy vết
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 10 (Home — Holidays).
+- WBS, sheet «WBS & Gantt»: 7.2 (Home).
+- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Không làm
+
+Không thay thế quyền ghi đè của tổ chức hay bổ sung đồng bộ lịch hai chiều.

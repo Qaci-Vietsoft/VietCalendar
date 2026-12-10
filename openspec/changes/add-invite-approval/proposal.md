@@ -1,22 +1,33 @@
-# Change: Hold invitations from unknown senders for explicit approval
+# Thay đổi: Giữ lời mời từ người lạ để người nhận duyệt
 
-## Why
+## Lý do
 
-Calendar spam occurs when unsolicited invitations from strangers automatically appear on a user's calendar grid or block free/busy time. Wave 1 requires that invitations from unknown senders be held in an approval queue until the recipient explicitly accepts or trusts the sender.
+Spam lịch xảy ra khi lời mời không mong muốn từ người lạ tự hiện trên lịch hoặc chặn giờ rảnh. Đợt 1 yêu cầu giữ các lời mời đó trong hàng đợi đến khi người nhận duyệt hoặc tin cậy người gửi.
 
-## What Changes
+## Phạm vi thay đổi
 
-- Classify incoming invitations by sender trust: known senders (same organization, user's personal contacts, or previously approved senders) auto-appear on the calendar; unknown senders are marked `approval_status = 'pending'`.
-- Exclude `pending` and `rejected` invitations from the calendar grid, free/busy calculations, and reminders until approved.
-- Add API endpoints (`GET /invitations/pending`, `POST /invitations/{id}/approve`, `POST /invitations/{id}/reject`) with an optional "Luôn tin cậy người gửi này" (`trustSender`) flag that adds the sender to the recipient's trusted list.
-- Add a pending-invitations banner and review drawer in `apps/desktop`.
+- Phân loại theo độ tin cậy: người cùng tổ chức, trong danh bạ cá nhân hoặc từng được duyệt tự xuất hiện trên lịch. Người chưa biết được đánh dấu `approval_status = 'pending'`.
+- Bỏ lời mời `pending` và `rejected` khỏi lưới lịch, giờ rảnh/bận và nhắc lịch cho đến khi được duyệt.
+- Thêm `GET /invitations/pending`, `POST /invitations/{id}/approve` và `POST /invitations/{id}/reject`. Cờ tùy chọn «Luôn tin cậy người gửi này» (`trustSender`) thêm người gửi vào danh sách tin cậy của người nhận.
+- Thêm thông báo và ngăn duyệt lời mời chờ xử lý trong `apps/desktop`.
 
-## Capabilities
+## Nhóm chức năng
 
-- **Modified:** `invitations-rsvp`
+- **Sửa đổi:** `invitations-rsvp`
 
-## Impact
+## Tác động
 
-- `apps/api-rs`: migration adding `attendee.approval_status` (`trusted`/`pending`/`approved`/`rejected`) and `trusted_sender` table; filtering in `events.rs`, `availability.rs`, `alarms.rs`; new routes in `invitations.rs`.
-- `docs/api-contract.yaml`: pending invitation list and approve/reject endpoints.
-- `apps/desktop`: pending-invite badge and approval panel.
+- `apps/api-rs`: migration thêm `attendee.approval_status` (`trusted`/`pending`/`approved`/`rejected`) và bảng `trusted_sender`, bộ lọc trong `events.rs`, `availability.rs`, `alarms.rs`, và route mới trong `invitations.rs`.
+- `docs/api-contract.yaml`: danh sách lời mời chờ và API duyệt/từ chối.
+- `apps/desktop`: chỉ báo lời mời chờ và bảng duyệt.
+
+## Truy vết
+
+- App: VietCalendar.
+- VS-FEAT-01, tab [VietCalendar](https://drive.google.com/uc?export=download&id=1QKm-8-n4K8o38LI1dzFAY5KYYl3Nr3Cw). Dòng 15 (Lời mời — lời mời từ người lạ).
+- WBS, sheet «WBS & Gantt»: 7.4 (Lời mời).
+- Kiến trúc liên quan: [ADR desktop](../../../docs/adr/0002-egui-desktop-client.md).
+
+## Không làm
+
+Không triển khai cầu nối VietMail hay bộ lọc spam cho email.

@@ -1,10 +1,10 @@
-## 1. VietMail invite ingestion and reply-back (`apps/api-rs`, `apps/desktop`)
+## 1. Nhận lời mời VietMail và gửi phản hồi (`apps/api-rs`, `apps/desktop`)
 
-- [ ] 1.1 Add `POST /invites/import-ics` to `docs/api-contract.yaml` and implement it in `apps/api-rs` to ingest a `METHOD=REQUEST` `.ics` payload from VietMail (routing unknown senders through the approval queue).
-- [ ] 1.2 Emit `text/calendar; method=REPLY` emails back to the organizer when a user responds Yes/No/Maybe to a mail-originated invitation.
-- [ ] 1.3 Register `vietcalendar://` deep-link handling in `apps/desktop` so "Thêm vào VietCalendar" in VietMail opens the invitation directly.
+- [ ] 1.1 Thêm `POST /invites/import-ics` vào `docs/api-contract.yaml` và hiện thực trong `apps/api-rs` để nhận `.ics` `METHOD=REQUEST` từ VietMail, chuyển người gửi chưa biết vào hàng đợi duyệt.
+- [ ] 1.2 Gửi thư `text/calendar; method=REPLY` về người tổ chức khi người dùng trả lời Có/Không/Có thể cho lời mời nhận qua email.
+- [ ] 1.3 Đăng ký xử lý liên kết sâu `vietcalendar://` trong `apps/desktop` để «Thêm vào VietCalendar» trong VietMail mở thẳng lời mời.
 
-## 2. Google/Outlook .ics compatibility (`apps/api-rs`)
+## 2. Tương thích .ics của Google/Outlook (`apps/api-rs`)
 
-- [ ] 2.1 Add Windows-to-IANA timezone alias mapping (CLDR subset including `SE Asia Standard Time`, `UTC`, `Pacific Standard Time`, `Eastern Standard Time`, etc.) to `apps/api-rs/src/ics.rs`.
-- [ ] 2.2 Add fixture tests importing and re-exporting recurring events with exceptions from Google Calendar and Outlook `.ics` samples.
+- [ ] 2.1 Ánh xạ bí danh múi giờ Windows sang IANA (tập con CLDR, gồm `SE Asia Standard Time`, `UTC`, `Pacific Standard Time`, `Eastern Standard Time`, v.v.) trong `apps/api-rs/src/ics.rs`.
+- [ ] 2.2 Thêm kiểm thử dùng mẫu `.ics` Google Calendar và Outlook để nhập rồi xuất lại sự kiện lặp có ngoại lệ.

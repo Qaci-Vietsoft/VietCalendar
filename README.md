@@ -26,8 +26,10 @@ _VietCalendar is a PoC native Rust + `egui` desktop calendar for the F-Eco / Vie
 
 ## Trạng thái dự án
 
-- **Đặc tả:** Hoàn thành theo chuẩn OpenSpec với **12 nhóm chức năng**, **35 yêu cầu** và **53 kịch bản** (`openspec/specs/`): sự kiện và lặp lại, lịch âm và ngày lễ Việt Nam, mời họp và RSVP, tìm giờ rảnh, chia sẻ lịch, phòng và thiết bị, API đặt lịch hẹn, danh bạ, nhắc lịch, đăng nhập, ứng dụng desktop egui và đóng gói F-Eco. Mỗi yêu cầu có nhãn Đợt MVP, Beta hoặc GA.
-- **Phát triển:** Hoàn thành bản PoC: app desktop Rust + egui cho Windows, macOS và Linux, chạy được khi mất mạng và tự đồng bộ lại; máy chủ Rust Axum + PostgreSQL; đăng nhập bằng tài khoản F-Eco, cài và mở qua F-Launcher. Bộ test Rust mặc định chạy **56 bài test** (logic lịch âm, RRULE, `.ics`, API, client desktop, giao diện). CI trên GitHub kiểm tra định dạng, clippy, test, build, OpenSpec, OpenAPI và các luồng API qua Docker Compose. CI đang xanh.
+> Repo theo [quy trình phát triển VietSoft ECO-QT-01 v1.3](docs/quy-trinh/README.md).
+
+- **Đặc tả:** Đặc tả hiện hành bằng tiếng Việt trên OpenSpec **2.3.0**, gồm **12 nhóm chức năng**, **35 yêu cầu** và **53 kịch bản** (`openspec/specs/`): sự kiện và lặp lại, lịch âm và ngày lễ Việt Nam, mời họp và RSVP, tìm giờ rảnh, chia sẻ lịch, phòng và thiết bị, API đặt lịch hẹn, danh bạ, nhắc lịch, đăng nhập, ứng dụng desktop egui và đóng gói F-Eco. Mỗi yêu cầu có nhãn Đợt MVP, Beta hoặc GA.
+- **Phát triển:** Hoàn thành bản PoC: app desktop Rust + egui cho Windows, macOS và Linux, chạy được khi mất mạng và tự đồng bộ lại; máy chủ Rust Axum + PostgreSQL; đăng nhập bằng tài khoản F-Eco, cài và mở qua F-Launcher. Bộ test Rust mặc định chạy **56 bài test** (logic lịch âm, RRULE, `.ics`, API, client desktop, giao diện). GitHub Actions kiểm tra và build trên Linux, Windows và macOS, đồng thời xác minh OpenSpec, OpenAPI và các luồng API qua Docker Compose trên Linux.
 - **Tiếp theo:** Lên kế hoạch MVP cùng F-Eco/VietSoft, trong đó đã có nhập tệp `.ics`. Đề xuất [phạm vi lịch và họp](openspec/changes/align-vietsoft-scope/proposal.md) gồm đăng ký lịch qua feed `.ics`, dán hoặc nhập thời khóa biểu từ tệp và dán link họp vào sự kiện (MVP). Lấy lịch học và lịch thi từ cổng đào tạo thuộc Beta, phụ thuộc CQ1. Các đề xuất khác đang chờ trong `openspec/changes/` gồm Can Chi và sinh nhật âm lịch, gói ngày lễ có ký số, sắp xếp tên tiếng Việt, duyệt lời mời từ người lạ, cầu nối VietMail, thông báo thiết bị và tạo sự kiện bằng tiếng Việt tự nhiên.
 
 ## Tính năng chính
@@ -114,7 +116,7 @@ cargo build --workspace --locked
 - Test tích hợp F-Eco của API (`apps/api-rs`) với PostgreSQL sử dụng `VIETCAL_TEST_DATABASE_URL`.
 - Test E2E của desktop (`tests/client_tests.rs`, `--ignored`) sử dụng `VIETCALENDAR_E2E_URL` trỏ tới một stack Compose tách biệt.
 
-Kiểm tra OpenAPI và OpenSpec (yêu cầu Node.js 22 và npm):
+Kiểm tra OpenAPI và OpenSpec **2.3.0** (yêu cầu Node.js 22 và npm):
 
 ```sh
 npm ci
@@ -131,7 +133,11 @@ python3 apps/api-rs/scripts/check-mail.py
 python3 apps/api-rs/scripts/check-review.py
 ```
 
-CI trong [.github/workflows/ci.yml](.github/workflows/ci.yml) dùng runner do GitHub cung cấp. Các job Linux chạy trên `ubuntu-latest`. Job `desktop-windows` chạy trên `windows-latest` khi push vào `main` hoặc khi PR có nhãn `full-ci`. Job `ci-ok` tổng hợp kết quả kiểm tra.
+CI trong [.github/workflows/ci.yml](.github/workflows/ci.yml) dùng runner GitHub-hosted. Các job desktop chạy trên `ubuntu-latest`, `windows-latest` và `macos-latest` khi PR đổi mã desktop hay thư viện dùng chung, khi PR có nhãn `full-ci`, khi push vào `main`, theo lịch chạy đêm hoặc khi chạy thủ công. Job `ci-ok` tổng hợp kết quả kiểm tra.
+
+Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in bảng `cargo llvm-cov` trong log và phần tóm tắt của GitHub Actions. Mốc ban đầu là **69,18% độ phủ dòng** (11.074/16.007 dòng đo được, bỏ qua mã vendor và tệp test riêng). Tiêu chí VietSoft cho mã mới là **≥ 70%**. CI hiện báo cáo độ phủ toàn workspace và chưa chặn PR theo ngưỡng này.
+
+[Bảng truy vết kiểm thử](docs/truy-vet-kiem-thu.md) dẫn tới các test hiện có và ghi phần còn thiếu theo từng kịch bản. CI build và chạy bộ test tự động trên Windows/macOS. Cài mới gói phát hành, chạy ứng dụng qua F-Launcher và xác minh độc lập trên bản build vẫn là các bước riêng trước khi nộp bản phát hành.
 
 ## Cấu trúc repo
 
