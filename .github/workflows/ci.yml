@@ -92,8 +92,7 @@ jobs:
       - run: cargo +1.95 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.95 test --locked
         env:
-          VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
-
+    
   desktop:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
@@ -170,12 +169,13 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.95'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
-      VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.95 --profile minimal --component llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: Report Rust workspace line coverage
+        env:
+          VIETCAL_TEST_DATABASE_URL: postgresql://vietcalendar:vietcalendar@127.0.0.1:${{ job.services.postgres.ports[5432] }}/vietcalendar
         run: |
           set -o pipefail
           cargo +1.95 llvm-cov --workspace --locked --ignore-filename-regex '(vendor/|/tests/|sso_tests\.rs$)' | tee coverage.txt
