@@ -160,6 +160,10 @@ impl OfflineStore {
                 calendar_id TEXT NOT NULL,
                 json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS reminder_occurrences (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                json TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS events (
                 id TEXT PRIMARY KEY,
                 json TEXT NOT NULL
@@ -266,6 +270,31 @@ impl OfflineStore {
         rows.filter_map(|r| r.ok())
             .filter_map(|j| serde_json::from_str::<ApiOccurrence>(&j).ok())
             .collect()
+    }
+
+    pub fn save_reminder_occurrences(
+        &self,
+        items: &[ApiOccurrence],
+    ) -> Result<(), rusqlite::Error> {
+        let json = serde_json::to_string(items)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO reminder_occurrences (singleton, json) VALUES (1, ?1)",
+            [json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_reminder_occurrences(&self) -> Vec<ApiOccurrence> {
+        self.conn
+            .query_row(
+                "SELECT json FROM reminder_occurrences WHERE singleton = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
     }
 
     pub fn save_event(&self, ev: &ApiEvent) -> Result<(), rusqlite::Error> {

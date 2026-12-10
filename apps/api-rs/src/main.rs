@@ -19,6 +19,7 @@ use vietcal_core::{holidays, lunar, time};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let mail = mail::Mailer::from_env()?;
     let database = env::var("DATABASE_URL").unwrap_or_else(|_| {
         "postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar".into()
     });
@@ -33,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     eprintln!("Listening on {}", listener.local_addr()?);
     let (stop, stopping) = watch::channel(());
-    let mailer = tokio::spawn(mail::run(pool.clone(), stopping.clone()));
+    let mailer = tokio::spawn(mail.run(pool.clone(), stopping.clone()));
     let alarms = tokio::spawn(alarms::run(pool.clone(), stopping));
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())

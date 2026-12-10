@@ -1,10 +1,20 @@
 //! Local alarm scheduler and native OS notifications with click-to-focus.
 
-use crate::data::{Occurrence, When};
-use chrono::{Duration, NaiveDateTime};
+use crate::{
+    cache::OfflineStore,
+    data::{Occurrence, When, map_occurrence},
+};
+use chrono::{Duration, Local, NaiveDateTime};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, mpsc};
-use vietcal_client::{Event as ApiEvent, Reminder, ReminderChannel};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use tokio::{runtime::Handle, sync::watch, task::JoinHandle};
+use vietcal_client::{
+    Client, Event as ApiEvent, Occurrence as ApiOccurrence, Range, Reminder, ReminderChannel,
+};
 
 /// Grace window after an alarm's trigger time so recently synced or briefly missed alarms still fire.
 const ALARM_GRACE_MINUTES: i64 = 15;
@@ -36,29 +46,45 @@ pub fn compute_due_alarms(
     fired_keys: &HashSet<String>,
     now: NaiveDateTime,
 ) -> Vec<DueAlarm> {
+    alarms_for(
+        occurrences.iter().map(|occ| {
+            let reminders = events_cache
+                .get(&occ.event_id)
+                .map(|e| e.reminders.as_slice())
+                .unwrap_or(&[]);
+            (occ, reminders)
+        }),
+        fired_keys,
+        now,
+    )
+}
+
+fn alarms_for<'a>(
+    upcoming: impl IntoIterator<Item = (&'a Occurrence, &'a [Reminder])>,
+    fired_keys: &HashSet<String>,
+    now: NaiveDateTime,
+) -> Vec<DueAlarm> {
     let mut due = Vec::new();
-    for occ in occurrences {
+    for (occ, reminders) in upcoming {
         let Some(start_dt) = occurrence_start_local(&occ.when) else {
             continue;
         };
         if start_dt + Duration::minutes(EVENT_PAST_CUTOFF_MINUTES) < now {
             continue;
         }
-        let reminders: &[Reminder] = events_cache
-            .get(&occ.event_id)
-            .map(|e| e.reminders.as_slice())
-            .unwrap_or(&[]);
         for rem in reminders {
-            if rem.channel != ReminderChannel::InApp {
+            if rem.channel != ReminderChannel::InApp
+                || !(0..=vietcal_core::time::MAX_REMINDER_MINUTES).contains(&rem.minutes_before)
+            {
                 continue;
             }
-            let trigger_at = start_dt - Duration::minutes(rem.minutes_before.max(0));
+            let trigger_at = start_dt - Duration::minutes(rem.minutes_before);
             if trigger_at > now || now - trigger_at > Duration::minutes(ALARM_GRACE_MINUTES) {
                 continue;
             }
             let key = format!(
-                "{}:{}:{}",
-                occ.event_id, occ.instance_key, rem.minutes_before
+                "{}:{}:{}:{}",
+                occ.event_id, occ.instance_key, rem.minutes_before, trigger_at
             );
             if fired_keys.contains(&key) {
                 continue;
@@ -152,22 +178,15 @@ impl NotificationBackend for OsNotificationBackend {
                 }
             };
 
-            #[cfg(target_os = "windows")]
-            {
-                use notify_rust::NotificationResponse;
-                let _ = handle.wait_for_response(|resp: &NotificationResponse| match resp {
-                    NotificationResponse::Default | NotificationResponse::Action(_) => send_click(),
-                    _ => {}
-                });
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                handle.wait_for_action(|action| {
-                    if action != "__closed" {
-                        send_click();
-                    }
-                });
-            }
+            use notify_rust::NotificationResponse;
+            let _ = handle.wait_for_response(|response: &NotificationResponse| {
+                if matches!(
+                    response,
+                    NotificationResponse::Default | NotificationResponse::Action(_)
+                ) {
+                    send_click();
+                }
+            });
         });
     }
 }
@@ -205,6 +224,7 @@ pub struct AlarmManager {
     click_tx: mpsc::Sender<NotificationClick>,
     click_rx: mpsc::Receiver<NotificationClick>,
     last_check_at: Option<NaiveDateTime>,
+    live: Option<LiveAlarms>,
 }
 
 impl AlarmManager {
@@ -217,11 +237,55 @@ impl AlarmManager {
             click_tx,
             click_rx,
             last_check_at: None,
+            live: None,
         }
     }
 
     pub fn os_default() -> Self {
         Self::new(Arc::new(OsNotificationBackend))
+    }
+
+    pub fn start_live(&mut self, rt: &Handle, client: Client, subject: String, ctx: egui::Context) {
+        // Old toasts cannot activate events after the account changes.
+        (self.click_tx, self.click_rx) = mpsc::channel();
+        let enabled = Arc::new(AtomicBool::new(self.enabled));
+        let (snapshot_tx, snapshot_rx) = watch::channel(Vec::new());
+        let worker = rt.spawn(run_live_alarms(
+            client,
+            subject,
+            snapshot_tx,
+            enabled.clone(),
+            self.backend.clone(),
+            self.click_tx.clone(),
+            ctx,
+        ));
+        self.live = Some(LiveAlarms {
+            enabled,
+            snapshot_rx,
+            worker,
+        });
+    }
+
+    pub fn stop_live(&mut self) {
+        self.live = None;
+        (self.click_tx, self.click_rx) = mpsc::channel();
+    }
+
+    pub fn update_enabled(&self) {
+        if let Some(live) = &self.live {
+            live.enabled.store(self.enabled, Ordering::Relaxed);
+        }
+    }
+
+    pub fn find_occurrence(&self, click: &NotificationClick) -> Option<Occurrence> {
+        self.live
+            .as_ref()?
+            .snapshot_rx
+            .borrow()
+            .iter()
+            .find(|occ| occ.event_id == click.event_id && occ.instance_key == click.instance_key)
+            .cloned()
+            .and_then(map_occurrence)
     }
 
     pub fn check_and_fire(
@@ -279,6 +343,123 @@ impl AlarmManager {
     pub fn click_sender(&self) -> mpsc::Sender<NotificationClick> {
         self.click_tx.clone()
     }
+}
+
+struct LiveAlarms {
+    enabled: Arc<AtomicBool>,
+    snapshot_rx: watch::Receiver<Vec<ApiOccurrence>>,
+    worker: JoinHandle<()>,
+}
+
+impl Drop for LiveAlarms {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
+async fn refresh_reminders(client: Client, subject: String, tx: watch::Sender<Vec<ApiOccurrence>>) {
+    let open_store = || OfflineStore::open_for_subject(None, &subject).ok();
+    if let Some(store) = open_store() {
+        tx.send_replace(store.load_reminder_occurrences());
+    }
+    let mut refresh = tokio::time::interval(std::time::Duration::from_secs(30));
+    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        refresh.tick().await;
+        let now = Local::now();
+        let range = Range {
+            start: (now - Duration::days(1)).to_rfc3339(),
+            end: (now + Duration::days(29)).to_rfc3339(),
+        };
+        let Ok(calendars) = client.calendars().await else {
+            continue;
+        };
+        let ids: Vec<_> = calendars
+            .into_iter()
+            .filter(|calendar| calendar.owner_id == subject)
+            .map(|calendar| calendar.id)
+            .collect();
+        let mut upcoming = Vec::new();
+        if !ids.is_empty() {
+            let Ok(items) = client.occurrences(&range, &ids, None).await else {
+                continue;
+            };
+            upcoming = items
+                .into_iter()
+                .filter(|item| {
+                    item.reminders
+                        .iter()
+                        .any(|r| r.channel == ReminderChannel::InApp)
+                })
+                .collect();
+        }
+        if let Some(store) = open_store() {
+            let _ = store.save_reminder_occurrences(&upcoming);
+        }
+        tx.send_replace(upcoming);
+    }
+}
+
+async fn dispatch_reminders(
+    mut rx: watch::Receiver<Vec<ApiOccurrence>>,
+    enabled: Arc<AtomicBool>,
+    backend: Arc<dyn NotificationBackend>,
+    click_tx: mpsc::Sender<NotificationClick>,
+    ctx: egui::Context,
+) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut upcoming = Vec::new();
+    let mut fired = HashMap::new();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            changed = rx.changed() => {
+                if changed.is_err() { return; }
+                upcoming = rx.borrow_and_update().iter().filter_map(|occ| {
+                    Some((map_occurrence(occ.clone())?, occ.reminders.clone()))
+                }).collect::<Vec<_>>();
+            }
+        }
+        if !enabled.load(Ordering::Relaxed) {
+            continue;
+        }
+        let now = Local::now().naive_local();
+        fired.retain(|_, trigger| now - *trigger <= Duration::minutes(ALARM_GRACE_MINUTES));
+        let keys = fired.keys().cloned().collect();
+        for alarm in alarms_for(
+            upcoming.iter().map(|(occ, rs)| (occ, rs.as_slice())),
+            &keys,
+            now,
+        ) {
+            if fired.insert(alarm.key, alarm.trigger_at).is_none() {
+                backend.dispatch(
+                    &alarm.title,
+                    &alarm.body,
+                    &alarm.event_id,
+                    &alarm.instance_key,
+                    click_tx.clone(),
+                    Some(ctx.clone()),
+                );
+            }
+        }
+    }
+}
+
+async fn run_live_alarms(
+    client: Client,
+    subject: String,
+    tx: watch::Sender<Vec<ApiOccurrence>>,
+    enabled: Arc<AtomicBool>,
+    backend: Arc<dyn NotificationBackend>,
+    click_tx: mpsc::Sender<NotificationClick>,
+    ctx: egui::Context,
+) {
+    let rx = tx.subscribe();
+    tokio::join!(
+        refresh_reminders(client, subject, tx),
+        dispatch_reminders(rx, enabled, backend, click_tx, ctx),
+    );
 }
 
 #[cfg(test)]
@@ -370,5 +551,49 @@ mod tests {
         );
         let now = d.and_hms_opt(9, 52, 0).unwrap();
         assert!(compute_due_alarms(&occs, &cache, &HashSet::new(), now).is_empty());
+    }
+    #[tokio::test]
+    async fn cached_reminder_dispatches_without_a_window_or_server() {
+        let now = Local::now();
+        let start = now - Duration::seconds(1);
+        let cached = ApiOccurrence {
+            answer: None,
+            event_id: "cached-event".into(),
+            instance_key: "cached-instance".into(),
+            calendar_id: "cal-1".into(),
+            title: "Họp nhóm".into(),
+            when: ApiWhen::Timed(Timed {
+                start: start.to_rfc3339(),
+                end: (start + Duration::hours(1)).to_rfc3339(),
+                timezone: "Asia/Ho_Chi_Minh".into(),
+            }),
+            kind: ApiEventKind::Event,
+            busy: true,
+            reminders: vec![Reminder {
+                channel: ReminderChannel::InApp,
+                minutes_before: 0,
+            }],
+        };
+        let store = OfflineStore::open_in_memory().unwrap();
+        store.save_reminder_occurrences(&[cached]).unwrap();
+
+        let backend = Arc::new(RecordingNotificationBackend::default());
+        let (tx, rx) = watch::channel(Vec::new());
+        let (click_tx, _click_rx) = mpsc::channel();
+        let worker = tokio::spawn(dispatch_reminders(
+            rx,
+            Arc::new(AtomicBool::new(true)),
+            backend.clone(),
+            click_tx,
+            egui::Context::default(),
+        ));
+        tx.send_replace(store.load_reminder_occurrences());
+        drop(tx);
+        worker.await.unwrap();
+        let sent = backend.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "Họp nhóm");
+        assert!(sent[0].1.contains(&start.format("%H:%M").to_string()));
+        assert_eq!(sent[0].3, "cached-instance");
     }
 }

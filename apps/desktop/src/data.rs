@@ -1824,7 +1824,7 @@ fn map_calendar(c: vietcal_client::Calendar, current_user_id: &str) -> Calendar 
     }
 }
 
-fn map_occurrence(o: vietcal_client::Occurrence) -> Option<Occurrence> {
+pub(crate) fn map_occurrence(o: vietcal_client::Occurrence) -> Option<Occurrence> {
     let when = match o.when {
         vietcal_client::When::AllDay(a) => {
             let start_date = NaiveDate::parse_from_str(&a.start_date, "%Y-%m-%d").ok()?;
