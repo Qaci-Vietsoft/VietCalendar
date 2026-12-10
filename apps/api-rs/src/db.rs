@@ -224,7 +224,8 @@ pub async fn migrate(pool: &PgPool, seed: bool) -> anyhow::Result<()> {
         "009_feco_pairwise_identity.sql",
         "010_remove_personal_tasks.sql",
         "011_contact_birthdays.sql",
-        "011_mail_outbox_failures.sql"
+        "011_mail_outbox_failures.sql",
+        "011_feed_subscriptions.sql"
     ) {
         if applied.iter().any(|n| n == name) {
             continue;

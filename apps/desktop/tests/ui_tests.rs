@@ -1024,3 +1024,120 @@ fn phrase_quick_create_keeps_invalid_input_available_for_correction() {
     );
     assert!(harness.query_all_by_value(phrase).next().is_some());
 }
+
+#[test]
+fn meeting_link_save_join_and_remove_in_desktop_ui() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    // Open full editor via Tạo -> quick create -> Thêm tùy chọn, or edit existing event
+    harness.get_by_label("Demo sprint").click();
+    harness.run();
+    harness.get_by_label("Sửa").click();
+    harness.run();
+
+    // Paste a Google Meet URL and save
+    harness.get_by_label("Đường dẫn liên kết họp").click();
+    harness.run();
+    harness
+        .get_by_label("Đường dẫn liên kết họp")
+        .type_text("https://meet.google.com/abc-defg-hij");
+    harness.run();
+    harness.get_by_label("Lưu").click();
+    harness.run();
+
+    // Reopen popover and verify "Tham gia" button appears and opens URL
+    harness.get_by_label("Demo sprint").click();
+    harness.run();
+    harness.run();
+    harness.get_by_label("Tham gia").click();
+    harness.run();
+    assert_eq!(
+        harness.state().last_opened_meeting_url.as_deref(),
+        Some("https://meet.google.com/abc-defg-hij")
+    );
+
+    // Edit again and remove meeting URL
+    harness.get_by_label("Demo sprint").click();
+    harness.run();
+    harness.run();
+    harness.get_by_label("Sửa").click();
+    harness.run();
+    harness.get_by_label("Xóa link").click();
+    harness.run();
+    harness.get_by_label("Lưu").click();
+    harness.run();
+
+    // Reopen popover and verify "Tham gia" is gone
+    harness.get_by_label("Demo sprint").click();
+    harness.run();
+    harness.run();
+    assert!(harness.query_by_label("Tham gia").is_none());
+}
+
+#[test]
+fn timetable_dialog_previews_invalid_and_imports_valid_classes() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    harness.get_by_label("Cài đặt").click();
+    harness.run();
+    harness.get_by_label("Nhập thời khóa biểu").click();
+    harness.run();
+
+    harness.state_mut().timetable_dialog.content = "\
+Môn học,Thứ,Bắt đầu,Kết thúc,Từ ngày,Đến ngày,Phòng\n\
+Giải tích 1,T2,07:30,09:30,2026-12-07,2026-12-28,B1-204\n\
+Môn lỗi giờ,T3,10:00,09:00,2026-12-07,2026-12-28,C1-101\n"
+        .to_string();
+    harness.run();
+
+    // Preview reports 1 valid, 1 invalid and button imports only 1 valid class
+    assert!(harness.query_by_label("Nhập 1 buổi học").is_some());
+    harness.get_by_label("Nhập 1 buổi học").click();
+    harness.run();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .timetable_dialog
+            .status
+            .as_deref()
+            .unwrap_or("")
+            .contains("Đã nhập 1 buổi học")
+    );
+}
+
+#[test]
+fn subscription_dialog_adds_read_only_calendar() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    harness.get_by_label("Cài đặt").click();
+    harness.run();
+    harness.get_by_label("Đăng ký lịch (.ics)").click();
+    harness.run();
+
+    harness.state_mut().subscription_dialog.name = "Lịch thi HK1".to_string();
+    harness.state_mut().subscription_dialog.url = "https://example.edu.vn/exam.ics".to_string();
+    harness.run();
+    harness.get_by_label("Đăng ký lịch").click();
+    harness.run();
+    harness.run();
+
+    assert!(
+        harness
+            .state()
+            .subscription_dialog
+            .status
+            .as_deref()
+            .unwrap_or("")
+            .contains("Đã đăng ký")
+    );
+}

@@ -23,8 +23,8 @@ Kiểm tra và sửa bản xem trước rồi bấm **Lưu**. Ứng dụng phân
 1. Bấm **Tạo**, rồi chọn **Sự kiện**.
 2. Điền **Tiêu đề**, **Ngày** và **Giờ**. Bật **Cả ngày** nếu sự kiện kéo cả ngày.
 3. Chọn **Lịch** để đặt sự kiện vào lịch nào.
-4. Cần thêm chi tiết thì bấm **Thêm địa điểm**, **Thêm mô tả**, **Đổi múi giờ** hoặc **Loại và trạng thái**.
-5. Bấm **Lưu**.
+4. Cần thêm chi tiết thì điền **Địa điểm**, **Liên kết họp** (dán link VietMeet, Microsoft Teams, Google Meet, Zoom hoặc link họp hợp lệ khác), **Mô tả**, **Đổi múi giờ** hoặc **Loại và trạng thái**.
+5. Bấm **Lưu**. Khi sự kiện có liên kết họp, người có quyền xem chi tiết sẽ thấy nút **Tham gia** trong chi tiết sự kiện để mở bằng trình duyệt hoặc ứng dụng họp mặc định; xóa liên kết và lưu lại để ẩn nút **Tham gia**.
 
 **Sửa, dời và xóa**
 

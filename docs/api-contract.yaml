@@ -17,6 +17,8 @@ tags:
   description: Operations for me
 - name: calendars
   description: Operations for calendars
+- name: subscriptions
+  description: Operations for read-only iCalendar feed subscriptions
 - name: events
   description: Operations for events
 - name: occurrences
@@ -1677,6 +1679,134 @@ paths:
           text/calendar:
             schema:
               type: string
+  /calendars/{id}/timetable:
+    post:
+      operationId: postCalendarsIdTimetable
+      tags:
+      - calendars
+      summary: Preview or import academic timetable as weekly recurring events
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimetableImportResult'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '422':
+          $ref: '#/components/responses/Error422'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimetableImportInput'
+  /subscriptions:
+    get:
+      operationId: getSubscriptions
+      tags:
+      - subscriptions
+      summary: List external iCalendar feed subscriptions
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CalendarSubscription'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+    post:
+      operationId: postSubscriptions
+      tags:
+      - subscriptions
+      summary: Subscribe to an external HTTP/HTTPS iCalendar feed URL
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalendarSubscriptionInput'
+  /subscriptions/{id}:
+    delete:
+      operationId: deleteSubscriptionsId
+      tags:
+      - subscriptions
+      summary: Remove a feed subscription and its read-only calendar
+      responses:
+        '204':
+          description: Success
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /subscriptions/{id}/refresh:
+    post:
+      operationId: postSubscriptionsIdRefresh
+      tags:
+      - subscriptions
+      summary: Refresh a feed subscription snapshot immediately
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalendarSubscription'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
   /calendars/{id}/export:
     get:
       operationId: getCalendarsIdExport
@@ -2172,6 +2302,9 @@ components:
           type: string
         location:
           type: string
+        meetingUrl:
+          type: string
+          maxLength: 2048
       additionalProperties: false
       required:
       - calendarId
@@ -2219,6 +2352,9 @@ components:
           type: string
         location:
           type: string
+        meetingUrl:
+          type: string
+          maxLength: 2048
       additionalProperties: false
       required:
       - id
@@ -2754,6 +2890,134 @@ components:
       - when
       - answer
       - note
+    CalendarSubscriptionInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        url:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        color:
+          type: string
+        refreshIntervalMinutes:
+          type: integer
+          minimum: 5
+          maximum: 1440
+      additionalProperties: false
+      required:
+      - name
+      - url
+    CalendarSubscription:
+      type: object
+      properties:
+        calendarId:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        url:
+          type: string
+        refreshIntervalMinutes:
+          type: integer
+        lastRefreshedAt:
+          type: string
+          format: date-time
+        lastStatus:
+          type: string
+          enum:
+          - pending
+          - ok
+          - error
+        lastError:
+          type: string
+      additionalProperties: false
+      required:
+      - calendarId
+      - name
+      - color
+      - url
+      - refreshIntervalMinutes
+      - lastStatus
+    TimetableImportInput:
+      type: object
+      properties:
+        content:
+          type: string
+        defaultTermStart:
+          type: string
+          format: date
+        defaultTermEnd:
+          type: string
+          format: date
+        timezone:
+          type: string
+        dryRun:
+          type: boolean
+      additionalProperties: false
+      required:
+      - content
+    TimetableEntry:
+      type: object
+      properties:
+        rowNumber:
+          type: integer
+        subject:
+          type: string
+        weekday:
+          type: string
+        weekdayLabel:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        termStart:
+          type: string
+        termEnd:
+          type: string
+        location:
+          type: string
+        notes:
+          type: string
+        errors:
+          type: array
+          items:
+            type: string
+        valid:
+          type: boolean
+      additionalProperties: false
+      required:
+      - rowNumber
+      - subject
+      - errors
+      - valid
+    TimetableImportResult:
+      type: object
+      properties:
+        created:
+          type: integer
+        skipped:
+          type: integer
+        validCount:
+          type: integer
+        invalidCount:
+          type: integer
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/TimetableEntry'
+      additionalProperties: false
+      required:
+      - created
+      - skipped
+      - validCount
+      - invalidCount
+      - entries
   responses:
     Error:
       description: 400 invalid input, 401 session required, 403 forbidden, 404 unknown

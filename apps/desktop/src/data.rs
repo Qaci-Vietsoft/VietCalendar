@@ -8,10 +8,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 use tokio::runtime::Handle;
 use vietcal_client::{
-    AllDay as ApiAllDay, Attendee, AvailabilityInput, BirthdayCalendar, Busy, Contact,
-    ContactInput, Department, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Group,
-    ImportResult, Invitation, Range, Repeat, Resource, Response, Scope, SolarRule,
-    Timed as ApiTimed, User, When as ApiWhen,
+    AllDay as ApiAllDay, Attendee, AvailabilityInput, BirthdayCalendar, Busy, CalendarSubscription,
+    CalendarSubscriptionInput, Contact, ContactInput, Department, Event as ApiEvent, EventInput,
+    EventKind as ApiEventKind, Group, ImportResult, Invitation, Range, Repeat, Resource, Response,
+    Scope, SolarRule, Timed as ApiTimed, TimetableEntry, TimetableImportInput,
+    TimetableImportResult, User, When as ApiWhen,
 };
 
 pub const BIRTHDAYS_CALENDAR_ID: &str = "birthdays";
@@ -244,6 +245,7 @@ pub fn event_to_input(ev: &ApiEvent) -> EventInput {
         repeat: ev.repeat.clone(),
         description: ev.description.clone(),
         location: ev.location.clone(),
+        meeting_url: ev.meeting_url.clone(),
     }
 }
 
@@ -280,6 +282,7 @@ pub fn occurrence_to_fallback_event(occ: &Occurrence) -> ApiEvent {
         repeat: None,
         description: None,
         location: occ.location.clone(),
+        meeting_url: None,
     }
 }
 
@@ -423,6 +426,27 @@ pub trait CalendarSource {
         None
     }
 
+    // Read-only iCalendar feed subscriptions & academic timetable import
+    fn subscriptions(&self) -> &[CalendarSubscription] {
+        &[]
+    }
+    fn create_subscription(&mut self, _input: CalendarSubscriptionInput, _ctx: &egui::Context) {}
+    fn refresh_subscription(&mut self, _id: &str, _ctx: &egui::Context) {}
+    fn delete_subscription(&mut self, _id: &str, _ctx: &egui::Context) {}
+    fn take_subscription_feedback(&mut self) -> Option<Result<String, String>> {
+        None
+    }
+    fn import_timetable(
+        &mut self,
+        _calendar_id: &str,
+        _input: TimetableImportInput,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn take_timetable_import(&mut self) -> Option<Result<TimetableImportResult, String>> {
+        None
+    }
+
     // D3: Local alarm scheduler access
     fn all_occurrences(&self) -> &[Occurrence] {
         &[]
@@ -509,6 +533,9 @@ enum ClientMsg {
         id: String,
         result: Result<(), String>,
     },
+    Subscriptions(Result<Vec<CalendarSubscription>, String>),
+    SubscriptionMutated(Result<String, String>),
+    TimetableImport(Result<TimetableImportResult, String>),
 }
 
 /// Live `vietcal-client` backed `CalendarSource`.
@@ -545,6 +572,9 @@ pub struct VietCalClientSource {
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
     contact_feedback: VecDeque<Result<String, String>>,
+    subscriptions: Vec<CalendarSubscription>,
+    subscription_feedback: Option<Result<String, String>>,
+    timetable_import_result: Option<Result<TimetableImportResult, String>>,
     // D4 offline SQLite cache, mutation queue & conflict
     store: Option<OfflineStore>,
     is_offline: bool,
@@ -622,6 +652,9 @@ impl VietCalClientSource {
             ics_export_result: None,
             ics_import_result: None,
             contact_feedback: VecDeque::new(),
+            subscriptions: Vec::new(),
+            subscription_feedback: None,
+            timetable_import_result: None,
             store,
             is_offline: false,
             simulated_offline: false,
@@ -630,6 +663,7 @@ impl VietCalClientSource {
         };
         src.fetch_calendars(ctx);
         src.fetch_directory(ctx);
+        src.fetch_subscriptions(ctx);
         src
     }
 
@@ -653,6 +687,17 @@ impl VietCalClientSource {
                 resources: resources.unwrap_or_default(),
             });
             let _ = tx.send(ClientMsg::Directory(Box::new(res)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn fetch_subscriptions(&mut self, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client.subscriptions().await.map_err(format_client_error);
+            let _ = tx.send(ClientMsg::Subscriptions(res));
             ctx.request_repaint();
         });
     }
@@ -739,6 +784,7 @@ impl VietCalClientSource {
             repeat: input.repeat.clone(),
             description: input.description.clone(),
             location: input.location.clone(),
+            meeting_url: input.meeting_url.clone(),
         };
         self.events_cache.insert(local_id.clone(), ev.clone());
         if let Some(occ) = event_to_occurrence(&ev, &format!("{local_id}:offline")) {
@@ -765,6 +811,7 @@ impl VietCalClientSource {
             repeat: input.repeat.clone(),
             description: input.description.clone(),
             location: input.location.clone(),
+            meeting_url: input.meeting_url.clone(),
         };
         self.events_cache
             .insert(event_id.to_string(), updated.clone());
@@ -1165,6 +1212,26 @@ impl CalendarSource for VietCalClientSource {
                     }
                     Err(e) => self.contact_feedback.push_back(Err(e)),
                 },
+                ClientMsg::Subscriptions(res) => {
+                    if let Ok(list) = res {
+                        self.subscriptions = list;
+                    }
+                }
+                ClientMsg::SubscriptionMutated(res) => {
+                    if res.is_ok() {
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                        calendars_changed = true;
+                    }
+                    self.subscription_feedback = Some(res);
+                }
+                ClientMsg::TimetableImport(res) => {
+                    if res.is_ok() {
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                    }
+                    self.timetable_import_result = Some(res);
+                }
             }
         }
         calendars_changed
@@ -1746,6 +1813,125 @@ impl CalendarSource for VietCalClientSource {
         self.ics_import_result.take()
     }
 
+    fn subscriptions(&self) -> &[CalendarSubscription] {
+        &self.subscriptions
+    }
+    fn create_subscription(&mut self, input: CalendarSubscriptionInput, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let uid = self.current_user_id.clone();
+        self.rt.spawn(async move {
+            let res = match client.create_subscription(&input).await {
+                Ok(sub) => {
+                    if let Ok(list) = client.subscriptions().await {
+                        let _ = tx.send(ClientMsg::Subscriptions(Ok(list)));
+                    }
+                    if let Ok(raw_cals) = client.calendars().await {
+                        let mapped = raw_cals
+                            .iter()
+                            .cloned()
+                            .map(|c| map_calendar(c, &uid))
+                            .collect();
+                        let _ = tx.send(ClientMsg::Calendars(Ok((mapped, raw_cals))));
+                    }
+                    if sub.last_status == "error" {
+                        Ok(format!(
+                            "Đã đăng ký '{}' nhưng làm mới lỗi: {}",
+                            sub.name,
+                            sub.last_error.as_deref().unwrap_or("Không rõ nguyên nhân")
+                        ))
+                    } else {
+                        Ok(format!("Đã đăng ký và đồng bộ lịch '{}'.", sub.name))
+                    }
+                }
+                Err(e) => Err(format_client_error(e)),
+            };
+            let _ = tx.send(ClientMsg::SubscriptionMutated(res));
+            ctx.request_repaint();
+        });
+    }
+    fn refresh_subscription(&mut self, id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let id = id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = match client.refresh_subscription(&id).await {
+                Ok(sub) => {
+                    if let Ok(list) = client.subscriptions().await {
+                        let _ = tx.send(ClientMsg::Subscriptions(Ok(list)));
+                    }
+                    if sub.last_status == "error" {
+                        Err(format!(
+                            "Làm mới '{}' thất bại (giữ nguyên dữ liệu cũ): {}",
+                            sub.name,
+                            sub.last_error.as_deref().unwrap_or("Lỗi kết nối")
+                        ))
+                    } else {
+                        Ok(format!("Đã làm mới lịch '{}'.", sub.name))
+                    }
+                }
+                Err(e) => Err(format_client_error(e)),
+            };
+            let _ = tx.send(ClientMsg::SubscriptionMutated(res));
+            ctx.request_repaint();
+        });
+    }
+    fn delete_subscription(&mut self, id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let id = id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let uid = self.current_user_id.clone();
+        self.rt.spawn(async move {
+            let res = match client.delete_subscription(&id).await {
+                Ok(()) => {
+                    if let Ok(list) = client.subscriptions().await {
+                        let _ = tx.send(ClientMsg::Subscriptions(Ok(list)));
+                    }
+                    if let Ok(raw_cals) = client.calendars().await {
+                        let mapped = raw_cals
+                            .iter()
+                            .cloned()
+                            .map(|c| map_calendar(c, &uid))
+                            .collect();
+                        let _ = tx.send(ClientMsg::Calendars(Ok((mapped, raw_cals))));
+                    }
+                    Ok("Đã hủy đăng ký lịch.".to_string())
+                }
+                Err(e) => Err(format_client_error(e)),
+            };
+            let _ = tx.send(ClientMsg::SubscriptionMutated(res));
+            ctx.request_repaint();
+        });
+    }
+    fn take_subscription_feedback(&mut self) -> Option<Result<String, String>> {
+        self.subscription_feedback.take()
+    }
+    fn import_timetable(
+        &mut self,
+        calendar_id: &str,
+        input: TimetableImportInput,
+        ctx: &egui::Context,
+    ) {
+        let client = self.client.clone();
+        let calendar_id = calendar_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .import_timetable(&calendar_id, &input)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::TimetableImport(res));
+            ctx.request_repaint();
+        });
+    }
+    fn take_timetable_import(&mut self) -> Option<Result<TimetableImportResult, String>> {
+        self.timetable_import_result.take()
+    }
+
     fn all_occurrences(&self) -> &[Occurrence] {
         &self.occurrences
     }
@@ -1904,6 +2090,9 @@ pub struct InMemoryFixtureSource {
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
     contact_feedback: VecDeque<Result<String, String>>,
+    subscriptions: Vec<CalendarSubscription>,
+    subscription_feedback: Option<Result<String, String>>,
+    timetable_import_result: Option<Result<TimetableImportResult, String>>,
     store: Option<OfflineStore>,
 }
 
@@ -2150,6 +2339,9 @@ impl InMemoryFixtureSource {
             ics_export_result: None,
             ics_import_result: None,
             contact_feedback: VecDeque::new(),
+            subscriptions: Vec::new(),
+            subscription_feedback: None,
+            timetable_import_result: None,
             store: OfflineStore::open_in_memory().ok(),
         }
     }
@@ -2583,6 +2775,7 @@ impl CalendarSource for InMemoryFixtureSource {
             repeat: input.repeat,
             description: input.description,
             location: input.location,
+            meeting_url: input.meeting_url,
         };
         if let Some(occ) = event_to_occurrence(&ev, &id) {
             self.occurrences.push(occ);
@@ -2624,6 +2817,7 @@ impl CalendarSource for InMemoryFixtureSource {
             repeat: input.repeat,
             description: input.description,
             location: input.location,
+            meeting_url: input.meeting_url,
         };
         self.events.insert(event_id.to_string(), updated.clone());
         if let Some(store) = &self.store {
@@ -2993,6 +3187,7 @@ impl CalendarSource for InMemoryFixtureSource {
                         repeat: input.repeat,
                         description: input.description,
                         location: input.location,
+                        meeting_url: input.meeting_url,
                     };
                     if let Some(occ) = event_to_occurrence(&ev, &format!("{id}:0")) {
                         self.occurrences.push(occ);
@@ -3010,6 +3205,133 @@ impl CalendarSource for InMemoryFixtureSource {
     }
     fn take_ics_import(&mut self) -> Option<Result<ImportResult, String>> {
         self.ics_import_result.take()
+    }
+    fn subscriptions(&self) -> &[CalendarSubscription] {
+        &self.subscriptions
+    }
+    fn create_subscription(&mut self, input: CalendarSubscriptionInput, _ctx: &egui::Context) {
+        if let Err(e) = vietcal_core::meeting::validate_meeting_url(&input.url) {
+            self.subscription_feedback = Some(Err(e.to_string()));
+            return;
+        }
+        let id = format!("sub-{}", self.next_id);
+        self.next_id += 1;
+        let color = input.color.unwrap_or_else(|| "#2b6cb0".to_string());
+        self.calendars.push(Calendar {
+            id: id.clone(),
+            name: input.name.clone(),
+            color: color.clone(),
+            group: CalendarGroup::Other,
+            visible: true,
+            effective_role: EffectiveRole::Details,
+            owner_id: "user-me".into(),
+            resource_id: None,
+        });
+        self.subscriptions.push(CalendarSubscription {
+            calendar_id: id,
+            name: input.name.clone(),
+            color,
+            url: input.url,
+            refresh_interval_minutes: input.refresh_interval_minutes.unwrap_or(60),
+            last_refreshed_at: Some("2026-12-10T09:00:00Z".into()),
+            last_status: "ok".into(),
+            last_error: None,
+        });
+        self.subscription_feedback = Some(Ok(format!("Đã đăng ký lịch '{}'.", input.name)));
+    }
+    fn refresh_subscription(&mut self, id: &str, _ctx: &egui::Context) {
+        if let Some(sub) = self.subscriptions.iter_mut().find(|s| s.calendar_id == id) {
+            sub.last_status = "ok".into();
+            sub.last_error = None;
+            self.subscription_feedback = Some(Ok(format!("Đã làm mới lịch '{}'.", sub.name)));
+        }
+    }
+    fn delete_subscription(&mut self, id: &str, _ctx: &egui::Context) {
+        self.subscriptions.retain(|s| s.calendar_id != id);
+        self.calendars.retain(|c| c.id != id);
+        self.occurrences.retain(|o| o.calendar_id != id);
+        self.subscription_feedback = Some(Ok("Đã hủy đăng ký lịch.".into()));
+    }
+    fn take_subscription_feedback(&mut self) -> Option<Result<String, String>> {
+        self.subscription_feedback.take()
+    }
+    fn import_timetable(
+        &mut self,
+        calendar_id: &str,
+        input: TimetableImportInput,
+        _ctx: &egui::Context,
+    ) {
+        let default_start = input
+            .default_term_start
+            .as_deref()
+            .and_then(vietcal_core::timetable::parse_date_flex);
+        let default_end = input
+            .default_term_end
+            .as_deref()
+            .and_then(vietcal_core::timetable::parse_date_flex);
+        let preview =
+            vietcal_core::timetable::parse_timetable(&input.content, default_start, default_end);
+        let tz = input.timezone.as_deref().unwrap_or("Asia/Ho_Chi_Minh");
+        let mut created = 0usize;
+        if !input.dry_run.unwrap_or(false) {
+            for entry in preview.entries.iter().filter(|e| e.valid) {
+                if let Ok(val) =
+                    vietcal_core::timetable::entry_to_event_input(entry, calendar_id, tz)
+                    && let Ok(ev_in) = serde_json::from_value::<EventInput>(val)
+                {
+                    let id = format!("tt-{}", self.next_id);
+                    self.next_id += 1;
+                    let ev = ApiEvent {
+                        id: id.clone(),
+                        calendar_id: ev_in.calendar_id,
+                        title: ev_in.title,
+                        when: ev_in.when,
+                        kind: ev_in.kind,
+                        busy: ev_in.busy,
+                        guests: ev_in.guests,
+                        resource_ids: ev_in.resource_ids,
+                        reminders: ev_in.reminders,
+                        repeat: ev_in.repeat,
+                        description: ev_in.description,
+                        location: ev_in.location,
+                        meeting_url: ev_in.meeting_url,
+                    };
+                    if let Some(occ) = event_to_occurrence(&ev, &format!("{id}:0")) {
+                        self.occurrences.push(occ);
+                    }
+                    self.events.insert(id, ev);
+                    created += 1;
+                }
+            }
+        }
+        let entries = preview
+            .entries
+            .into_iter()
+            .map(|e| TimetableEntry {
+                row_number: e.row_number,
+                subject: e.subject,
+                weekday: e.weekday,
+                weekday_label: e.weekday_label,
+                start_time: e.start_time,
+                end_time: e.end_time,
+                term_start: e.term_start,
+                term_end: e.term_end,
+                location: e.location,
+                notes: e.notes,
+                errors: e.errors,
+                valid: e.valid,
+            })
+            .collect();
+        self.timetable_import_result = Some(Ok(TimetableImportResult {
+            created,
+            skipped: preview.invalid_count,
+            valid_count: preview.valid_count,
+            invalid_count: preview.invalid_count,
+            entries,
+        }));
+    }
+    fn take_timetable_import(&mut self) -> Option<Result<TimetableImportResult, String>> {
+        self.timetable_import_result.take()
     }
     fn all_occurrences(&self) -> &[Occurrence] {
         &self.occurrences

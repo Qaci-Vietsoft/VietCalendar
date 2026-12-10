@@ -20,8 +20,9 @@ use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
 use crate::widgets::d3::{
     BellPanelAction, ConflictAction, ContactsDialogState, HistoryAction, HistoryDialogState,
-    IcsDialogState, show_bell_panel, show_conflict_dialog, show_contacts_dialog,
-    show_history_dialog, show_ics_dialog,
+    IcsDialogState, SubscriptionDialogState, TimetableDialogState, show_bell_panel,
+    show_conflict_dialog, show_contacts_dialog, show_history_dialog, show_ics_dialog,
+    show_subscription_dialog, show_timetable_dialog,
 };
 use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
 use crate::widgets::help::{
@@ -146,6 +147,9 @@ pub struct VietCalendarApp {
     bell_btn_rect: Rect,
     pub ics_dialog: IcsDialogState,
     pub contacts_dialog: ContactsDialogState,
+    pub timetable_dialog: TimetableDialogState,
+    pub subscription_dialog: SubscriptionDialogState,
+    pub last_opened_meeting_url: Option<String>,
     pub alarm_manager: AlarmManager,
     people_debounce_until: Option<std::time::Instant>,
     last_overlay_key: String,
@@ -265,6 +269,9 @@ impl VietCalendarApp {
             bell_btn_rect: Rect::NOTHING,
             ics_dialog: IcsDialogState::default(),
             contacts_dialog: ContactsDialogState::default(),
+            timetable_dialog: TimetableDialogState::default(),
+            subscription_dialog: SubscriptionDialogState::default(),
+            last_opened_meeting_url: None,
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
@@ -349,6 +356,9 @@ impl VietCalendarApp {
             bell_btn_rect: Rect::NOTHING,
             ics_dialog: IcsDialogState::default(),
             contacts_dialog: ContactsDialogState::default(),
+            timetable_dialog: TimetableDialogState::default(),
+            subscription_dialog: SubscriptionDialogState::default(),
+            last_opened_meeting_url: None,
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
@@ -1247,6 +1257,12 @@ impl eframe::App for VietCalendarApp {
                 if action.open_ics_dialog {
                     self.ics_dialog.open_with(&self.calendars);
                 }
+                if action.open_timetable_dialog {
+                    self.timetable_dialog.open_with(&self.calendars);
+                }
+                if action.open_subscription_dialog {
+                    self.subscription_dialog.open_fresh();
+                }
                 if action.test_notification {
                     self.alarm_manager.send_test(Some(&ctx));
                     self.status_hint = Some("Đã gửi thông báo thử.".to_string());
@@ -1681,6 +1697,18 @@ impl eframe::App for VietCalendarApp {
                         event_title: pop.occ.title.clone(),
                     };
                 }
+                EventPopoverAction::OpenMeetingUrl(url) => {
+                    self.last_opened_meeting_url = Some(url.clone());
+                    #[cfg(not(test))]
+                    {
+                        ctx.open_url(egui::OpenUrl::new_tab(&url));
+                        self.status_hint = Some("Đang mở liên kết họp...".to_string());
+                    }
+                    #[cfg(test)]
+                    {
+                        self.status_hint = Some(format!("Đang mở liên kết họp: {url}"));
+                    }
+                }
                 EventPopoverAction::Close => {}
             }
         }
@@ -1861,6 +1889,27 @@ impl eframe::App for VietCalendarApp {
                 &tokens,
                 self.source.as_mut(),
                 &mut self.contacts_dialog,
+            );
+        }
+
+        // Academic timetable paste/file import dialog
+        if self.timetable_dialog.open {
+            show_timetable_dialog(
+                &ctx,
+                &tokens,
+                &self.calendars,
+                self.source.as_mut(),
+                &mut self.timetable_dialog,
+            );
+        }
+
+        // Read-only iCalendar feed subscription dialog
+        if self.subscription_dialog.open {
+            show_subscription_dialog(
+                &ctx,
+                &tokens,
+                self.source.as_mut(),
+                &mut self.subscription_dialog,
             );
         }
 

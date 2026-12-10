@@ -1,4 +1,6 @@
-use crate::{availability, db::*, events, holidays, ics, invitations, schedules, time};
+use crate::{
+    availability, db::*, events, holidays, ics, invitations, schedules, subscriptions, time,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -15,9 +17,11 @@ pub struct Call<'a> {
 }
 
 pub async fn calendars(db: &mut Db, user: &str) -> Result<Vec<Value>> {
-    Ok(q!(db, r#"SELECT c.id,c.name,color,owner_id AS "ownerId",org_default::text AS "orgDefault",is_primary AS primary,
- CASE WHEN owner_id=$1 THEN 'manage'::permission ELSE greatest(CASE WHEN owner.org_id=viewer.org_id THEN org_default ELSE 'none'::permission END,(SELECT max(role) FROM calendar_grant g WHERE g.calendar_id=c.id AND ((principal_type='user' AND principal_id=$1) OR (principal_type='group' AND principal_id IN (SELECT group_id FROM group_member WHERE user_id=$1))))) END::text AS "effectiveRole"
- FROM calendar c JOIN app_user owner ON owner.id=c.owner_id JOIN app_user viewer ON viewer.id=$1 ORDER BY c.name,c.id"#, user).rows)
+    Ok(q!(db, r#"SELECT c.id,c.name,c.color,c.owner_id AS "ownerId",c.org_default::text AS "orgDefault",c.is_primary AS primary,
+ CASE WHEN sub.calendar_id IS NOT NULL THEN CASE WHEN sub.owner_id=$1 THEN 'details'::permission ELSE 'none'::permission END
+  WHEN c.owner_id=$1 THEN 'manage'::permission
+  ELSE greatest(CASE WHEN owner.org_id=viewer.org_id THEN c.org_default ELSE 'none'::permission END,(SELECT max(role) FROM calendar_grant g WHERE g.calendar_id=c.id AND ((principal_type='user' AND principal_id=$1) OR (principal_type='group' AND principal_id IN (SELECT group_id FROM group_member WHERE user_id=$1))))) END::text AS "effectiveRole"
+ FROM calendar c JOIN app_user owner ON owner.id=c.owner_id JOIN app_user viewer ON viewer.id=$1 LEFT JOIN calendar_subscription sub ON sub.calendar_id=c.id ORDER BY c.name,c.id"#, user).rows)
 }
 
 pub fn rank(role: &Value) -> usize {
@@ -199,6 +203,43 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
             access(db, uid, id, 3).await?;
             ics::import(db, uid, id, text(input).to_owned(), text(&user["settings"]["timezone"]).to_owned()).await
         }
+        "/calendars/{id}/timetable" => {
+            access(db, uid, id, 3).await?;
+            let tz = input["timezone"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| text(&user["settings"]["timezone"]));
+            time::zone(tz)?;
+            let default_start = input["defaultTermStart"]
+                .as_str()
+                .and_then(vietcal_core::timetable::parse_date_flex);
+            let default_end = input["defaultTermEnd"]
+                .as_str()
+                .and_then(vietcal_core::timetable::parse_date_flex);
+            let preview = vietcal_core::timetable::parse_timetable(
+                text(&input["content"]),
+                default_start,
+                default_end,
+            );
+            let mut created = 0usize;
+            if !flag(&input["dryRun"]) {
+                for entry in preview.entries.iter().filter(|e| e.valid) {
+                    let mut body = vietcal_core::timetable::entry_to_event_input(entry, id, tz)?;
+                    events::change(db, uid, "POST", "", &mut body, &Value::Null, None).await?;
+                    created += 1;
+                }
+            }
+            Ok(json!({
+                "created": created,
+                "skipped": preview.invalid_count,
+                "validCount": preview.valid_count,
+                "invalidCount": preview.invalid_count,
+                "entries": preview.entries,
+            }))
+        }
+        "/subscriptions" => subscriptions::list(db, uid).await,
+        "/subscriptions/{id}" => subscriptions::delete(db, uid, id).await,
         "/calendars" | "/calendars/{id}" | "/calendars/{id}/acl" => calendar_route(db, uid, path, m, id, input).await,
         "/contacts" | "/contacts/{id}" => contacts(db, uid, m, id, input, search).await,
         "/notifications" | "/notifications/{id}/read" => notifications(db, uid, m, id).await,

@@ -269,6 +269,14 @@ async fn handle(state: ApiState, op: Arc<Operation>, req: Request) -> Result<Res
         );
         return Ok(response);
     }
+    if op.path == "/subscriptions" && method == Method::POST {
+        let data = crate::subscriptions::create(&state.pool, token, &input).await?;
+        return Ok(Json(data).into_response());
+    }
+    if op.path == "/subscriptions/{id}/refresh" && method == Method::POST {
+        let data = crate::subscriptions::refresh_one(&state.pool, token, &id).await?;
+        return Ok(Json(data).into_response());
+    }
     let mut tx = state.pool.begin().await?;
     if read {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

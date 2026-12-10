@@ -521,6 +521,7 @@ mod tests {
             repeat: None,
             description: None,
             location: Some("Phòng Sen".to_string()),
+            meeting_url: None,
         }
     }
 

@@ -109,6 +109,18 @@ pub async fn route(
             }
         }
         body["guests"] = json!(guests);
+        if let Some(obj) = body.as_object_mut() {
+            match obj.get("meetingUrl").and_then(Value::as_str).map(str::trim) {
+                Some(raw) if !raw.is_empty() => {
+                    let valid = vietcal_core::meeting::validate_meeting_url(raw)
+                        .map_err(|e| error(422, e.to_string()))?;
+                    obj.insert("meetingUrl".to_string(), json!(valid));
+                }
+                _ => {
+                    obj.remove("meetingUrl");
+                }
+            }
+        }
         time::validate(body)?;
         access(db, user, text(&body["calendarId"]), 3).await?;
     }

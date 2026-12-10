@@ -555,6 +555,7 @@ mod tests {
             repeat: None,
             description: None,
             location: None,
+            meeting_url: None,
         }
     }
 
@@ -620,6 +621,7 @@ mod tests {
             repeat: None,
             description: None,
             location: None,
+            meeting_url: None,
         };
         let s1 = store.enqueue_create(&input, "2026-12-09T09:00:00").unwrap();
         let s2 = store
