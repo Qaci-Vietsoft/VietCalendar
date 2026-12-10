@@ -15,7 +15,7 @@ mod sso_tests;
 use sqlx::postgres::PgPoolOptions;
 use std::env;
 use tokio::{signal, sync::watch};
-use vietcal_core::{holidays, time};
+use vietcal_core::{holidays, lunar, time};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

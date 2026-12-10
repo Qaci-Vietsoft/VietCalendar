@@ -7,7 +7,7 @@ use crate::theme::ThemeTokens;
 use crate::views::format_dd_mm_yyyy;
 use egui::{Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, vec2};
 use std::path::PathBuf;
-use vietcal_client::Reply;
+use vietcal_client::{BirthdayCalendar, Contact, ContactInput, Reply};
 
 #[derive(Debug, Clone, Default)]
 pub struct IcsDialogState {
@@ -673,4 +673,440 @@ pub fn show_history_dialog(
         action = HistoryAction::Close;
     }
     action
+}
+
+#[derive(Debug, Clone)]
+pub struct ContactsDialogState {
+    pub open: bool,
+    pub editing_id: Option<String>,
+    pub name: String,
+    pub email: String,
+    pub has_birthday: bool,
+    pub birthday_calendar: BirthdayCalendar,
+    pub birthday_day: i64,
+    pub birthday_month: i64,
+    pub birthday_year: String,
+    pub birthday_leap_month: bool,
+    pub status: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Default for ContactsDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            editing_id: None,
+            name: String::new(),
+            email: String::new(),
+            has_birthday: false,
+            birthday_calendar: BirthdayCalendar::Solar,
+            birthday_day: 1,
+            birthday_month: 1,
+            birthday_year: String::new(),
+            birthday_leap_month: false,
+            status: None,
+            error: None,
+        }
+    }
+}
+
+impl ContactsDialogState {
+    pub fn reset_form(&mut self) {
+        self.editing_id = None;
+        self.name.clear();
+        self.email.clear();
+        self.has_birthday = false;
+        self.birthday_calendar = BirthdayCalendar::Solar;
+        self.birthday_day = 1;
+        self.birthday_month = 1;
+        self.birthday_year.clear();
+        self.birthday_leap_month = false;
+        self.error = None;
+    }
+
+    pub fn load_contact(&mut self, c: &Contact) {
+        self.editing_id = Some(c.id.clone());
+        self.name = c.name.clone();
+        self.email = c.email.clone();
+        self.has_birthday = c.birthday_month.is_some() && c.birthday_day.is_some();
+        self.birthday_calendar = c.birthday_calendar.unwrap_or(BirthdayCalendar::Solar);
+        self.birthday_day = c.birthday_day.unwrap_or(1);
+        self.birthday_month = c.birthday_month.unwrap_or(1);
+        self.birthday_year = c.birthday_year.map(|y| y.to_string()).unwrap_or_default();
+        self.birthday_leap_month = c.birthday_leap_month.unwrap_or(false);
+        self.error = None;
+    }
+
+    pub fn build_input(&self) -> Result<ContactInput, String> {
+        let name = self.name.trim();
+        let email = self.email.trim();
+        if name.is_empty() {
+            return Err("Vui lòng nhập tên liên hệ.".to_string());
+        }
+        if !email.contains('@') || email.contains(char::is_whitespace) {
+            return Err("Email không hợp lệ.".to_string());
+        }
+        if !self.has_birthday {
+            return Ok(ContactInput {
+                name: name.to_string(),
+                email: email.to_string(),
+                birthday_month: None,
+                birthday_day: None,
+                birthday_year: None,
+                birthday_calendar: None,
+                birthday_leap_month: None,
+            });
+        }
+        let year = if self.birthday_year.trim().is_empty() {
+            None
+        } else {
+            let y: i64 = self
+                .birthday_year
+                .trim()
+                .parse()
+                .map_err(|_| "Năm sinh phải là số (1900–2099).".to_string())?;
+            if !(1900..=2099).contains(&y) {
+                return Err("Năm sinh phải từ 1900 đến 2099.".to_string());
+            }
+            Some(y)
+        };
+        let max_day = match self.birthday_calendar {
+            BirthdayCalendar::Lunar => 30,
+            BirthdayCalendar::Solar => match self.birthday_month {
+                2 => match year {
+                    Some(y) if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+                    Some(_) => 28,
+                    None => 29,
+                },
+                4 | 6 | 9 | 11 => 30,
+                _ => 31,
+            },
+        };
+        if !(1..=max_day).contains(&self.birthday_day) {
+            return Err(format!("Ngày sinh không hợp lệ (1–{max_day})."));
+        }
+        Ok(ContactInput {
+            name: name.to_string(),
+            email: email.to_string(),
+            birthday_month: Some(self.birthday_month),
+            birthday_day: Some(self.birthday_day),
+            birthday_year: year,
+            birthday_calendar: Some(self.birthday_calendar),
+            birthday_leap_month: Some(
+                self.birthday_calendar == BirthdayCalendar::Lunar && self.birthday_leap_month,
+            ),
+        })
+    }
+}
+
+pub fn format_contact_birthday(c: &Contact) -> Option<String> {
+    let (m, d) = (c.birthday_month?, c.birthday_day?);
+    let cal = c.birthday_calendar.unwrap_or(BirthdayCalendar::Solar);
+    let leap = if cal == BirthdayCalendar::Lunar && c.birthday_leap_month == Some(true) {
+        "N"
+    } else {
+        ""
+    };
+    let year = c.birthday_year.map(|y| format!("/{y}")).unwrap_or_default();
+    let suffix = match cal {
+        BirthdayCalendar::Lunar => " âm lịch",
+        BirthdayCalendar::Solar => " dương lịch",
+    };
+    Some(format!("{d}/{m}{leap}{year}{suffix}"))
+}
+
+pub fn show_contacts_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    source: &mut dyn CalendarSource,
+    state: &mut ContactsDialogState,
+) {
+    if !state.open {
+        return;
+    }
+    if let Some(feedback) = source.take_contact_feedback() {
+        match feedback {
+            Ok(msg) => {
+                state.status = Some(msg);
+                state.error = None;
+                state.reset_form();
+            }
+            Err(err) => {
+                state.error = Some(err);
+                state.status = None;
+            }
+        }
+    }
+
+    let mut close = false;
+    let mut pending_save: Option<(Option<String>, ContactInput)> = None;
+    let mut pending_delete: Option<String> = None;
+    let contacts: Vec<Contact> = source.contacts().to_vec();
+
+    egui::Window::new("Danh bạ & Sinh nhật")
+        .id(egui::Id::NULL.with("contacts_birthdays_dialog"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(500.0, 480.0))
+        .frame(
+            Frame::new()
+                .fill(tokens.surface_elevated)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(16)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Danh bạ & Sinh nhật")
+                        .size(16.0)
+                        .strong()
+                        .color(tokens.ink),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, 26.0, Icon::Close, tokens.muted, tokens.field, "Đóng")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.label(
+                RichText::new(
+                    "Lưu sinh nhật dương lịch hoặc âm lịch để tự động hiện trên lớp phủ \"Sinh nhật\".",
+                )
+                .size(12.0)
+                .color(tokens.muted),
+            );
+            ui.add_space(8.0);
+
+            // Form frame
+            Frame::new()
+                .fill(tokens.field)
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    let heading = if state.editing_id.is_some() {
+                        "Chỉnh sửa liên hệ"
+                    } else {
+                        "Thêm liên hệ mới"
+                    };
+                    ui.label(RichText::new(heading).size(13.0).strong().color(tokens.ink));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Tên:").size(12.5).color(tokens.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.name)
+                                .hint_text("Nguyễn Văn A")
+                                .desired_width(160.0),
+                        );
+                        ui.label(RichText::new("Email:").size(12.5).color(tokens.muted));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut state.email)
+                                .hint_text("ten@congty.vn")
+                                .desired_width(190.0),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut state.has_birthday, "Có sinh nhật");
+                        if state.has_birthday {
+                            egui::ComboBox::from_id_salt("contact_bday_cal")
+                                .selected_text(match state.birthday_calendar {
+                                    BirthdayCalendar::Solar => "Dương lịch",
+                                    BirthdayCalendar::Lunar => "Âm lịch",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut state.birthday_calendar,
+                                        BirthdayCalendar::Solar,
+                                        "Dương lịch",
+                                    );
+                                    ui.selectable_value(
+                                        &mut state.birthday_calendar,
+                                        BirthdayCalendar::Lunar,
+                                        "Âm lịch",
+                                    );
+                                });
+                            if state.birthday_calendar == BirthdayCalendar::Lunar
+                                && state.birthday_day > 30
+                            {
+                                state.birthday_day = 30;
+                            }
+                        }
+                    });
+                    if state.has_birthday {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Ngày:").size(12.5).color(tokens.muted));
+                            let max_d = if state.birthday_calendar == BirthdayCalendar::Lunar {
+                                30
+                            } else {
+                                31
+                            };
+                            ui.add(egui::DragValue::new(&mut state.birthday_day).range(1..=max_d));
+                            ui.label(RichText::new("Tháng:").size(12.5).color(tokens.muted));
+                            ui.add(egui::DragValue::new(&mut state.birthday_month).range(1..=12));
+                            ui.label(RichText::new("Năm sinh:").size(12.5).color(tokens.muted));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.birthday_year)
+                                    .hint_text("tùy chọn")
+                                    .desired_width(68.0),
+                            );
+                            if state.birthday_calendar == BirthdayCalendar::Lunar {
+                                ui.checkbox(&mut state.birthday_leap_month, "Tháng nhuận");
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(if state.editing_id.is_some() {
+                                        "Cập nhật"
+                                    } else {
+                                        "Thêm liên hệ"
+                                    })
+                                    .size(12.5)
+                                    .color(tokens.accent_ink),
+                                )
+                                .fill(tokens.accent)
+                                .corner_radius(CornerRadius::same(14)),
+                            )
+                            .clicked()
+                        {
+                            match state.build_input() {
+                                Ok(input) => {
+                                    pending_save = Some((state.editing_id.clone(), input));
+                                }
+                                Err(err) => {
+                                    state.error = Some(err);
+                                    state.status = None;
+                                }
+                            }
+                        }
+                        if state.editing_id.is_some()
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Hủy sửa").size(12.5).color(tokens.ink),
+                                    )
+                                    .fill(tokens.surface)
+                                    .stroke(Stroke::new(1.0, tokens.line))
+                                    .corner_radius(CornerRadius::same(14)),
+                                )
+                                .clicked()
+                        {
+                            state.reset_form();
+                        }
+                    });
+                });
+
+            if let Some(err) = &state.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(err).size(12.0).color(tokens.now));
+            } else if let Some(msg) = &state.status {
+                ui.add_space(4.0);
+                ui.label(RichText::new(msg).size(12.0).color(tokens.accent));
+            }
+
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("Danh bạ cá nhân ({})", contacts.len()))
+                    .size(13.0)
+                    .strong()
+                    .color(tokens.ink),
+            );
+            ui.add_space(4.0);
+
+            egui::ScrollArea::vertical()
+                .max_height(210.0)
+                .show(ui, |ui| {
+                    if contacts.is_empty() {
+                        ui.label(
+                            RichText::new("Chưa có liên hệ nào.")
+                                .size(12.5)
+                                .color(tokens.faint),
+                        );
+                    }
+                    for c in &contacts {
+                        Frame::new()
+                            .fill(tokens.surface)
+                            .stroke(Stroke::new(1.0, tokens.line))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(&c.name)
+                                                .size(13.0)
+                                                .strong()
+                                                .color(tokens.ink),
+                                        );
+                                        let mut sub = c.email.clone();
+                                        if let Some(bday) = format_contact_birthday(c) {
+                                            sub.push_str(&format!(" · Sinh nhật {bday}"));
+                                        }
+                                        ui.label(
+                                            RichText::new(sub).size(11.5).color(tokens.muted),
+                                        );
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Xóa")
+                                                            .size(11.5)
+                                                            .color(tokens.now),
+                                                    )
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE),
+                                                )
+                                                .clicked()
+                                            {
+                                                pending_delete = Some(c.id.clone());
+                                            }
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Sửa")
+                                                            .size(11.5)
+                                                            .color(tokens.accent),
+                                                    )
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE),
+                                                )
+                                                .clicked()
+                                            {
+                                                state.load_contact(c);
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+        });
+
+    if let Some((editing_id, input)) = pending_save {
+        if let Some(id) = editing_id {
+            source.update_contact(&id, input, ctx);
+        } else {
+            source.create_contact(input, ctx);
+        }
+    }
+    if let Some(id) = pending_delete {
+        if state.editing_id.as_deref() == Some(id.as_str()) {
+            state.reset_form();
+        }
+        source.delete_contact(&id, ctx);
+    }
+    if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        state.open = false;
+    }
 }

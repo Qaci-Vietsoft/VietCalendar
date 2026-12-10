@@ -8,10 +8,123 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
 use tokio::runtime::Handle;
 use vietcal_client::{
-    AllDay as ApiAllDay, Attendee, AvailabilityInput, Busy, Contact, Department, Event as ApiEvent,
-    EventInput, EventKind as ApiEventKind, Group, ImportResult, Invitation, Range, Repeat,
-    Resource, Response, Scope, SolarRule, Timed as ApiTimed, User, When as ApiWhen,
+    AllDay as ApiAllDay, Attendee, AvailabilityInput, BirthdayCalendar, Busy, Contact,
+    ContactInput, Department, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Group,
+    ImportResult, Invitation, Range, Repeat, Resource, Response, Scope, SolarRule,
+    Timed as ApiTimed, User, When as ApiWhen,
 };
+
+pub const BIRTHDAYS_CALENDAR_ID: &str = "birthdays";
+
+pub fn birthdays_calendar() -> Calendar {
+    Calendar {
+        id: BIRTHDAYS_CALENDAR_ID.to_string(),
+        name: "Sinh nhật".to_string(),
+        color: "#db2777".to_string(),
+        group: CalendarGroup::Mine,
+        visible: true,
+        effective_role: EffectiveRole::Details,
+        owner_id: String::new(),
+        resource_id: None,
+    }
+}
+
+pub fn project_contact_birthdays(
+    contacts: &[Contact],
+    start: NaiveDate,
+    end: NaiveDate,
+) -> Vec<Occurrence> {
+    let mut out = Vec::new();
+    let mut day = start;
+    while day <= end {
+        if let (Ok(l), Ok(l_days)) = (
+            vietcal_core::lunar::solar_to_lunar(day),
+            vietcal_core::lunar::lunar_month_days(day),
+        ) {
+            for c in contacts {
+                let (Some(b_month), Some(b_day)) = (c.birthday_month, c.birthday_day) else {
+                    continue;
+                };
+                let b_month = b_month as i32;
+                let b_day = b_day as i32;
+                let b_cal = c.birthday_calendar.unwrap_or(BirthdayCalendar::Solar);
+                let b_leap = c.birthday_leap_month.unwrap_or(false);
+                let matched = match b_cal {
+                    BirthdayCalendar::Lunar => {
+                        let expected_day = b_day.min(l_days);
+                        let leap_matches = if b_leap {
+                            if vietcal_core::lunar::has_leap_month(l.year, b_month) {
+                                l.leap
+                            } else {
+                                !l.leap
+                            }
+                        } else {
+                            !l.leap
+                        };
+                        l.month == b_month && l.day == expected_day && leap_matches
+                    }
+                    BirthdayCalendar::Solar => {
+                        let max_day = match b_month {
+                            2 => {
+                                let y = day.year();
+                                if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                                    29
+                                } else {
+                                    28
+                                }
+                            }
+                            4 | 6 | 9 | 11 => 30,
+                            _ => 31,
+                        };
+                        day.month() == b_month as u32 && day.day() == b_day.min(max_day) as u32
+                    }
+                };
+                if !matched {
+                    continue;
+                }
+                let mut notes = Vec::new();
+                if let Some(y) = c.birthday_year.map(|y| y as i32) {
+                    let age = match b_cal {
+                        BirthdayCalendar::Lunar => l.year - y,
+                        BirthdayCalendar::Solar => day.year() - y,
+                    };
+                    if age > 0 {
+                        notes.push(format!("{age} tuổi"));
+                    }
+                }
+                if b_cal == BirthdayCalendar::Lunar {
+                    let leap_s = if b_leap { "N" } else { "" };
+                    notes.push(format!("{b_day}/{b_month}{leap_s} âm lịch"));
+                }
+                let title = if notes.is_empty() {
+                    format!("Sinh nhật {}", c.name)
+                } else {
+                    format!("Sinh nhật {} ({})", c.name, notes.join(" · "))
+                };
+                out.push(Occurrence {
+                    event_id: format!("birthday:{}", c.id),
+                    instance_key: day.to_string(),
+                    calendar_id: BIRTHDAYS_CALENDAR_ID.to_string(),
+                    title,
+                    when: When::AllDay {
+                        start_date: day,
+                        end_date_exclusive: day + Duration::days(1),
+                    },
+                    kind: EventKind::Event,
+                    busy: false,
+                    is_invited: false,
+                    answer: AttendeeAnswer::Yes,
+                    location: None,
+                });
+            }
+        }
+        let Some(next) = day.succ_opt() else {
+            break;
+        };
+        day = next;
+    }
+    out
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectiveRole {
@@ -238,6 +351,12 @@ pub trait CalendarSource {
     fn contacts(&self) -> &[Contact] {
         &[]
     }
+    fn create_contact(&mut self, _input: ContactInput, _ctx: &egui::Context) {}
+    fn update_contact(&mut self, _id: &str, _input: ContactInput, _ctx: &egui::Context) {}
+    fn delete_contact(&mut self, _id: &str, _ctx: &egui::Context) {}
+    fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
+        None
+    }
     fn resources(&self) -> &[Resource] {
         &[]
     }
@@ -385,6 +504,11 @@ enum ClientMsg {
     Suggestions(Result<Vec<Range>, String>),
     IcsExport(Result<(String, String), String>),
     IcsImport(Result<ImportResult, String>),
+    ContactSaved(Result<Contact, String>),
+    ContactDeleted {
+        id: String,
+        result: Result<(), String>,
+    },
 }
 
 /// Live `vietcal-client` backed `CalendarSource`.
@@ -420,6 +544,7 @@ pub struct VietCalClientSource {
     suggestions_result: Option<Result<Vec<Range>, String>>,
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
+    contact_feedback: VecDeque<Result<String, String>>,
     // D4 offline SQLite cache, mutation queue & conflict
     store: Option<OfflineStore>,
     is_offline: bool,
@@ -496,6 +621,7 @@ impl VietCalClientSource {
             suggestions_result: None,
             ics_export_result: None,
             ics_import_result: None,
+            contact_feedback: VecDeque::new(),
             store,
             is_offline: false,
             simulated_offline: false,
@@ -569,7 +695,8 @@ impl VietCalClientSource {
         self.error = None;
 
         let client = self.client.clone();
-        let cal_ids: Vec<String> = self.calendars.iter().map(|c| c.id.clone()).collect();
+        let mut cal_ids: Vec<String> = self.calendars.iter().map(|c| c.id.clone()).collect();
+        cal_ids.push(BIRTHDAYS_CALENDAR_ID.to_string());
         let range = vietcal_client::Range {
             start: format!("{start}T00:00:00+07:00"),
             end: format!("{}T00:00:00+07:00", end + Duration::days(1)),
@@ -1000,6 +1127,32 @@ impl CalendarSource for VietCalClientSource {
                     }
                     self.ics_import_result = Some(res);
                 }
+                ClientMsg::ContactSaved(res) => match res {
+                    Ok(saved) => {
+                        if let Some(existing) = self.contacts.iter_mut().find(|c| c.id == saved.id)
+                        {
+                            *existing = saved;
+                        } else {
+                            self.contacts.push(saved);
+                        }
+                        self.contacts.sort_by_key(|a| a.name.to_lowercase());
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                        self.contact_feedback
+                            .push_back(Ok("Đã lưu liên hệ.".to_string()));
+                    }
+                    Err(e) => self.contact_feedback.push_back(Err(e)),
+                },
+                ClientMsg::ContactDeleted { id, result } => match result {
+                    Ok(()) => {
+                        self.contacts.retain(|c| c.id != id);
+                        self.loaded_range = None;
+                        self.in_flight_range = None;
+                        self.contact_feedback
+                            .push_back(Ok("Đã xóa liên hệ.".to_string()));
+                    }
+                    Err(e) => self.contact_feedback.push_back(Err(e)),
+                },
             }
         }
         calendars_changed
@@ -1027,6 +1180,9 @@ impl CalendarSource for VietCalClientSource {
     }
 
     fn fetch_event(&mut self, event_id: &str, instance_key: Option<&str>, ctx: &egui::Context) {
+        if event_id.starts_with("birthday:") {
+            return;
+        }
         let client = self.client.clone();
         let event_id = event_id.to_string();
         let instance_key = instance_key.map(str::to_string);
@@ -1218,6 +1374,50 @@ impl CalendarSource for VietCalClientSource {
     }
     fn contacts(&self) -> &[Contact] {
         &self.contacts
+    }
+    fn create_contact(&mut self, input: ContactInput, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .create_contact(&input)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::ContactSaved(res));
+            ctx.request_repaint();
+        });
+    }
+    fn update_contact(&mut self, id: &str, input: ContactInput, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let id = id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .update_contact(&id, &input)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::ContactSaved(res));
+            ctx.request_repaint();
+        });
+    }
+    fn delete_contact(&mut self, id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let id = id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .delete_contact(&id)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::ContactDeleted { id, result: res });
+            ctx.request_repaint();
+        });
+    }
+    fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
+        self.contact_feedback.pop_front()
     }
     fn resources(&self) -> &[Resource] {
         &self.resources
@@ -1691,6 +1891,7 @@ pub struct InMemoryFixtureSource {
     suggestions_result: Option<Result<Vec<Range>, String>>,
     ics_export_result: Option<Result<(String, String), String>>,
     ics_import_result: Option<Result<ImportResult, String>>,
+    contact_feedback: VecDeque<Result<String, String>>,
     store: Option<OfflineStore>,
 }
 
@@ -1846,6 +2047,11 @@ impl InMemoryFixtureSource {
             id: "ct-1".into(),
             name: "Đối tác Bảo Châu".into(),
             email: "chau@partner.vn".into(),
+            birthday_month: Some(8),
+            birthday_day: Some(15),
+            birthday_year: Some(1995),
+            birthday_calendar: Some(BirthdayCalendar::Lunar),
+            birthday_leap_month: Some(false),
         }];
         let resources = vec![
             Resource {
@@ -1927,6 +2133,7 @@ impl InMemoryFixtureSource {
             suggestions_result: None,
             ics_export_result: None,
             ics_import_result: None,
+            contact_feedback: VecDeque::new(),
             store: OfflineStore::open_in_memory().ok(),
         }
     }
@@ -2320,11 +2527,14 @@ impl CalendarSource for InMemoryFixtureSource {
     }
 
     fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence> {
-        self.occurrences
+        let mut out: Vec<Occurrence> = self
+            .occurrences
             .iter()
             .filter(|o| o.intersects_dates(start, end))
             .cloned()
-            .collect()
+            .collect();
+        out.extend(project_contact_birthdays(&self.contacts, start, end));
+        out
     }
 
     fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
@@ -2491,6 +2701,43 @@ impl CalendarSource for InMemoryFixtureSource {
     }
     fn contacts(&self) -> &[Contact] {
         &self.contacts
+    }
+    fn create_contact(&mut self, input: ContactInput, _ctx: &egui::Context) {
+        let id = format!("ct-{}", self.next_id);
+        self.next_id += 1;
+        self.contacts.push(Contact {
+            id,
+            name: input.name,
+            email: input.email,
+            birthday_month: input.birthday_month,
+            birthday_day: input.birthday_day,
+            birthday_year: input.birthday_year,
+            birthday_calendar: input.birthday_calendar,
+            birthday_leap_month: input.birthday_leap_month,
+        });
+        self.contact_feedback
+            .push_back(Ok("Đã lưu liên hệ.".to_string()));
+    }
+    fn update_contact(&mut self, id: &str, input: ContactInput, _ctx: &egui::Context) {
+        if let Some(c) = self.contacts.iter_mut().find(|c| c.id == id) {
+            c.name = input.name;
+            c.email = input.email;
+            c.birthday_month = input.birthday_month;
+            c.birthday_day = input.birthday_day;
+            c.birthday_year = input.birthday_year;
+            c.birthday_calendar = input.birthday_calendar;
+            c.birthday_leap_month = input.birthday_leap_month;
+            self.contact_feedback
+                .push_back(Ok("Đã lưu liên hệ.".to_string()));
+        }
+    }
+    fn delete_contact(&mut self, id: &str, _ctx: &egui::Context) {
+        self.contacts.retain(|c| c.id != id);
+        self.contact_feedback
+            .push_back(Ok("Đã xóa liên hệ.".to_string()));
+    }
+    fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
+        self.contact_feedback.pop_front()
     }
     fn resources(&self) -> &[Resource] {
         &self.resources
@@ -2805,4 +3052,57 @@ fn event_to_occurrence(ev: &ApiEvent, instance_key: &str) -> Option<Occurrence> 
         answer: AttendeeAnswer::Yes,
         location: ev.location.clone(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_contact_birthdays_handles_solar_lunar_and_short_month_clamp() {
+        let contacts = vec![
+            Contact {
+                id: "c-lunar".into(),
+                name: "Lan".into(),
+                email: "lan@example.com".into(),
+                birthday_month: Some(8),
+                birthday_day: Some(15),
+                birthday_year: Some(1996),
+                birthday_calendar: Some(BirthdayCalendar::Lunar),
+                birthday_leap_month: Some(false),
+            },
+            Contact {
+                id: "c-short".into(),
+                name: "Tùng".into(),
+                email: "tung@example.com".into(),
+                birthday_month: Some(2),
+                birthday_day: Some(30),
+                birthday_year: None,
+                birthday_calendar: Some(BirthdayCalendar::Lunar),
+                birthday_leap_month: Some(false),
+            },
+            Contact {
+                id: "c-solar".into(),
+                name: "Huy".into(),
+                email: "huy@example.com".into(),
+                birthday_month: Some(9),
+                birthday_day: Some(10),
+                birthday_year: Some(1990),
+                birthday_calendar: Some(BirthdayCalendar::Solar),
+                birthday_leap_month: Some(false),
+            },
+        ];
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let occs = project_contact_birthdays(&contacts, start, end);
+        assert!(occs.iter().any(|o| o.event_id == "birthday:c-lunar"
+            && o.instance_key == "2026-09-25"
+            && o.title.contains("15/8 âm lịch")));
+        assert!(occs.iter().any(|o| o.event_id == "birthday:c-short"
+            && o.instance_key == "2026-04-16"
+            && o.title.contains("Tùng")));
+        assert!(occs.iter().any(|o| o.event_id == "birthday:c-solar"
+            && o.instance_key == "2026-09-10"
+            && o.title.contains("36 tuổi")));
+    }
 }

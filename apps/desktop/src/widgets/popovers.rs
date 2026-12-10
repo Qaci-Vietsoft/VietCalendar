@@ -423,9 +423,12 @@ pub fn show_event_popover(
             EffectiveRole::Edit | EffectiveRole::Manage
         )
     });
-    let cal_color = cal
-        .map(|c| tokens.resolve_calendar_color(&c.color))
-        .unwrap_or(tokens.cal_jade);
+    let cal_color = if state.occ.calendar_id == crate::data::BIRTHDAYS_CALENDAR_ID {
+        tokens.resolve_calendar_color("#db2777")
+    } else {
+        cal.map(|c| tokens.resolve_calendar_color(&c.color))
+            .unwrap_or(tokens.cal_jade)
+    };
     let attendees = source.get_attendees(&state.occ.event_id).unwrap_or(&[]);
     let guests = state
         .full_event
@@ -461,7 +464,9 @@ pub fn show_event_popover(
                             {
                                 action = EventPopoverAction::Close;
                             }
-                            if editable {
+                            let is_birthday =
+                                state.occ.calendar_id == crate::data::BIRTHDAYS_CALENDAR_ID;
+                            if editable && !is_birthday {
                                 if icon_button(
                                     ui,
                                     32.0,
@@ -487,15 +492,16 @@ pub fn show_event_popover(
                                     action = EventPopoverAction::Edit;
                                 }
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Lịch sử").size(12.0).color(tokens.muted),
+                            if !is_birthday
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Lịch sử").size(12.0).color(tokens.muted),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
                                     )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
-                                )
-                                .clicked()
+                                    .clicked()
                             {
                                 action = EventPopoverAction::History;
                             }
@@ -515,7 +521,7 @@ pub fn show_event_popover(
                             ui.label(RichText::new(when_line).size(13.0).color(tokens.muted));
                             let lunar = solar_to_lunar(lunar_date);
                             ui.label(
-                                RichText::new(lunar.full_label())
+                                RichText::new(lunar.full_label_with_can_chi())
                                     .size(12.0)
                                     .color(tokens.faint),
                             );
@@ -916,14 +922,21 @@ pub fn show_scope_dialog(
 
 pub fn describe_repeat(repeat: &Repeat) -> String {
     match repeat {
-        Repeat::LunarRule(l) => match l.frequency {
-            vietcal_client::LunarFrequency::Monthly => {
-                format!("Hằng tháng âm lịch (ngày {})", l.day)
+        Repeat::LunarRule(l) => {
+            let base = match l.frequency {
+                vietcal_client::LunarFrequency::Monthly => {
+                    format!("Hằng tháng âm lịch (ngày {})", l.day)
+                }
+                vietcal_client::LunarFrequency::Yearly => {
+                    format!("Hằng năm âm lịch ({}/{})", l.day, l.month.unwrap_or(1))
+                }
+            };
+            if l.short_month == Some(vietcal_client::ShortMonth::ClampLastDay) {
+                format!("{base} · tháng thiếu sang ngày 29")
+            } else {
+                base
             }
-            vietcal_client::LunarFrequency::Yearly => {
-                format!("Hằng năm âm lịch ({}/{})", l.day, l.month.unwrap_or(1))
-            }
-        },
+        }
         Repeat::SolarRule(s) => match s.rrule.as_str() {
             "FREQ=DAILY" => "Hằng ngày".to_string(),
             "FREQ=WEEKLY" => "Hằng tuần".to_string(),

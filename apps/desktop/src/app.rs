@@ -4,9 +4,9 @@ use crate::auth::{
 };
 use crate::cache::wipe_account_cache;
 use crate::data::{
-    AttendeeAnswer, Calendar, CalendarSource, EffectiveRole, InMemoryFixtureSource,
-    MutationOutcome, Occurrence, VietCalClientSource, When, event_to_input, format_local_rfc3339,
-    occurrence_to_fallback_event,
+    AttendeeAnswer, BIRTHDAYS_CALENDAR_ID, Calendar, CalendarSource, EffectiveRole,
+    InMemoryFixtureSource, MutationOutcome, Occurrence, VietCalClientSource, When,
+    birthdays_calendar, event_to_input, format_local_rfc3339, occurrence_to_fallback_event,
 };
 use crate::lunar::LunarDisplayMode;
 use crate::notifications::AlarmManager;
@@ -19,8 +19,9 @@ use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, sho
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
 use crate::widgets::d3::{
-    BellPanelAction, ConflictAction, HistoryAction, HistoryDialogState, IcsDialogState,
-    show_bell_panel, show_conflict_dialog, show_history_dialog, show_ics_dialog,
+    BellPanelAction, ConflictAction, ContactsDialogState, HistoryAction, HistoryDialogState,
+    IcsDialogState, show_bell_panel, show_conflict_dialog, show_contacts_dialog,
+    show_history_dialog, show_ics_dialog,
 };
 use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
 use crate::widgets::help::{
@@ -121,6 +122,7 @@ pub struct VietCalendarApp {
     people_query: String,
     my_calendars_open: bool,
     other_calendars_open: bool,
+    pub show_birthdays: bool,
     status_hint: Option<String>,
     fonts_configured: bool,
 
@@ -143,6 +145,7 @@ pub struct VietCalendarApp {
     bell_menu_open: bool,
     bell_btn_rect: Rect,
     pub ics_dialog: IcsDialogState,
+    pub contacts_dialog: ContactsDialogState,
     pub alarm_manager: AlarmManager,
     people_debounce_until: Option<std::time::Instant>,
     last_overlay_key: String,
@@ -243,6 +246,7 @@ impl VietCalendarApp {
             people_query: String::new(),
             my_calendars_open: true,
             other_calendars_open: true,
+            show_birthdays: true,
             status_hint: None,
             fonts_configured: false,
             quick_create: None,
@@ -261,6 +265,7 @@ impl VietCalendarApp {
             bell_menu_open: false,
             bell_btn_rect: Rect::NOTHING,
             ics_dialog: IcsDialogState::default(),
+            contacts_dialog: ContactsDialogState::default(),
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
@@ -323,6 +328,7 @@ impl VietCalendarApp {
             people_query: String::new(),
             my_calendars_open: true,
             other_calendars_open: true,
+            show_birthdays: true,
             status_hint: None,
             fonts_configured: false,
             quick_create: None,
@@ -344,6 +350,7 @@ impl VietCalendarApp {
             bell_menu_open: false,
             bell_btn_rect: Rect::NOTHING,
             ics_dialog: IcsDialogState::default(),
+            contacts_dialog: ContactsDialogState::default(),
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
@@ -446,12 +453,15 @@ impl VietCalendarApp {
     }
 
     fn visible_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence> {
-        let visible_ids: HashSet<&str> = self
+        let mut visible_ids: HashSet<&str> = self
             .calendars
             .iter()
             .filter(|c| c.visible)
             .map(|c| c.id.as_str())
             .collect();
+        if self.show_birthdays {
+            visible_ids.insert(BIRTHDAYS_CALENDAR_ID);
+        }
         self.source
             .list_occurrences(start, end)
             .into_iter()
@@ -1286,6 +1296,7 @@ impl eframe::App for VietCalendarApp {
                             people_query_changed: &mut people_query_changed,
                             my_calendars_open: &mut self.my_calendars_open,
                             other_calendars_open: &mut self.other_calendars_open,
+                            show_birthdays: &mut self.show_birthdays,
                             calendars: &mut self.calendars,
                             status_hint: &mut self.status_hint,
                         },
@@ -1294,6 +1305,11 @@ impl eframe::App for VietCalendarApp {
                     self.tour_anchors.people_box = side.people_box_rect;
                     if let Some(d) = side.picked_date {
                         self.anchor_date = d;
+                    }
+                    if side.open_contacts {
+                        self.contacts_dialog.open = true;
+                        self.contacts_dialog.status = None;
+                        self.contacts_dialog.error = None;
                     }
                     if side.create_clicked {
                         self.open_quick_create_at(
@@ -1373,8 +1389,10 @@ impl eframe::App for VietCalendarApp {
                         });
                 }
 
-                let cal_map: HashMap<&str, &Calendar> =
+                let bday_cal = birthdays_calendar();
+                let mut cal_map: HashMap<&str, &Calendar> =
                     self.calendars.iter().map(|c| (c.id.as_str(), c)).collect();
+                cal_map.insert(BIRTHDAYS_CALENDAR_ID, &bday_cal);
                 self.tour_anchors.grid_center = ui.available_rect_before_wrap().center();
 
                 let draft_slot = self.quick_create.as_ref().map(|qc| {
@@ -1802,6 +1820,16 @@ impl eframe::App for VietCalendarApp {
                 &self.calendars,
                 self.source.as_mut(),
                 &mut self.ics_dialog,
+            );
+        }
+
+        // Contacts & birthdays dialog
+        if self.contacts_dialog.open {
+            show_contacts_dialog(
+                &ctx,
+                &tokens,
+                self.source.as_mut(),
+                &mut self.contacts_dialog,
             );
         }
 

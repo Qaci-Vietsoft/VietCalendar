@@ -2096,6 +2096,11 @@ components:
           - regular
           - leap
           - both
+        shortMonth:
+          type: string
+          enum:
+          - clamp_last_day
+          - skip
       additionalProperties: false
       required:
       - frequency
@@ -2272,6 +2277,12 @@ components:
           type: integer
         leap:
           type: boolean
+        canChiYear:
+          type: string
+        canChiMonth:
+          type: string
+        canChiDay:
+          type: string
         labels:
           type: array
           items:
@@ -2291,6 +2302,9 @@ components:
       - lunarMonth
       - lunarYear
       - leap
+      - canChiYear
+      - canChiMonth
+      - canChiDay
       - labels
     AdjustmentInput:
       type: object
@@ -2439,6 +2453,25 @@ components:
         email:
           type: string
           format: email
+        birthdayMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        birthdayDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        birthdayYear:
+          type: integer
+          minimum: 1900
+          maximum: 2099
+        birthdayCalendar:
+          type: string
+          enum:
+          - solar
+          - lunar
+        birthdayLeapMonth:
+          type: boolean
       additionalProperties: false
       required:
       - name
@@ -2453,6 +2486,25 @@ components:
         email:
           type: string
           format: email
+        birthdayMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        birthdayDay:
+          type: integer
+          minimum: 1
+          maximum: 31
+        birthdayYear:
+          type: integer
+          minimum: 1900
+          maximum: 2099
+        birthdayCalendar:
+          type: string
+          enum:
+          - solar
+          - lunar
+        birthdayLeapMonth:
+          type: boolean
       additionalProperties: false
       required:
       - id

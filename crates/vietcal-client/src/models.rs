@@ -65,12 +65,29 @@ pub struct CalendarInput {
     pub org_default: Permission,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BirthdayCalendar {
+    Solar,
+    Lunar,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contact {
     pub id: String,
     pub name: String,
     pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_month: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_day: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_year: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_calendar: Option<BirthdayCalendar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_leap_month: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -78,6 +95,16 @@ pub struct Contact {
 pub struct ContactInput {
     pub name: String,
     pub email: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_month: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_day: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_year: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_calendar: Option<BirthdayCalendar>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birthday_leap_month: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -95,6 +122,9 @@ pub struct Day {
     pub lunar_month: i64,
     pub lunar_year: i64,
     pub leap: bool,
+    pub can_chi_year: String,
+    pub can_chi_month: String,
+    pub can_chi_day: String,
     pub labels: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub solar_term: Option<String>,
@@ -247,6 +277,13 @@ pub enum Repeat {
     LunarRule(LunarRule),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShortMonth {
+    ClampLastDay,
+    Skip,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LunarRule {
@@ -257,6 +294,8 @@ pub struct LunarRule {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
     pub leap_month: LeapMonth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_month: Option<ShortMonth>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

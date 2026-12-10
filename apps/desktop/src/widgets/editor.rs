@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use vietcal_client::{
     AllDay as ApiAllDay, AvailabilityInput, Event as ApiEvent, EventInput,
     EventKind as ApiEventKind, Guest, LeapMonth, LunarFrequency, LunarRule, Range, Reminder,
-    ReminderChannel, Repeat, Resource, SolarRule, Timed as ApiTimed, User, When as ApiWhen,
+    ReminderChannel, Repeat, Resource, ShortMonth, SolarRule, Timed as ApiTimed, User,
+    When as ApiWhen,
 };
 
 const TIMEZONES: &[&str] = &[
@@ -76,6 +77,7 @@ pub struct RepeatForm {
     pub lunar_day: i64,
     pub lunar_month: i64,
     pub leap_month: LeapMonth,
+    pub short_month: ShortMonth,
 }
 
 impl RepeatForm {
@@ -89,6 +91,7 @@ impl RepeatForm {
             lunar_day: lunar.day as i64,
             lunar_month: lunar.month as i64,
             leap_month: LeapMonth::Regular,
+            short_month: ShortMonth::Skip,
         };
         let Some(rep) = repeat else {
             return form;
@@ -102,6 +105,7 @@ impl RepeatForm {
                 form.lunar_day = l.day;
                 form.lunar_month = l.month.unwrap_or(lunar.month as i64);
                 form.leap_month = l.leap_month;
+                form.short_month = l.short_month.unwrap_or(ShortMonth::Skip);
                 form.until = l.until.clone().unwrap_or_default();
             }
             Repeat::SolarRule(s) => {
@@ -167,6 +171,7 @@ impl RepeatForm {
                     },
                     until,
                     leap_month: self.leap_month,
+                    short_month: Some(self.short_month),
                 })))
             }
             RepeatPreset::Custom => {
@@ -693,6 +698,37 @@ pub fn show_event_editor(
                                         egui::Role::ComboBox,
                                         true,
                                         "Tháng nhuận",
+                                    )
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Tháng thiếu (29 ngày):")
+                                        .size(12.5)
+                                        .color(tokens.muted),
+                                );
+                                let short_cb = egui::ComboBox::from_id_salt("ed_short_month_combo")
+                                    .selected_text(match state.repeat.short_month {
+                                        ShortMonth::Skip => "Bỏ qua tháng thiếu",
+                                        ShortMonth::ClampLastDay => "Chuyển sang ngày 29",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut state.repeat.short_month,
+                                            ShortMonth::Skip,
+                                            "Bỏ qua tháng thiếu",
+                                        );
+                                        ui.selectable_value(
+                                            &mut state.repeat.short_month,
+                                            ShortMonth::ClampLastDay,
+                                            "Chuyển sang ngày 29",
+                                        );
+                                    });
+                                short_cb.response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::ComboBox,
+                                        true,
+                                        "Quy tắc tháng thiếu",
                                     )
                                 });
                             });
