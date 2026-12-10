@@ -72,51 +72,8 @@ pub fn next_free_color_index(followed: &[FollowedPerson]) -> usize {
         .unwrap_or(followed.len() % MAX_FOLLOWED_PEOPLE)
 }
 
-/// Vietnamese-diacritic-insensitive, case-insensitive folding for directory & guest matching.
-pub fn fold_vi(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        let mapped = match ch {
-            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ'
-            | 'ẩ' | 'ẫ' | 'ậ' | 'À' | 'Á' | 'Ả' | 'Ã' | 'Ạ' | 'Ă' | 'Ằ' | 'Ắ' | 'Ẳ' | 'Ẵ' | 'Ặ'
-            | 'Â' | 'Ầ' | 'Ấ' | 'Ẩ' | 'Ẫ' | 'Ậ' => 'a',
-            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' | 'È' | 'É' | 'Ẻ'
-            | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ể' | 'Ễ' | 'Ệ' => 'e',
-            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' | 'Ì' | 'Í' | 'Ỉ' | 'Ĩ' | 'Ị' => 'i',
-            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ'
-            | 'ở' | 'ỡ' | 'ợ' | 'Ò' | 'Ó' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ổ' | 'Ỗ' | 'Ộ'
-            | 'Ơ' | 'Ờ' | 'Ớ' | 'Ở' | 'Ỡ' | 'Ợ' => 'o',
-            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' | 'Ù' | 'Ú' | 'Ủ'
-            | 'Ũ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ử' | 'Ữ' | 'Ự' => 'u',
-            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' | 'Ỳ' | 'Ý' | 'Ỷ' | 'Ỹ' | 'Ỵ' => 'y',
-            'đ' | 'Đ' => 'd',
-            // Skip Unicode combining diacritical marks (for NFD inputs)
-            '\u{0300}'..='\u{036F}' => continue,
-            other => {
-                for lc in other.to_lowercase() {
-                    out.push(lc);
-                }
-                continue;
-            }
-        };
-        out.push(mapped);
-    }
-    out
-}
-
-/// Returns true if any field contains all whitespace-separated tokens of `query`
-/// after Vietnamese diacritic folding.
-pub fn matches_vi(query: &str, fields: &[&str]) -> bool {
-    let q = fold_vi(query.trim());
-    if q.is_empty() {
-        return true;
-    }
-    let tokens: Vec<&str> = q.split_whitespace().collect();
-    fields.iter().any(|f| {
-        let folded = fold_vi(f);
-        tokens.iter().all(|tok| folded.contains(tok))
-    })
-}
+/// Shared Vietnamese collation and diacritic-insensitive matching helpers from `vietcal-core`.
+pub use vietcal_core::vietnamese::{compare_vietnamese_name, fold_vi, matches_vi};
 
 /// Subtracts `known` intervals from `busy` intervals so detailed events are never drawn twice.
 pub fn subtract_intervals(
@@ -239,6 +196,30 @@ mod tests {
         assert_eq!(fold_vi("Phạm Ngọc Linh"), "pham ngoc linh");
         assert!(matches_vi("tran ha", &["Trần Thu Hà", "ha@example.com"]));
         assert!(matches_vi("dat", &["Đặng Quốc Đạt"]));
+    }
+
+    #[test]
+    fn desktop_people_sort_matches_vietnamese_given_name_order() {
+        let mut names = vec![
+            "Nguyễn Minh Bình",
+            "Phạm Thành Đạt",
+            "Lê Quốc Dũng",
+            "Trần Văn An",
+            "Vũ Ân",
+            "Vũ An",
+        ];
+        names.sort_by(|a, b| compare_vietnamese_name(a, b));
+        assert_eq!(
+            names,
+            vec![
+                "Trần Văn An",
+                "Vũ An",
+                "Vũ Ân",
+                "Nguyễn Minh Bình",
+                "Lê Quốc Dũng",
+                "Phạm Thành Đạt",
+            ]
+        );
     }
 
     #[test]

@@ -1115,35 +1115,47 @@ fn show_guest_picker(
         }
     }
 
-    for p in people {
-        if !already_taken(&p.email) && matches_vi(q, &[&p.name, &p.email]) {
-            options.push(GuestOption {
-                label: p.name.clone(),
-                detail: p.email.clone(),
-                guests: vec![Guest {
-                    email: p.email.clone(),
-                    name: Some(p.name.clone()),
-                }],
-            });
-        }
+    let mut matched_people: Vec<&User> = people
+        .iter()
+        .filter(|p| !already_taken(&p.email) && matches_vi(q, &[&p.name, &p.email]))
+        .collect();
+    matched_people.sort_by(|a, b| {
+        crate::people::compare_vietnamese_name(&a.name, &b.name).then_with(|| a.id.cmp(&b.id))
+    });
+    for p in matched_people {
+        options.push(GuestOption {
+            label: p.name.clone(),
+            detail: p.email.clone(),
+            guests: vec![Guest {
+                email: p.email.clone(),
+                name: Some(p.name.clone()),
+            }],
+        });
     }
 
-    for c in source.contacts() {
-        if !already_taken(&c.email)
-            && !people
-                .iter()
-                .any(|p| p.email.eq_ignore_ascii_case(&c.email))
-            && matches_vi(q, &[&c.name, &c.email])
-        {
-            options.push(GuestOption {
-                label: c.name.clone(),
-                detail: format!("Danh bạ · {}", c.email),
-                guests: vec![Guest {
-                    email: c.email.clone(),
-                    name: Some(c.name.clone()),
-                }],
-            });
-        }
+    let mut matched_contacts: Vec<&vietcal_client::Contact> = source
+        .contacts()
+        .iter()
+        .filter(|c| {
+            !already_taken(&c.email)
+                && !people
+                    .iter()
+                    .any(|p| p.email.eq_ignore_ascii_case(&c.email))
+                && matches_vi(q, &[&c.name, &c.email])
+        })
+        .collect();
+    matched_contacts.sort_by(|a, b| {
+        crate::people::compare_vietnamese_name(&a.name, &b.name).then_with(|| a.email.cmp(&b.email))
+    });
+    for c in matched_contacts {
+        options.push(GuestOption {
+            label: c.name.clone(),
+            detail: format!("Danh bạ · {}", c.email),
+            guests: vec![Guest {
+                email: c.email.clone(),
+                name: Some(c.name.clone()),
+            }],
+        });
     }
 
     if q.contains('@') && q.contains('.') && !already_taken(q) {
