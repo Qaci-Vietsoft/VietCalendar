@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Read-only iCalendar feed subscription
-**Đợt:** Beta
+**Đợt:** MVP
 
 Users SHALL be able to subscribe to an HTTP or HTTPS iCalendar (`.ics`) feed URL. The system SHALL show the feed as a separate read-only calendar and refresh it periodically, reflecting additions, changes and removals without duplicating occurrences. A failed refresh SHALL keep the last successful snapshot and show the failure status.
 
@@ -15,20 +15,35 @@ Users SHALL be able to subscribe to an HTTP or HTTPS iCalendar (`.ics`) feed URL
 - **WHEN** the feed temporarily fails to load or returns invalid calendar data
 - **THEN** the previously loaded events remain visible and the subscription shows the refresh failure.
 
-### Requirement: Academic timetable file import
-**Đợt:** Beta
+### Requirement: Academic timetable paste and file import
+**Đợt:** MVP
 
-The application SHALL accept a school or university timetable from a file, preview the classes with their weekday, local start and end times and term dates, and let a user with write access confirm import to the selected calendar. Confirmed classes SHALL become weekly recurring events restricted to their scheduled term dates. Invalid or missing fields SHALL be reported before confirmation.
+The application SHALL accept a school or university timetable as pasted content or from a file, preview the classes with their weekday, local start and end times and term dates, and let a user with write access confirm import to the selected calendar. Confirmed classes SHALL become weekly recurring events restricted to their scheduled term dates. Invalid or missing fields SHALL be reported before confirmation.
 
 #### Scenario: Import a semester timetable
 
-- **WHEN** a user previews and confirms a timetable file containing classes with valid weekly times and a term range
+- **WHEN** a user pastes a timetable or opens a timetable file, previews its valid weekly times and term range, and confirms the import
 - **THEN** the destination calendar shows the classes at the given local times every scheduled week within the range.
 
 #### Scenario: Correct an invalid timetable
 
 - **WHEN** the file gives a class an end time before its start time
 - **THEN** the preview flags that entry and it is not imported.
+
+### Requirement: Academic portal class and exam schedule import
+**Đợt:** Beta
+
+Once CQ1 provides access to the institution's academic portal, VietCalendar SHALL let users retrieve their class and exam schedules from that portal, preview the available entries, and confirm import to a calendar they can edit. Weekly classes SHALL retain their term bounds and exams SHALL retain their individual dates and times.
+
+#### Scenario: Import classes and exams through CQ1
+
+- **WHEN** an authorized student retrieves a schedule through CQ1 and confirms the preview
+- **THEN** the destination calendar shows recurring classes within their scheduled terms and individual exams on the dates and times supplied by the portal.
+
+#### Scenario: CQ1 access is unavailable
+
+- **WHEN** the portal integration through CQ1 is unavailable
+- **THEN** the application reports that portal retrieval is unavailable and the user can still paste or upload a timetable.
 
 ### Requirement: Pasted event meeting link
 **Đợt:** MVP

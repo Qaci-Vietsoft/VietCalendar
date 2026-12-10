@@ -47,6 +47,7 @@ Active OpenSpec change proposals in `openspec/changes/`:
 | `add-vietnamese-name-sort` | Vietnamese collation and given-name-first sorting for personal contacts and org directory | Vietnamese UX |
 | `add-vietmail-bridge` | Interoperability with VietMail (invite payloads, add-to-calendar deep link, meeting response back to mail) | Suite integration |
 | `add-nl-quick-create` | Vietnamese natural-language event quick-create via pluggable on-device small model / user API key / MCP (MVP→Beta) | Smart capture |
+| `align-vietsoft-scope` | External `.ics` feed subscriptions, pasted or file-based academic timetable import, and meeting links (MVP) | Calendar workflows |
 
 ---
 
@@ -57,13 +58,13 @@ The PoC archives record deferred work for [desktop verification](../openspec/cha
 - Inbound iMIP email RSVP (`.ics` replies from Gmail/Outlook).
 - Personal contacts vCard (`.vcf`) import and export.
 - Organization directory synchronization from F-Eco / org directory service.
-- [Subscribe to an external `.ics` feed and import an academic timetable](../openspec/changes/align-vietsoft-scope/proposal.md) (Beta).
 - Hardening free/busy privacy controls and ≥5-person common-time finder UX on top of existing `availability` and `resources-rooms` capabilities.
 
 ---
 
 ## Beta & General Availability (Later)
 
+- [Import class and exam schedules from an academic portal through CQ1](../openspec/changes/align-vietsoft-scope/proposal.md) (Beta).
 - Two-way sync with Google Calendar, Apple iCloud (CalDAV), and Microsoft Outlook (Graph).
 - Expanded 3-level sharing UX, public booking pages polish, and print view.
 - Out-of-Office (OOO) / Focus time blocks (GA).

@@ -11,7 +11,8 @@ VietCalendar already imports a local iCalendar file and supports weekly recurrin
 ## Decisions
 
 - Store a feed subscription separately from writable calendars. Publish each successful refresh as a snapshot and reuse feed event identities across refreshes so updates and deletions stay consistent.
-- Convert valid timetable rows into weekly series in the selected calendar timezone. Apply the term bounds to each series and reuse normal event write permissions and recurrence handling.
+- Convert valid pasted or file-based timetable rows into weekly series in the selected calendar timezone. Apply the term bounds to each series and reuse normal event write permissions and recurrence handling.
+- Retrieve class and exam schedules only when the institution's portal is available through CQ1. Reuse the import preview and treat dated exams as individual events.
 - Store the meeting URL with event details so viewers with details access can open it. Accept HTTP and HTTPS meeting URLs across providers. Provider recognition may inform display without gating the join action.
 
 ## Risks / Trade-offs
