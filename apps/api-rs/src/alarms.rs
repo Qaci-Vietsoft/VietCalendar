@@ -29,10 +29,6 @@ async fn tick(pool: &PgPool, now: i64) -> Result<()> {
             eprintln!("Alarm skipped for event {}: {}", text(&row["id"]), e.1);
         }
     }
-    let mut conn = pool.acquire().await?;
-    let db = &mut *conn;
-    q!(db, "WITH due AS (UPDATE task SET reminded=reminder WHERE NOT done AND reminder<=$1::timestamptz AND reminded IS DISTINCT FROM reminder
-        RETURNING owner_id,title) INSERT INTO notification(user_id,message) SELECT owner_id,'Nhắc việc: '||title FROM due", iso(now)?);
     Ok(())
 }
 

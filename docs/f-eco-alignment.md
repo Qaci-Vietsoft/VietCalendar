@@ -46,8 +46,8 @@ This document maps every VietSoft requirement for **VietCalendar** against the c
 | 21 | Rooms/resources management and conflict-free booking | **done** | `openspec/specs/resources-rooms/spec.md`, PostgreSQL `btree_gist` exclusion constraint on `reservation`, `RoomPicker.tsx`, `Resources.tsx`. | — |
 | 22 | Personal contacts with vCard (`.vcf`) import/export | **missing** | `contact` table stores `name` and `email` only; no vCard serializer/parser or endpoints. | S |
 | 23 | Org directory synced from F-Eco / org directory | **missing** | `app_user`, `department`, and `org_group` are local DB tables only; no upstream F-Eco/org directory sync adapter. | M |
-| 24 | Subscribe to external `.ics` feed URL | **missing** | Manual `.ics` file import exists; no periodic read-only URL subscription table or background refresher. | M |
-| 25 | Timetable / exam schedule import | **missing** | No structured CSV/XLSX/ICS academic timetable or exam schedule importer. | M |
+| 24 | Subscribe to external `.ics` feed URL | **missing** | Manual `.ics` file import exists; no periodic read-only URL subscription table or background refresher. | M | `align-vietsoft-scope` |
+| 25 | Timetable / exam schedule import | **missing** | No structured CSV/XLSX/ICS academic timetable or exam schedule importer. | M | `align-vietsoft-scope` |
 | 26 | Working hours | **done** | `working_window` table, `apps/api-rs/src/time.rs` validation, `WorkingHours.tsx`, integrated with `availability.rs`. | — |
 
 ---
@@ -69,8 +69,8 @@ This document maps every VietSoft requirement for **VietCalendar** against the c
 
 | # | Requirement | Status | Rationale | Effort |
 | --- | --- | --- | --- | --- |
-| 33 | Built-in video meeting app (paste any meeting link instead) | **not applicable** | Events accept any meeting URL in location/description; dedicated video conferencing is out of scope. | — |
-| 34 | Tasks (belong to VietNotion) | **not applicable** | PoC `tasks-notifications` (`TasksPanel.tsx`) exists in baseline; under VietSoft, tasks live in VietNotion and should be hidden/deprecated in the F-Eco build. | — |
+| 33 | Join a meeting using a pasted link | **missing** | A dedicated meeting link and join action are proposed. VietMeet owns video conferencing. | M | `align-vietsoft-scope` |
+| 34 | Tasks (belong to VietNotion) | **not applicable** | VietNotion owns task management. | — |
 
 ---
 

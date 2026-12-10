@@ -175,7 +175,6 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
         }
         "/calendars" | "/calendars/{id}" | "/calendars/{id}/acl" => calendar_route(db, uid, path, m, id, input).await,
         "/contacts" | "/contacts/{id}" => contacts(db, uid, m, id, input, search).await,
-        "/tasks" | "/tasks/{id}" => tasks(db, uid, m, id, input).await,
         "/notifications" | "/notifications/{id}/read" => notifications(db, uid, m, id).await,
         "/resources" => Ok(json!(q!(db, r#"SELECT id,calendar_id AS "calendarId",name,kind,capacity,floor,equipment FROM resource
             WHERE org_id=$1 ORDER BY kind DESC,floor,name,id"#, org).rows)),
@@ -303,30 +302,6 @@ pub fn changed(rows: Rows, message: &str) -> Result<Value> {
         Err(error(404, message))
     } else {
         Ok(Value::Null)
-    }
-}
-
-async fn tasks(db: &mut Db, user: &str, m: &str, id: &str, input: &Value) -> Result<Value> {
-    let fields = "id,title,done,due,reminder";
-    match m {
-        "GET" => Ok(json!(q!(db, format!("SELECT {fields} FROM task WHERE owner_id=$1 ORDER BY done,due NULLS LAST,created_at,id"), user)
-            .rows.into_iter().map(|r| clean(r, &["due", "reminder"])).collect::<Vec<_>>())),
-        "DELETE" => changed(q!(db, "DELETE FROM task WHERE id=$1 AND owner_id=$2", id, user), "Task unavailable"),
-        _ => {
-            let title = text(&input["title"]).trim();
-            if title.is_empty() { return Err(error(422, "Title required")); }
-            for key in ["due", "reminder"] {
-                if let Some(v) = input[key].as_str() { time::instant(v)?; }
-            }
-            let rows = if id.is_empty() {
-                q!(db, format!("INSERT INTO task(owner_id,title,done,due,reminder) VALUES($1,$2,$3,$4,$5) RETURNING {fields}"),
-                    user, title, input["done"], input["due"], input["reminder"])
-            } else {
-                q!(db, format!("UPDATE task SET title=$2,done=$3,due=$4,reminder=$5 WHERE owner_id=$1 AND id=$6 RETURNING {fields}"),
-                    user, title, input["done"], input["due"], input["reminder"], id)
-            };
-            Ok(clean(required(rows.first(), "Task unavailable")?, &["due", "reminder"]))
-        }
     }
 }
 

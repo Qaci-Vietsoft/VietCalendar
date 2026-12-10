@@ -15,7 +15,7 @@ Historical review of PR #32 (`openspec/`, `README.md`, `.github/workflows/ci.yml
 
 The 12-capability layout is clean, cohesive, and well-aligned with OpenSpec 2.x conventions (`openspec/config.yaml` instead of legacy `project.md`, RFC 2119 `SHALL` requirements, `#### Scenario:` blocks with `**WHEN**` / `**THEN**`, and a clear pointer to `docs/api-contract.yaml` as the `/api/v1` schema source of truth). A future feature change can already be proposed cleanly against these capability names without restructuring.
 
-However, several critical behavioral and security invariants enforced by the Rust API and tested in `check-review.py` / Playwright are missing or slightly misstated. Addressing the **must-fix** items below will prevent future delta proposals from accidentally regressing invitation security, task reminders, recurring resource limits, or booking synchronization.
+However, several critical behavioral and security invariants enforced by the Rust API and tested in `check-review.py` / Playwright are missing or slightly misstated. Addressing the **must-fix** items below will prevent future delta proposals from accidentally regressing invitation security, event reminders, recurring resource limits, or booking synchronization.
 
 ---
 
@@ -28,10 +28,9 @@ However, several critical behavioral and security invariants enforced by the Rus
    - **Issue:** `Guest responses` states that guests can answer via `/events/{id}/rsvp` or `/invites/{token}/rsvp` without distinguishing who can use the authenticated `/events/{id}` routes. In `apps/api-rs/src/invitations.rs` and `apps/api-rs/migrations/007_review_fixes.sql` (verified by `apps/api-rs/scripts/check-review.py`), only `trusted_directory_member` accounts (admins or users assigned to a department or managed group in the organizer's organization) are auto-linked (`attendee.user_id`) on invite. Self-registered accounts not in `trusted_directory_member` receive `404` on `/events/{id}` and `/events/{id}/rsvp` until they claim the invitation via the mailed `/invites/{token}` link while signed in with the matching email; a different signed-in account using the bearer link can submit an RSVP/proposal without gaining in-app access. Additionally, `invitations.rs` rejects guest-list edits on single occurrences (`scope=this`) with `422`.
    - **Concrete fix:** Add requirements/scenarios in `openspec/specs/invitations-rsvp/spec.md` covering: (a) automatic in-app access for trusted directory members vs. required mailed-link claim for untrusted/self-registered accounts with the same email, (b) bearer-link submission by a different account not granting in-app access, and (c) rejecting guest-list changes on single-occurrence edits (`scope=this`).
 
-2. **Omitted task reminders, task due dates/edits/deletes, and `/notifications` endpoints**
+2. **Event reminder delivery and notification endpoints**
    - **File:** `openspec/specs/tasks-notifications/spec.md`
-   - **Issue:** `Personal tasks` only describes creating and completing tasks, and `Reminder delivery` only covers **event** reminders. In reality (`apps/api-rs/src/routes.rs`, `apps/api-rs/src/alarms.rs`, the former browser client), tasks also support optional `due` and `reminder` timestamps, editing, and deletion, and incomplete tasks with a due `reminder` produce an in-app notification (`Nhắc việc: <title>`). The spec also omits the `/notifications` and `/notifications/{id}/read` endpoints, the event reminder offset bounds (`0..=40320` integer minutes), and invalidation of pending queued email reminders when an event is edited or deleted (`alarms::invalidate`).
-   - **Concrete fix:** Expand `Personal tasks` to cover due dates, task reminders, editing, and deletion; expand `Reminder delivery` to include both event reminders (in-app/email, `0..=40320` integer-minute validation, invalidation on edit/delete) and task reminders (in-app only, suppressed once completed), and reference `/notifications` and `/notifications/{id}/read`.
+   - **Concrete fix:** Specify the APIs for notifications and the bounds for event reminder offsets, and invalidate queued event reminders on edit or delete.
 
 3. **Missing 366-day recurring resource reservation cap, adjacent-booking allowance, and projected resource-calendar privacy**
    - **File:** `openspec/specs/resources-rooms/spec.md`
@@ -69,7 +68,7 @@ However, several critical behavioral and security invariants enforced by the Rus
 
 9. **Incomplete quick-create, event popover, and drag-move undo coverage**
    - **File:** the former browser UI spec
-   - **Issue:** `Quick calendar edits` mentions range creation and delete undo, but omits quick-create type tabs (`Sự kiện`, `Việc cần làm`, `Lịch hẹn`), non-modal anchored event popovers (`Chi tiết sự kiện`), and undo (`Hoàn tác`) for drag-moved events (the former browser client). `Keyboard and theme` only samples `T`/`N`/`C`, omitting view keys (`D`/`W`/`M`/`Y`/`A`, `1`–`5`), `J`/`K`/`P`/arrows, `/`, `V`, `B`, `Z`, `?`, and `Esc` (the former browser client).
+   - **Issue:** `Quick calendar edits` mentions range creation and delete undo, but omits quick-create type tabs (`Sự kiện`, `Lịch hẹn`), non-modal anchored event popovers (`Chi tiết sự kiện`), and undo (`Hoàn tác`) for drag-moved events (the former browser client). `Keyboard and theme` only samples `T`/`N`/`C`, omitting view keys (`D`/`W`/`M`/`Y`/`A`, `1`–`5`), `J`/`K`/`P`/arrows, `/`, `B`, `Z`, `?`, and `Esc` (the former browser client).
    - **Concrete fix:** Add quick-create type tabs, non-modal event popover, and move-undo to `Quick calendar edits`, and broaden the shortcut requirement wording to reference the shortcut set shown in `?`.
 
 10. **CI does not validate archived changes**

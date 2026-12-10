@@ -33,7 +33,7 @@ Taken from fresh screenshots of `main` (a76ee97) at 1440×900 and 390×844.
 | # | Element today | Why it is noisy | Fix in v2 |
 | --- | --- | --- | --- |
 | 16 | Header row, then a second row of five tabs | About 90px before the calendar starts | One 56px header; views live in the drawer |
-| 17 | Bottom bar with four labelled items **and** a floating + | Two layers of navigation | Remove the bar. Search in header; tasks and notices in drawer/avatar; keep the + |
+| 17 | Bottom bar with four labelled items **and** a floating + | Two layers of navigation | Remove the bar. Search in header; notices in drawer/avatar; keep the + |
 | 18 | Lunar number in all 42 month cells and the week header | Unreadable density | Same rule as desktop |
 | 19 | Visible resize handle bars on narrow chips | Reads as broken text | Hide until long-press |
 | 20 | "Hôm nay" pill button | Takes a third of the header | Calendar icon showing today's date |
@@ -46,7 +46,6 @@ Taken from fresh screenshots of `main` (a76ee97) at 1440×900 and 390×844.
 | Tìm giờ chung | "Tạo" menu and the event editor |
 | Danh bạ, Nhập/xuất .ics | ⚙ menu |
 | Phím tắt | ? menu |
-| Việc cần làm | "Tạo" menu; its row under "Lịch của tôi" opens the panel; key `V` |
 | Thông báo | Bell stays in the header (phone: avatar menu with a dot) |
 | Phòng và thiết bị | Collapsed group under "Lịch khác" and the editor's room picker |
 | Lịch hẹn | Sidebar section with + |
@@ -109,7 +108,7 @@ Existing user-chosen calendar colours are kept. If white text on one is below 4.
 - **Busy chip.** 12% tint, 1px border in the person's colour, text "Bận". Never looks like a detailed event.
 - **View switcher.** Pill "Tuần ▾" with Ngày, Tuần, Tháng, Năm, Lịch biểu and their keys. Last choice remembered (already stored).
 - **Popover.** 400px, anchored, icons top right, RSVP in the footer. Phone: bottom sheet.
-- **Quick create.** Title focused, type tabs, time, guests, place, calendar; Enter saves; "Thêm tùy chọn" opens the editor. Task and appointment tabs switch to those forms.
+- **Quick create.** Title focused, type tabs, time, guests, place, calendar; Enter saves; "Thêm tùy chọn" opens the editor. The appointment tab switches to the booking form.
 - **Phone.** Default view is Lịch biểu (today the last used view is restored; keep that after first use). Week shows seven narrow columns with titles only.
 
 ### Lunar calendar: options for the owner
@@ -182,7 +181,7 @@ On the phone step 2 becomes "tap + to create" and anchors move into the drawer.
 
 **Manual page:** an in-app page (like the contacts page, no new router), Vietnamese, works offline, searchable by heading and text.
 
-- Left list: *Cơ bản* (Bắt đầu; Tạo và sửa sự kiện; Mời khách và trả lời), *Làm việc nhóm* (Tìm người; Chia sẻ lịch; Lịch hẹn; Phòng và thiết bị), *Riêng cho Việt Nam* (Lịch âm và ngày lễ), *Khác* (Việc cần làm; Nhập, xuất .ics; Phím tắt; Câu hỏi thường gặp).
+- Left list: *Cơ bản* (Bắt đầu; Tạo và sửa sự kiện; Mời khách và trả lời), *Làm việc nhóm* (Tìm người; Chia sẻ lịch; Lịch hẹn; Phòng và thiết bị), *Riêng cho Việt Nam* (Lịch âm và ngày lễ), *Khác* (Nhập, xuất .ics; Phím tắt; Câu hỏi thường gặp).
 - Each article: one-line purpose, numbered steps, a small table where behaviour depends on permission, one tip, link to the next article.
 - **Có gì mới:** dated entries, newest first, three bullets at most; a dot on ? until opened.
 

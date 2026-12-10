@@ -7,17 +7,29 @@ Owns calendar view projections, event lifecycles, event kinds, recurrence expans
 ## Requirements
 
 ### Requirement: Calendar views
+**Đợt:** MVP
 
-The calendar SHALL provide day, week, month, year and agenda views over selected calendars, with Vietnamese formatting and Monday-start weeks.
+The calendar SHALL provide day, week, month and agenda views over selected calendars, with Vietnamese formatting and Monday-start weeks.
 
 #### Scenario: Navigate the calendar
 
-- **WHEN** the user switches views or selects a day from the year view
+- **WHEN** the user switches views
 - **THEN** the corresponding dates are displayed and calendar visibility preferences are retained.
 
-### Requirement: Timed and all-day events
+### Requirement: Year view
+**Đợt:** Beta
 
-Users with edit access SHALL be able to create, move, resize and delete events of kind `event`, `focus` or `outOfOffice` using `/events` and `/events/{id}` as applicable, where `outOfOffice` events SHALL always count as busy regardless of the `busy` flag.
+The calendar SHALL provide an overview for the selected year and let a user open a day from that view.
+
+#### Scenario: Open a day from the year view
+
+- **WHEN** the user selects a day in the year view
+- **THEN** the calendar opens the selected date and retains calendar visibility preferences.
+
+### Requirement: Timed and all-day events
+**Đợt:** MVP
+
+Users with edit access SHALL be able to create, move, resize and delete events of kind `event` using `/events` and `/events/{id}` as applicable.
 
 #### Scenario: Save an all-day span
 
@@ -29,12 +41,18 @@ Users with edit access SHALL be able to create, move, resize and delete events o
 - **WHEN** a weekly meeting crosses an offset change in its event timezone
 - **THEN** each valid occurrence retains the scheduled local start and elapsed duration.
 
+### Requirement: Focus time and out-of-office events
+**Đợt:** GA
+
+Users with edit access SHALL be able to create, move, resize and delete focus time and out-of-office events using `/events` and `/events/{id}` as applicable. Out-of-office events SHALL always count as busy regardless of the `busy` flag.
+
 #### Scenario: Out-of-office busyness
 
 - **WHEN** an event is saved with `kind` set to `outOfOffice`
 - **THEN** availability and conflict checks treat it as busy even if `busy` is false.
 
 ### Requirement: Recurrence edit scopes
+**Đợt:** MVP
 
 The system SHALL support RRULE recurrence and edits or cancellations of one occurrence, this and following occurrences, or the whole series.
 
@@ -49,6 +67,7 @@ The system SHALL support RRULE recurrence and edits or cancellations of one occu
 - **THEN** earlier occurrences and exceptions remain on the original series.
 
 ### Requirement: Occurrence search
+**Đợt:** MVP
 
 The system SHALL search calendars where the viewer has at least `details` access over the selected range by title, location and description, omitting `busy`-only calendars completely from `/occurrences?search=...`.
 
@@ -58,6 +77,7 @@ The system SHALL search calendars where the viewer has at least `details` access
 - **THEN** matching accented text from `details`-accessible calendars is found while `busy`-only calendars are omitted completely.
 
 ### Requirement: Calendar interchange
+**Đợt:** MVP
 
 The system SHALL support its iCalendar subset through `/calendars/{id}/import` and `/calendars/{id}/export`, preserving `VALARM` reminders and `X-VIETCALENDAR-LUNAR`, `X-VIETCALENDAR-KIND` and `X-VIETCALENDAR-TZID` properties, and enforcing import limits of 5 MiB request body size and 500 event components.
 

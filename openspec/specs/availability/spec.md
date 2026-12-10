@@ -7,6 +7,7 @@ Owns multi-participant and resource free/busy comparison, `Tìm người` collea
 ## Requirements
 
 ### Requirement: Common openings
+**Đợt:** Beta
 
 Both `/availability` and `/suggestions` SHALL accept optional `resourceIds` alongside `userIds`, and `/suggestions` SHALL fit participants' configured working windows in their local timezones while avoiding busy intervals and conflicting resources.
 
@@ -21,6 +22,7 @@ Both `/availability` and `/suggestions` SHALL accept optional `resourceIds` alon
 - **THEN** suggestions account for that override.
 
 ### Requirement: Find people overlays
+**Đợt:** Beta
 
 `Tìm người` SHALL overlay up to five selected colleagues using the viewer's calendar permissions, excluding room/resource calendars when resolving colleague access, subtracting known detailed event intervals from `/availability` busy blocks to avoid duplicate rendering, persisting selected colleagues per account on the device, keeping overlay blocks read-only and hidden offline, and listing colleagues with `none` access with a no-access label.
 

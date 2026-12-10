@@ -7,6 +7,7 @@ Owns calendar lifecycle management, organization-wide defaults and delegated cal
 ## Requirements
 
 ### Requirement: Calendar management
+**Đợt:** MVP
 
 Authenticated users SHALL be able to create, update and delete owned or managed calendars through `POST /calendars`, `PUT /calendars/{id}` and `DELETE /calendars/{id}`, while primary calendars and resource calendars SHALL be protected from deletion (`403`).
 
@@ -16,6 +17,7 @@ Authenticated users SHALL be able to create, update and delete owned or managed 
 - **THEN** the API rejects the request with `403` (`Calendar protected`).
 
 ### Requirement: Calendar access levels
+**Đợt:** Beta
 
 Calendar owners and managers SHALL be able to replace the full grant list of `busy`, `details`, `edit` or `manage` access for people and groups via `PUT /calendars/{id}/acl` and set an organization default via `/calendars/{id}`, with `effectiveRole` computed as the maximum of `orgDefault` and matching user or group grants.
 
@@ -30,6 +32,7 @@ Calendar owners and managers SHALL be able to replace the full grant list of `bu
 - **THEN** the next online request reflects the reduced `effectiveRole`.
 
 ### Requirement: Enforce calendar writes
+**Đợt:** Beta
 
 The API SHALL enforce sharing permissions on event mutations, searching and interchange.
 

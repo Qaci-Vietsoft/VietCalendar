@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Hold stranger invitations for approval
+**Đợt:** MVP
 
 When an invitation originates from a sender who is neither in the recipient's organization, personal contacts, nor trusted-sender list, the server SHALL store the invitation with `approval_status = 'pending'` and MUST omit it from calendar occurrences, free/busy intervals, and reminders until the recipient approves it via `POST /invitations/{id}/approve`.
 

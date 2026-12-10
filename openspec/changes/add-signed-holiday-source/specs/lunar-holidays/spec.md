@@ -1,6 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Digitally-signed yearly Vietnamese holiday source
+**Đợt:** MVP
 
 VietCalendar SHALL load Vietnamese statutory holidays, compensatory days off, and make-up working days (including Tết 2027) from an Ed25519-signed bundle, MUST verify the cryptographic signature and monotonic bundle version before activating any update, and SHALL retain the last verified bundle if a remote update fails verification.
 

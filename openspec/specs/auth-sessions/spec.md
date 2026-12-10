@@ -7,6 +7,7 @@ Owns local email/password registration, F-Eco identity exchange, cookie and bear
 ## Requirements
 
 ### Requirement: Register and sign in
+**Đợt:** MVP
 
 The system SHALL accept email/password registration and sign-in through `/auth/register` and `/auth/login` and issue a cookie session on success.
 
@@ -16,6 +17,7 @@ The system SHALL accept email/password registration and sign-in through `/auth/r
 - **THEN** the account has a personal calendar and can open the signed-in app.
 
 ### Requirement: End a session
+**Đợt:** MVP
 
 Logout via `/auth/logout` SHALL end access to authenticated account data.
 
@@ -25,6 +27,7 @@ Logout via `/auth/logout` SHALL end access to authenticated account data.
 - **THEN** the request is rejected as unauthenticated.
 
 ### Requirement: Account settings
+**Đợt:** MVP
 
 Authenticated users SHALL be able to read and update persisted preferences (`timezone`, `locale`, `theme`, `showSolarTerms`, `showAuspicious`, `workingHours`, `hiddenCalendarIds`) through `GET` and `PUT` `/me/settings`.
 
@@ -34,6 +37,7 @@ Authenticated users SHALL be able to read and update persisted preferences (`tim
 - **THEN** `GET /me/settings` returns the updated timezone, almanac flags, theme, working hours and hidden calendars.
 
 ### Requirement: F-Eco OIDC single sign-on
+**Đợt:** MVP
 
 When F-Eco SSO is configured, users SHALL sign in through F-Eco OIDC by exchanging desktop F-SDK tokens via `POST /auth/feco/exchange`. The server MUST verify signed access tokens with the configured issuer JWKS or validate opaque access tokens through configured introspection, map the issuer and pairwise subject to a unique user, and provision first-time users into an isolated personal organization.
 
