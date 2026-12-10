@@ -251,16 +251,16 @@ impl AlarmManager {
         let enabled = Arc::new(AtomicBool::new(self.enabled));
         let (snapshot_tx, snapshot_rx) = watch::channel(Vec::new());
         let (calendar_tx, calendar_rx) = watch::channel(Vec::new());
-        let worker = rt.spawn(run_live_alarms(
-            client,
-            subject,
-            snapshot_tx,
-            calendar_rx,
-            enabled.clone(),
-            self.backend.clone(),
-            self.click_tx.clone(),
-            ctx,
-        ));
+        let dispatch_enabled = enabled.clone();
+        let dispatch_rx = snapshot_rx.clone();
+        let backend = self.backend.clone();
+        let click_tx = self.click_tx.clone();
+        let worker = rt.spawn(async move {
+            tokio::join!(
+                refresh_reminders(client, subject, snapshot_tx, calendar_rx),
+                dispatch_reminders(dispatch_rx, dispatch_enabled, backend, click_tx, ctx),
+            );
+        });
         self.live = Some(LiveAlarms {
             enabled,
             snapshot_rx,
@@ -472,23 +472,6 @@ async fn dispatch_reminders(
             }
         }
     }
-}
-
-async fn run_live_alarms(
-    client: Client,
-    subject: String,
-    tx: watch::Sender<Vec<ApiOccurrence>>,
-    calendars: watch::Receiver<Vec<String>>,
-    enabled: Arc<AtomicBool>,
-    backend: Arc<dyn NotificationBackend>,
-    click_tx: mpsc::Sender<NotificationClick>,
-    ctx: egui::Context,
-) {
-    let rx = tx.subscribe();
-    tokio::join!(
-        refresh_reminders(client, subject, tx, calendars),
-        dispatch_reminders(rx, enabled, backend, click_tx, ctx),
-    );
 }
 
 #[cfg(test)]
