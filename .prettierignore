@@ -1,4 +1,0 @@
-docs/
-pnpm-lock.yaml
-packages/shared/src/generated/
-crates/vietcal-core/data/ephemeris.json

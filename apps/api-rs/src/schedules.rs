@@ -235,7 +235,7 @@ async fn check(db: &mut Db, s: &Value, start: i64, skip: Option<&Value>) -> Resu
 
 fn view(s: &Value, when: &Value, status: &str, token: &str) -> Result<Value> {
     Ok(
-        json!({"title":s["title"],"when":when,"status":status,"manageUrl":public_url(&format!("/bookings/{token}"))?,"slug":s["slug"]}),
+        json!({"title":s["title"],"when":when,"status":status,"manageUrl":public_url(&format!("/api/v1/bookings/{token}"))?,"slug":s["slug"]}),
     )
 }
 

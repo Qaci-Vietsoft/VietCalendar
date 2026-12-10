@@ -18,4 +18,4 @@ Make common calendar interactions quicker on desktop and phone and make lunar la
 
 ## Impact
 
-- `apps/web` components, `apps/web/e2e/v2.e2e.ts` and `apps/web/public/manual.html`.
+- Browser client components, browser end-to-end tests and the bundled manual.

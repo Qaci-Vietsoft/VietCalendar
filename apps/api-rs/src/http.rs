@@ -15,11 +15,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::Arc,
 };
-use tower_http::services::{ServeDir, ServeFile};
-use tower_http::set_header::SetResponseHeader;
 
 const LIMIT: usize = 5 * 1024 * 1024;
 
@@ -49,7 +46,7 @@ pub(crate) struct ApiState {
     pub(crate) secure: bool,
 }
 
-pub fn app(pool: PgPool, web: Option<PathBuf>) -> anyhow::Result<Router> {
+pub fn app(pool: PgPool) -> anyhow::Result<Router> {
     let feco = Feco::from_env()?.map(Arc::new);
     let local_auth = match std::env::var("AUTH_LOCAL_ENABLED") {
         Ok(value) => value
@@ -64,10 +61,10 @@ pub fn app(pool: PgPool, web: Option<PathBuf>) -> anyhow::Result<Router> {
         local_auth,
         secure: std::env::var("PUBLIC_URL").is_ok_and(|url| url.starts_with("https://")),
     };
-    router(state, web)
+    router(state)
 }
 
-pub(crate) fn router(state: ApiState, web: Option<PathBuf>) -> anyhow::Result<Router> {
+pub(crate) fn router(state: ApiState) -> anyhow::Result<Router> {
     let spec: Value = serde_yaml::from_str(include_str!("../../../docs/api-contract.yaml"))?;
     let components = json!({"schemas": spec["components"]["schemas"]});
     let mut app = Router::new().route("/healthz", get(|| async { Json(json!({"ok":true})) }));
@@ -129,17 +126,8 @@ pub(crate) fn router(state: ApiState, web: Option<PathBuf>) -> anyhow::Result<Ro
     let not_found = || async { error(404, "Not found") };
     app = app
         .route("/api/{*rest}", axum::routing::any(not_found))
-        .method_not_allowed_fallback(not_found);
-    if let Some(web) = web {
-        let shell = SetResponseHeader::overriding(
-            ServeFile::new(web.join("index.html")),
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        );
-        app = app.fallback_service(ServeDir::new(&web).fallback(shell));
-    } else {
-        app = app.fallback(not_found);
-    }
+        .method_not_allowed_fallback(not_found)
+        .fallback(not_found);
     Ok(app.with_state(state))
 }
 

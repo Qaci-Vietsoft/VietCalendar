@@ -2,7 +2,7 @@
 
 - [ ] 1.1 Add `POST /invites/import-ics` to `docs/api-contract.yaml` and implement it in `apps/api-rs` to ingest a `METHOD=REQUEST` `.ics` payload from VietMail (routing unknown senders through the approval queue).
 - [ ] 1.2 Emit `text/calendar; method=REPLY` emails back to the organizer when a user responds Yes/No/Maybe to a mail-originated invitation.
-- [ ] 1.3 Register `vietcalendar://` deep-link handling in `apps/desktop` (with HTTPS web fallback) so "Thêm vào VietCalendar" in VietMail opens the invitation directly.
+- [ ] 1.3 Register `vietcalendar://` deep-link handling in `apps/desktop` so "Thêm vào VietCalendar" in VietMail opens the invitation directly.
 
 ## 2. Google/Outlook .ics compatibility (`apps/api-rs`)
 

@@ -1,11 +1,7 @@
 import { writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { URL } from 'node:url';
 
-const require = createRequire(
-  new URL('../../../packages/shared/package.json', import.meta.url),
-);
-const { Seasons, SearchMoonPhase, SunPosition } = require('astronomy-engine');
+import { Seasons, SearchMoonPhase, SunPosition } from 'astronomy-engine';
 const day = 86400000;
 const offset = 7 * 3600000;
 const civil = (date) => Math.floor((date.getTime() + offset) / day);

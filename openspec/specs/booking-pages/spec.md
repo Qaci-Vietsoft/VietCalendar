@@ -10,10 +10,10 @@ Owns host-managed appointment schedules, public slot discovery, capacity enforce
 
 Hosts SHALL configure weekly windows, duration, buffers and a daily cap (`maxPerDay`) through `/schedules` and `/schedules/{id}`, and public callers SHALL be able to read schedule metadata via `GET /public/{slug}` and eligible slots via `/public/{slug}/slots` in the schedule's local timezone.
 
-#### Scenario: Open a published page
+#### Scenario: Read a published schedule
 
-- **WHEN** a visitor opens web route `/book/{slug}` without signing in
-- **THEN** the page loads schedule metadata from `/public/{slug}` and offers eligible slots from `/public/{slug}/slots`.
+- **WHEN** an unauthenticated caller requests schedule metadata and a slot range
+- **THEN** `GET /public/{slug}` returns schedule metadata and `GET /public/{slug}/slots` returns eligible slots.
 
 #### Scenario: Enforce buffers and daily cap
 
@@ -31,7 +31,7 @@ The public flow SHALL accept a visitor's name and email through `/public/{slug}/
 
 ### Requirement: Manage a reservation
 
-Visitors SHALL be able to view, reschedule or cancel an appointment via `/bookings/{token}` (or web route `/bookings/{token}`), host edits (`scope=all` on the linked single timed event) or deletions SHALL stay synchronized with the booking and notify the visitor, deleting the host calendar SHALL cancel confirmed bookings with mail, and visitor cancellation via `DELETE /bookings/{token}` SHALL remain available even if the schedule is disabled or the host loses calendar `edit` access.
+Visitors SHALL be able to view, reschedule or cancel an appointment via `/bookings/{token}`, host edits (`scope=all` on the linked single timed event) or deletions SHALL stay synchronized with the booking and notify the visitor, deleting the host calendar SHALL cancel confirmed bookings with mail, and visitor cancellation via `DELETE /bookings/{token}` SHALL remain available even if the schedule is disabled or the host loses calendar `edit` access.
 
 #### Scenario: Unavailable replacement time
 

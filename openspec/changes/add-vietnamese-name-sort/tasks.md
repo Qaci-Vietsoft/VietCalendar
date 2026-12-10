@@ -4,7 +4,7 @@
 - [ ] 1.2 Add accent-insensitive search matching for contact and directory queries.
 - [ ] 1.3 Add Rust tests verifying sorting of Vietnamese names (e.g., `Trần Văn An` before `Nguyễn Minh Bình`, `Lê Quốc Dũng` before `Phạm Thành Đạt`, `Vũ An` before `Vũ Ân`).
 
-## 2. Frontend consistency (`packages/shared`, `apps/web`)
+## 2. Frontend consistency (`crates/vietcal-core`, `apps/desktop`)
 
-- [ ] 2.1 Add shared `compareVietnameseName` helper in `packages/shared` and apply it in `ContactsPage.tsx`, `GuestPicker.tsx`, and `PeopleSearch.tsx`.
-- [ ] 2.2 Add TypeScript unit tests verifying parity with backend ordering.
+- [ ] 2.1 Add shared `compareVietnameseName` helper in `crates/vietcal-core` and use it for desktop contacts and people search.
+- [ ] 2.2 Add Rust tests verifying consistent API and desktop ordering.

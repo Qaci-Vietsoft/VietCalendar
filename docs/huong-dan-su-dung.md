@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng VietCalendar
 
-Tài liệu này có cùng nội dung với mục **Hướng dẫn sử dụng** trong ứng dụng (menu **?**). Bản trong ứng dụng nằm ở đường dẫn `/help`.
+Trong ứng dụng desktop, mở menu **?** rồi chọn **Hướng dẫn sử dụng**.
 
 ## Mục lục
 
@@ -25,7 +25,7 @@ Mục đích: làm quen với màn hình chính và các nút dùng hằng ngày
 2. Lần đầu dùng, cửa sổ giới thiệu nhanh sẽ hiện. Bấm **Tiếp** để xem từng bước, hoặc **Bỏ qua**.
 3. Chọn chế độ xem ở góc trên bên phải: **Ngày**, **Tuần**, **Tháng**, **Năm** hoặc **Lịch biểu**.
 4. Bấm **Hôm nay** để về ngày hiện tại. Bấm **Trước** và **Sau** để chuyển khoảng thời gian.
-5. Bấm **Tạo** để thêm sự kiện, việc cần làm, lịch hẹn, vắng mặt hoặc giờ tập trung.
+5. Bấm **Tạo** để thêm sự kiện.
 6. Bấm **Cài đặt và công cụ** để mở **Cài đặt**, **Danh bạ** hoặc **Nhập / xuất .ics**.
 
 Tài khoản dùng thử có chung mật khẩu `VietCalendarDemo`:
@@ -121,7 +121,7 @@ Mục đích: mời đồng nghiệp hoặc người ngoài vào sự kiện, xe
 | ------------------- | ------------------------------------------------------------------- |
 | Người tổ chức       | Mời khách, xem phản hồi, dùng giờ khách đề xuất.                    |
 | Khách trong tổ chức | Trả lời, ghi lời nhắn, đề xuất giờ khác.                            |
-| Khách ngoài tổ chức | Trả lời qua liên kết trong thư. Không xem được lịch của người khác. |
+| Khách ngoài tổ chức | Thư chứa tệp .ics và đường dẫn API để xem lời mời. |
 
 > Mẹo: trước khi mời, dùng **Tìm giờ chung** để xem giờ mọi người cùng rảnh. Khách không được nhập sự kiện từ tệp .ics.
 
@@ -176,29 +176,9 @@ Tiếp theo: Lịch hẹn
 
 ## Lịch hẹn
 
-Mục đích: cho người ngoài tự chọn giờ gặp bạn qua một đường dẫn công khai, không cần tài khoản.
+Máy chủ cung cấp API để công bố khung giờ, đặt lịch, đổi giờ và hủy hẹn. Ứng dụng desktop hiện hiển thị sự kiện đã đặt trong lịch của chủ lịch hẹn.
 
-1. Ở cột bên trái, bấm **Lịch hẹn**, rồi bấm **Tạo lịch hẹn**.
-2. Điền **Tên lịch hẹn**, **Đường dẫn công khai** và **Thời lượng (phút)**. Đường dẫn chỉ gồm chữ thường không dấu, số và dấu gạch ngang.
-3. Điền **Nghỉ trước (phút)**, **Nghỉ sau (phút)** và **Tối đa mỗi ngày** nếu cần.
-4. Ở mục **Khung giờ trong tuần**, chọn các khung giờ nhận hẹn. Giờ tính theo múi giờ của lịch hẹn.
-5. Bật **Đang nhận đặt lịch**, rồi bấm **Lưu**.
-6. Bấm **Chép đường dẫn** và gửi cho khách, hoặc bấm **Mở trang đặt lịch** để xem trước.
-
-**Khách đặt lịch thế nào**
-
-1. Khách mở đường dẫn, bấm **Chọn ngày** và **Chọn giờ**.
-2. Nhập **Họ và tên** và **Email**, rồi bấm **Xác nhận đặt lịch**.
-3. Khách nhận email có đường dẫn **Đổi hoặc hủy lịch hẹn**.
-
-| Người        | Làm được                                                            |
-| ------------ | ------------------------------------------------------------------- |
-| Chủ lịch hẹn | Tạo, sửa, tắt, hoặc xóa lịch hẹn bằng **Xóa lịch hẹn**.             |
-| Khách ngoài  | Đặt lịch, đổi giờ bằng **Đổi giờ**, hoặc hủy bằng **Hủy lịch hẹn**. |
-
-> Mẹo: để tạm ngưng nhận hẹn, chọn **Đang tắt** thay vì xóa. Đường dẫn cũ vẫn giữ nguyên.
-
-Tiếp theo: Phòng và thiết bị
+Tài liệu tích hợp nằm trong `docs/api-contract.yaml`. Lời mời đặt hẹn gửi qua email chứa đường dẫn API quản lý lượt đặt.
 
 ## Phòng và thiết bị
 
@@ -224,7 +204,7 @@ Tiếp theo: Lịch âm và ngày lễ
 
 Mục đích: xem ngày âm, tiết khí và ngày lễ Việt Nam ngay trên lịch.
 
-1. Bấm nút mặt trăng **Hiện lịch âm** trên thanh đầu trang (hoặc phím `L`) để xem ngày âm của mọi ngày. Bấm lại (**Ẩn bớt lịch âm**) để chỉ còn mùng 1 và rằm. Trên điện thoại, nút nằm cạnh nút tìm kiếm.
+1. Bấm nút mặt trăng **Hiện lịch âm** trên thanh đầu trang (hoặc phím `L`) để xem ngày âm của mọi ngày. Bấm lại (**Ẩn bớt lịch âm**) để chỉ còn mùng 1 và rằm.
 2. Trên màn hình cảm ứng, ở chế độ **Tháng**, chạm vào số ngày để xem ngày âm đầy đủ. Chạm lần nữa để mở ngày đó.
 3. Cũng có thể mở **Cài đặt** và chọn **Lịch âm**:
    - **Mùng 1 và rằm**: chỉ hiện mùng 1 và rằm. Đây là mặc định.
@@ -341,11 +321,11 @@ Có người chưa chia sẻ lịch bận, hoặc khách ngoài tổ chức. Ứ
 
 ### Ứng dụng báo “Không kết nối được máy chủ”?
 
-Bạn đang ngoại tuyến. Khi mất mạng, bạn chỉ xem được các khoảng lịch đã mở trước đó. Khi có mạng, bấm **Thử lại** hoặc tải lại trang.
+Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và sửa sự kiện được lưu cục bộ. Ứng dụng gửi các thay đổi đang chờ khi kết nối trở lại.
 
 ### Tôi cài VietCalendar lên máy được không?
 
-Được. Trong **Cài đặt**, bấm **Cài VietCalendar lên máy**. Nếu không thấy nút này, trong trình duyệt chọn **Cài ứng dụng** hoặc **Thêm vào màn hình chính**.
+Mở VietCalendar từ F-Launcher. Để chạy bản phát triển cục bộ, xem hướng dẫn Chạy ứng dụng desktop trong README.
 
 > Chưa tìm thấy câu trả lời? Mở **Trợ giúp**, rồi bấm **Xem lại giới thiệu** hoặc đọc **Có gì mới**.
 

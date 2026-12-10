@@ -18,5 +18,5 @@ Vietnamese statutory holidays, compensatory days off, and make-up working Saturd
 ## Impact
 
 - `apps/api-rs`: Ed25519 signature verifier (`ed25519-dalek`), signed holiday bundle loader/refresher, merge logic in `lunar.rs` and `availability.rs`.
-- `packages/shared`: bundled verified 2026–2027 holiday data for client/offline almanac display.
+- `crates/vietcal-core`: bundled verified 2026–2027 holiday data for client/offline almanac display.
 - `docs/api-contract.yaml`: holiday bundle metadata endpoint (`GET /holidays/status`) and adjustment source indicator (`official_signed` vs `org_override`).

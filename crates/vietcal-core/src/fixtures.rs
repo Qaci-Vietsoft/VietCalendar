@@ -5,10 +5,7 @@ use crate::{
 use serde_json::{Value, json};
 
 fn fixtures() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../packages/shared/test/calendar-fixtures.json"
-    ))
-    .unwrap()
+    serde_json::from_str(include_str!("../data/calendar-fixtures.json")).unwrap()
 }
 
 #[test]

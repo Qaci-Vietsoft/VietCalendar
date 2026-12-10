@@ -107,7 +107,7 @@ def mail_for(recipient, subject, method=None, sequence=None):
 
 def invite_path(recipient, subject):
     text, _ = mail_for(recipient, subject, "REQUEST")
-    return re.search(r"/invites/[a-f0-9]{64}", text).group()
+    return re.search(r"/api/v1(/invites/[a-f0-9]{64})", text).group(1)
 
 
 owner, owner_user = account("owner")
@@ -235,7 +235,7 @@ slots = public.request("GET", slots_path)
 visitor = f"visitor-{RUN}@example.test"
 booking_input = {"start": slots[0]["start"], "name": "Visitor", "email": visitor}
 booked = public.request("POST", public_path + "/bookings", booking_input)
-manage = "/bookings/" + booked["manageUrl"].split("/bookings/")[1]
+manage = re.search(r"/api/v1(/bookings/[a-f0-9]{64})$", booked["manageUrl"])[1]
 mail_for(visitor, schedule["title"], "REQUEST", 0)
 owner.request("PUT", acl, [], 204)
 public.request("POST", public_path + "/bookings", {**booking_input, "start": slots[5]["start"]}, 404)

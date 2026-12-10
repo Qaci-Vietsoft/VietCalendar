@@ -1,17 +1,17 @@
 # Local architecture
 
-React and Vite serve a small client-side PWA with an install manifest, icons, a service worker, a Vietnamese translation catalog and Intl formatting. The web app and generated API client live in a pnpm TypeScript workspace. The Rust Axum server runs the JSON API and serves the built client from the same origin. PostgreSQL supports transactional reservations, range indexes and durable jobs. Mailpit captures SMTP locally.
+The native Rust + egui calendar uses a typed Rust client to call the Axum JSON API. It stores account-scoped calendar data and queued edits in local SQLite. PostgreSQL supports transactional reservations, range indexes and durable jobs. Mailpit captures SMTP locally.
 
-| Planned path | Responsibility |
+| Path | Responsibility |
 | --- | --- |
-| apps/web | Views, form state, drag interactions, account-scoped IndexedDB snapshots |
+| apps/desktop | Native views, event editor, F-Eco sign-in, SQLite cache and edit queue |
 | apps/api-rs | HTTP, authorization, SQL migrations, seed, background email and alarm delivery |
-| packages/shared | Generated OpenAPI client/types, pure time and lunar functions, fixtures |
+| crates/vietcal-client and crates/vietcal-core | Typed API client and shared calendar logic |
 | docs/api-contract.yaml | Authoritative wire types for mocks and server validation |
 
 ## Local startup target
 
-From a fresh checkout with Docker Compose, run `docker compose up --build`. Compose starts postgres with a named volume, Mailpit with SMTP at mailpit:1025, and the app after database readiness. The app migrates and idempotently seeds before serving localhost:3000; inspect mail at localhost:8025. Bind published ports to loopback. Seed stable IDs for an admin, two colleagues (one in another zone), a room, projector, contacts, sample lunar series, appointment schedule and events relative to first launch. Document credentials alongside the launch command in the implementation README. Restart preserves user edits.
+From a fresh checkout with Docker Compose, run `docker compose up --build`. Compose starts postgres with a named volume, Mailpit with SMTP at mailpit:1025, and the app after database readiness. The app migrates and idempotently seeds before serving localhost:3000; inspect mail at localhost:8025. Start the desktop client with `cargo run -p vietcalendar-desktop`. Bind published ports to loopback. Seed stable IDs for an admin, two colleagues (one in another zone), a room, projector, contacts, sample lunar series, appointment schedule and events relative to first launch. Document credentials alongside the launch command in the implementation README. Restart preserves user edits.
 
 ## Persistence and access
 
@@ -42,4 +42,4 @@ Public slots intersect schedule windows with host availability and enforce paddi
 
 Treat ICS UID as calendar-local import identity. Parse VEVENT, TZID/VTIMEZONE, RRULE, EXDATE and RECURRENCE-ID; reject unsupported recurrence and malformed files atomically. Preserve lunar rules using a versioned X-VIETCALENDAR-LUNAR JSON property carrying the LunarRule object. External readers may show only the anchor. Invitation messages carry text/calendar REQUEST or CANCEL with stable UID, sequence and organizer/attendee addresses. [iCalendar specification](https://www.rfc-editor.org/rfc/rfc5545)
 
-API arrays in query strings use repeated parameter names. Date-time strings include offsets, date-only values are ISO dates. Window ends, durations, buffer bounds, unique attendees, yearly lunar month and resource references are server validated. Date ranges return sorted arrays for this seeded dataset. Frontend caches only successful authorized range snapshots and assets. Offline snapshots show last retrieval time; reconnect refreshes before enabling edits.
+API arrays in query strings use repeated parameter names. Date-time strings include offsets, date-only values are ISO dates. Window ends, durations, buffer bounds, unique attendees, yearly lunar month and resource references are server validated. Date ranges return sorted arrays for this seeded dataset. The desktop client can read cached ranges and queue event edits. Reconnect replays queued edits in order and reports conflicts.

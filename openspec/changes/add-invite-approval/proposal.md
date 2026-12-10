@@ -9,7 +9,7 @@ Calendar spam occurs when unsolicited invitations from strangers automatically a
 - Classify incoming invitations by sender trust: known senders (same organization, user's personal contacts, or previously approved senders) auto-appear on the calendar; unknown senders are marked `approval_status = 'pending'`.
 - Exclude `pending` and `rejected` invitations from the calendar grid, free/busy calculations, and reminders until approved.
 - Add API endpoints (`GET /invitations/pending`, `POST /invitations/{id}/approve`, `POST /invitations/{id}/reject`) with an optional "Luôn tin cậy người gửi này" (`trustSender`) flag that adds the sender to the recipient's trusted list.
-- Add a pending-invitations banner and review drawer in `apps/web`.
+- Add a pending-invitations banner and review drawer in `apps/desktop`.
 
 ## Capabilities
 
@@ -18,5 +18,5 @@ Calendar spam occurs when unsolicited invitations from strangers automatically a
 ## Impact
 
 - `apps/api-rs`: migration adding `attendee.approval_status` (`trusted`/`pending`/`approved`/`rejected`) and `trusted_sender` table; filtering in `events.rs`, `availability.rs`, `alarms.rs`; new routes in `invitations.rs`.
-- `docs/api-contract.yaml` and `packages/shared`: pending invitation list and approve/reject endpoints.
-- `apps/web`: pending-invite badge and approval panel.
+- `docs/api-contract.yaml`: pending invitation list and approve/reject endpoints.
+- `apps/desktop`: pending-invite badge and approval panel.

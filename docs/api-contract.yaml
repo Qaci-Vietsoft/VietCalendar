@@ -2735,6 +2735,7 @@ components:
           - confirmed
           - cancelled
         manageUrl:
+          description: Absolute URL of the booking management API endpoint.
           type: string
           format: uri
         slug:

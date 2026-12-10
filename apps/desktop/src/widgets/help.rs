@@ -46,67 +46,67 @@ pub const HELP_ARTICLES: &[HelpArticle] = &[
     HelpArticle {
         slug: "bat-dau",
         title: "Bắt đầu",
-        body: include_str!("../../../web/src/help/bat-dau.md"),
+        body: include_str!("../../assets/help/bat-dau.md"),
     },
     HelpArticle {
         slug: "su-kien",
         title: "Tạo và sửa sự kiện",
-        body: include_str!("../../../web/src/help/su-kien.md"),
+        body: include_str!("../../assets/help/su-kien.md"),
     },
     HelpArticle {
         slug: "moi-khach",
         title: "Mời khách và trả lời",
-        body: include_str!("../../../web/src/help/moi-khach.md"),
+        body: include_str!("../../assets/help/moi-khach.md"),
     },
     HelpArticle {
         slug: "tim-nguoi",
         title: "Tìm người",
-        body: include_str!("../../../web/src/help/tim-nguoi.md"),
+        body: include_str!("../../assets/help/tim-nguoi.md"),
     },
     HelpArticle {
         slug: "chia-se",
         title: "Chia sẻ lịch",
-        body: include_str!("../../../web/src/help/chia-se.md"),
+        body: include_str!("../../assets/help/chia-se.md"),
     },
     HelpArticle {
         slug: "lich-hen",
         title: "Lịch hẹn",
-        body: include_str!("../../../web/src/help/lich-hen.md"),
+        body: include_str!("../../assets/help/lich-hen.md"),
     },
     HelpArticle {
         slug: "phong",
         title: "Phòng và thiết bị",
-        body: include_str!("../../../web/src/help/phong.md"),
+        body: include_str!("../../assets/help/phong.md"),
     },
     HelpArticle {
         slug: "lich-am",
         title: "Lịch âm và ngày lễ",
-        body: include_str!("../../../web/src/help/lich-am.md"),
+        body: include_str!("../../assets/help/lich-am.md"),
     },
     HelpArticle {
         slug: "viec-can-lam",
         title: "Việc cần làm",
-        body: include_str!("../../../web/src/help/viec-can-lam.md"),
+        body: include_str!("../../assets/help/viec-can-lam.md"),
     },
     HelpArticle {
         slug: "nhap-xuat",
         title: "Nhập, xuất .ics",
-        body: include_str!("../../../web/src/help/nhap-xuat.md"),
+        body: include_str!("../../assets/help/nhap-xuat.md"),
     },
     HelpArticle {
         slug: "phim-tat",
         title: "Phím tắt",
-        body: include_str!("../../../web/src/help/phim-tat.md"),
+        body: include_str!("../../assets/help/phim-tat.md"),
     },
     HelpArticle {
         slug: "hoi-dap",
         title: "Câu hỏi thường gặp",
-        body: include_str!("../../../web/src/help/hoi-dap.md"),
+        body: include_str!("../../assets/help/hoi-dap.md"),
     },
     HelpArticle {
         slug: "co-gi-moi",
         title: "Có gì mới",
-        body: include_str!("../../../web/src/help/co-gi-moi.md"),
+        body: include_str!("../../assets/help/co-gi-moi.md"),
     },
 ];
 

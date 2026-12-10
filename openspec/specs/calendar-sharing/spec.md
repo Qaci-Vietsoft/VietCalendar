@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Owns calendar lifecycle management, organization-wide defaults and delegated calendar access control lists. Excludes meeting invitation attendee links and public booking pages.
+Owns calendar lifecycle management, organization-wide defaults and delegated calendar access control lists. Excludes meeting invitation attendee links and public booking API operations.
 
 ## Requirements
 
