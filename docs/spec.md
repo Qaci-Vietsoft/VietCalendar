@@ -20,11 +20,11 @@ A family member tracks giỗ beside work meetings. An employee arranges meetings
 | Set an organization default on a calendar and grant busy, details, edit or manage to people/groups. | API enforces rights for reads, searches, exports and writes. Removing a grant takes effect on the next online request. Manage can administer sharing; owner retains control. |
 | Search titles, locations and descriptions over the visible range. Create tasks, set reminders, complete tasks and read notifications. | Search respects ACLs and hidden calendar selection. Timed reminders appear once per configured channel in-app or Mailpit. Checked tasks persist after reload. |
 | Import and export an ICS file. | Timed and date-only events, zones, RRULE and exceptions round-trip in the supported subset. Reimport of identical UIDs skips duplicates. Unsupported input shows a reason. |
-| Install the PWA, change theme, use shortcuts, then disconnect. | Installed app opens cached calendar ranges with last-sync time. Offline editing is disabled. Dark/system/light choice persists. T goes to today, N opens create and arrows navigate outside text inputs. |
+| Open the desktop app, change theme, use shortcuts, then disconnect. | The app opens cached calendar ranges and queues offline event edits. The queue syncs on reconnect. |
 
 ## Phase boundary
 
-One local organization, one responsive web client, in-app and local email delivery. Directory membership and resource inventory are seeded. Invitation answers apply to the series. Agenda and search use a selected date range. Almanac customs are optional display information. Demo holiday adjustments are editable examples, with no annual legal-feed dependency.
+One local organization, one native desktop client, in-app and local email delivery. Directory membership and resource inventory are seeded. Invitation answers apply to the series. Agenda and search use a selected date range. Almanac customs are optional display information. Demo holiday adjustments are editable examples, with no annual legal-feed dependency.
 
 ## Later
 

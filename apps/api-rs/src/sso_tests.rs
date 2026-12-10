@@ -117,7 +117,7 @@ async fn desktop_exchange_and_account_linking() {
         secure: false,
     };
     let (listener, url) = listen().await;
-    let app = router(state.clone(), None).unwrap();
+    let app = router(state.clone()).unwrap();
     let api_task = tokio::spawn(async { axum::serve(listener, app).await.unwrap() });
     let client = Client::new(&url).unwrap();
     for invalid in invalid_tokens {
@@ -174,13 +174,10 @@ async fn desktop_exchange_and_account_linking() {
     )
     .unwrap();
     let (new_listener, new_url) = listen().await;
-    let new_app = router(
-        ApiState {
-            feco: Some(Arc::new(feco_new)),
-            ..state.clone()
-        },
-        None,
-    )
+    let new_app = router(ApiState {
+        feco: Some(Arc::new(feco_new)),
+        ..state.clone()
+    })
     .unwrap();
     let new_task = tokio::spawn(async { axum::serve(new_listener, new_app).await.unwrap() });
     let new_client = Client::new(&new_url).unwrap();
@@ -280,13 +277,10 @@ async fn desktop_exchange_and_account_linking() {
     );
 
     let (listener, url) = listen().await;
-    let disabled = router(
-        ApiState {
-            local_auth: false,
-            ..state
-        },
-        None,
-    )
+    let disabled = router(ApiState {
+        local_auth: false,
+        ..state
+    })
     .unwrap();
     let disabled_task = tokio::spawn(async { axum::serve(listener, disabled).await.unwrap() });
     assert_eq!(

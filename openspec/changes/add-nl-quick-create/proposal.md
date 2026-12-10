@@ -12,13 +12,13 @@ Wave 1 (MVP→Beta) calls for natural-language event quick-create in Vietnamese 
   2. **User-supplied API key** (user configures their own endpoint and key stored in OS keychain).
   3. **MCP** (connecting to a user-configured MCP server exposing a structured calendar-parse prompt/resource).
 - Add a deterministic rule-based Vietnamese date/time fallback parser so basic phrases work offline even when no model is installed.
-- Integrate into `QuickCreate.tsx` with a preview-and-confirm step (never silently saving unreviewed AI output).
+- Integrate into the desktop quick-create popover with a preview-and-confirm step (never silently saving unreviewed AI output).
 
 ## Capabilities
 
-- **Modified:** `web-ui`
+- **Modified:** `egui-desktop-client`
 
 ## Impact
 
 - `apps/desktop`: optional local model runtime / local endpoint bridge and OS keychain storage for user API keys.
-- `apps/web`: `QuickCreate.tsx` natural-language input bar, deterministic Vietnamese fallback parser, preview-and-confirm form, and AI plug-in provider settings in `SettingsDialog.tsx`.
+- `apps/desktop` and `crates/vietcal-core`: natural-language input bar, deterministic Vietnamese fallback parser, preview-and-confirm form, and AI plug-in provider settings.

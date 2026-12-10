@@ -27,7 +27,7 @@ async fn main() -> anyhow::Result<()> {
         .connect(&database)
         .await?;
     db::migrate(&pool, env::var("SEED_DEMO").as_deref() != Ok("0")).await?;
-    let app = http::app(pool.clone(), env::var_os("WEB_ROOT").map(Into::into))?;
+    let app = http::app(pool.clone())?;
     let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let port = env::var("PORT").unwrap_or_else(|_| "3000".into()).parse()?;
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;

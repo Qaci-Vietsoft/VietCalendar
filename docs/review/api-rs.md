@@ -6,7 +6,7 @@ Reviewed `main` at `1625da0`. No code was changed.
 
 **Checked with no problem found**
 
-- Lunar data: all 73,049 days from 1900 to 2099 match `packages/shared` (lunar date, leap flag, solar term, auspicious day and hours).
+- Lunar data: all 73,049 days from 1900 to 2099 match the original TypeScript implementation (lunar date, leap flag, solar term, auspicious day and hours).
 - Recurrence: 500 random RRULE cases (4 time zones, timed and all-day, one-year window) produced the same instance keys as the shared TypeScript expansion. Lunar *recurrence* was not fuzzed.
 - SQL injection: values are bound parameters. Every `format!` into SQL inserts a constant fragment.
 - Tokens: session, invite and booking tokens are 256 bits from a CSPRNG, stored as SHA-256 digests. Passwords use bcrypt cost 10 over a SHA-256 prehash.

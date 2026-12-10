@@ -23,27 +23,14 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      workspace: ${{ steps.workspace.outputs.workspace == 'true' || steps.paths.outputs.contract == 'true' }}
       rust: ${{ steps.paths.outputs.rust }}
       desktop: ${{ steps.paths.outputs.desktop }}
       compose: ${{ steps.paths.outputs.compose }}
     steps:
       - uses: dorny/paths-filter@v3
-        id: workspace
-        with:
-          predicate-quantifier: every
-          filters: |
-            workspace:
-              - '**'
-              - '!**/*.md'
-              - '!docs/**'
-              - '!openspec/**'
-      - uses: dorny/paths-filter@v3
         id: paths
         with:
           filters: |
-            contract:
-              - 'docs/api-contract.yaml'
             rust:
               - 'apps/api-rs/**'
               - 'crates/**'
@@ -57,8 +44,7 @@ jobs:
               - '.github/workflows/ci.yml'
             compose:
               - 'apps/api-rs/**'
-              - 'apps/web/**'
-              - 'packages/**'
+              - 'apps/desktop/**'
               - 'crates/**'
               - 'Cargo.*'
               - 'Dockerfile*'
@@ -69,8 +55,7 @@ jobs:
               - 'docs/api-contract.yaml'
               - 'e2e/**'
               - 'package.json'
-              - 'pnpm-*.yaml'
-              - 'tsconfig.base.json'
+              - 'package-lock.json'
               - '.github/workflows/ci.yml'
 
   rust:
@@ -146,40 +131,19 @@ jobs:
       - run: cargo +1.95 test --workspace --locked
       - run: cargo +1.95 build --workspace --locked
 
-  workspace:
-    needs: changes
-    if: ${{ !cancelled() }}
+  specifications:
     runs-on: ubuntu-latest
+    env:
+      OPENSPEC_TELEMETRY: '0'
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm qa:openapi
-      - name: Validate OpenSpec
-        run: |
-          OPENSPEC_TELEMETRY=0 npm exec --yes --package=@fission-ai/openspec@2.3.0 -- openspec validate --all --strict
-          OPENSPEC_TELEMETRY=0 npm exec --yes --package=@fission-ai/openspec@2.3.0 -- openspec validate --archived --strict
-      - run: pnpm lint
-      - run: pnpm gen
-        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
-      - name: Check generated client and types
-        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
-        run: test -z "$(git status --porcelain -- packages/shared/src/generated)"
-      - run: pnpm test
-        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
-      - run: pnpm build
-        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
-      - name: Bundle the web app with the shared recurrence module
-        if: github.event_name != 'pull_request' || needs.changes.outputs.workspace == 'true'
-        run: |
-          pnpm --filter @vietcalendar/web exec node --input-type=module -e "
-            import { build } from 'vite';
-            await build({ build: { write: false, rollupOptions: { input: ['index.html', '@vietcalendar/shared/time'] } } });
-          "
+          cache: npm
+      - run: npm ci
+      - run: npm run qa:openapi
+      - run: npm run qa:openspec
 
   compose:
     needs: changes
@@ -206,36 +170,21 @@ jobs:
         run: |
           echo "E2E_BASE_URL=http://$(docker compose port app 3000)" >> "$GITHUB_ENV"
           echo "MAILPIT_URL=http://$(docker compose port mailpit 8025)" >> "$GITHUB_ENV"
-      - name: Check the web page, API health and Mailpit
+      - name: Check API health and Mailpit
         run: |
-          curl --fail --silent --show-error "$E2E_BASE_URL/" | grep -F '<title>VietCalendar</title>'
           curl --fail --silent --show-error "$E2E_BASE_URL/healthz" | grep -Fx '{"ok":true}'
           curl --fail --silent --show-error --retry 5 --retry-connrefused "$MAILPIT_URL/" --output /dev/null
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+          cache: npm
       - name: Verify invitation, update and cancellation in Mailpit
         run: python3 apps/api-rs/scripts/check-mail.py
       - name: Verify backend review regressions
         run: python3 apps/api-rs/scripts/check-review.py
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Install Playwright browsers and system dependencies
-        run: pnpm --filter @vietcalendar/web exec playwright install --with-deps chromium webkit
-      - name: Contract and Playwright against Compose
-        run: |
-          pnpm qa:contract
-          pnpm --filter @vietcalendar/web e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-results
-          path: apps/web/test-results
+      - run: npm ci
+      - name: Verify API responses against OpenAPI
+        run: npm run qa:contract
       - name: Show service logs on failure
         if: failure()
         run: docker compose logs
@@ -245,19 +194,19 @@ jobs:
 
   ci-ok:
     if: always()
-    needs: [changes, workspace, rust, desktop, desktop-windows, compose]
+    needs: [changes, specifications, rust, desktop, desktop-windows, compose]
     runs-on: ubuntu-latest
     steps:
       - name: Check CI results
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          WORKSPACE_RESULT: ${{ needs.workspace.result }}
+          SPECIFICATIONS_RESULT: ${{ needs.specifications.result }}
           CHANGES_RESULT: ${{ needs.changes.result }}
         run: |
           case " $RESULTS " in
             *" failure "*|*" cancelled "*) exit 1 ;;
           esac
-          test "$WORKSPACE_RESULT" = success
+          test "$SPECIFICATIONS_RESULT" = success
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             test "$CHANGES_RESULT" = success
           fi

@@ -9,11 +9,10 @@
 
 ## Context
 
-ADR 0001 proposed wrapping the React/Vite web frontend (`apps/web`) in a Tauri 2 WebView shell (`apps/desktop`) for distribution through F-Eco (F-Store and F-Launcher). On 2026-12-08, the owner decided to replace the Tauri shell approach with a **native Rust + `egui`/`eframe` desktop client** targeting **Windows and macOS** (with Linux as a nice-to-have).
+ADR 0001 proposed wrapping the React/Vite web frontend in a Tauri 2 WebView shell (`apps/desktop`) for distribution through F-Eco (F-Store and F-Launcher). On 2026-12-08, the owner decided to replace the Tauri shell approach with a **native Rust + `egui`/`eframe` desktop client** targeting **Windows and macOS** (with Linux as a nice-to-have).
 
 Key constraints and invariants that remain unchanged:
 - **Shared server:** The existing Rust Axum + PostgreSQL API (`apps/api-rs`) remains the central multi-user backend (hosted on the owner's machine initially and migrated to F-Eco infrastructure later).
-- **Web companion:** The React/Vite frontend (`apps/web`) remains for the hosted web build.
 - **API contract:** The desktop client consumes the existing REST API defined in [`docs/api-contract.yaml`](../api-contract.yaml).
 - **Approved UI/UX:** The desktop client must reproduce the owner-approved UI v2 visual design and interactions in [`docs/ui-v2-spec.md`](../ui-v2-spec.md) and [`docs/ui-v2/`](../ui-v2/index.html).
 - **F-Eco integration:** F-Launcher distribution, F-SDK SSO (launch code + PKCE fallback), OS keychain token storage, `FECO_APP_DATA_DIR` offline storage, OS code signing, and TUF-only updates (no built-in updater).
@@ -64,7 +63,6 @@ apps/
       cache.rs             # SQLite offline cache, mutation queue, local version history
       notify.rs            # Background alarm scheduler + native OS notifications
   api-rs/                  # Existing Axum + PostgreSQL backend server
-  web/                     # Existing React + Vite web client (unchanged)
 ```
 
 ### Extraction Plan for `crates/vietcal-core`
@@ -159,7 +157,7 @@ The desktop client reproduces the approved UI v2 layout, visual tokens, and inte
   - Visual regression snapshots (PNG diff via `egui_kittest` `snapshot` feature) for core calendar views (Week, Month, Quick-create, Tìm người, Dark mode).
 - **CI matrix (`.github/workflows/ci.yml`):**
   - Dedicated `desktop` job running `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`, and `cargo build --locked` across `ubuntu-latest`, `windows-latest`, and `macos-latest` on Rust `1.95`.
-  - Existing `rust` (`apps/api-rs`), `workspace` (`apps/web`, OpenAPI, OpenSpec), and `compose` (Playwright E2E) jobs remain green.
+  - The `rust`, `specifications` and `compose` checks cover the API and its contracts.
 
 ---
 
@@ -170,7 +168,6 @@ The desktop client reproduces the approved UI v2 layout, visual tokens, and inte
 | **Vietnamese IME composition (Telex / VNI)** in `egui` `TextEdit` on Windows/macOS/Linux | Pre-edit underline or diacritic commit glitches when typing Vietnamese event titles/notes | Pin recent `eframe`/`winit` (0.37+) with improved IME pre-edit support; add manual QA checklist on Windows (Unikey / built-in Telex) and macOS (built-in Telex/VNI) in D1 before D2 editor work; track upstream `egui`/`winit` fixes. |
 | **Rich text in event descriptions / manual** | `egui` has no built-in WYSIWYG rich-text editor | Event descriptions are plain text with clickable URL detection (meeting links, matching VietSoft scope); the offline Vietnamese manual uses a lightweight structured Markdown renderer (`egui_commonmark` or custom section/table renderer). |
 | **Accessibility (screen readers & keyboard focus)** | Custom `Painter` calendar grids are opaque to screen readers unless annotated | Enable `eframe`'s `accesskit` feature; attach `Response::widget_info` labels/roles to every grid cell, event chip, and popover control; verify focus order via `egui_kittest` AccessKit queries. |
-| **Dual frontend maintenance (`apps/desktop` + `apps/web`)** | UI features implemented twice (egui + React) | Keep all business rules in `apps/api-rs` + `crates/vietcal-core` and a strict `docs/api-contract.yaml`; stage desktop delivery into small, testable milestones (`D1`–`D4`). |
 | **High-DPI & font fallback for Vietnamese diacritics** | Stacked marks (`ệ`, `ử`, `ỗ`) clip or render as missing glyphs on minimal systems | Test at 100%, 150%, and 200% DPI on Windows/macOS; bundle a verified open-source Vietnamese fallback font if OS font probing fails. |
 
 ---
@@ -178,4 +175,4 @@ The desktop client reproduces the approved UI v2 layout, visual tokens, and inte
 ## Consequences
 
 - **Positive:** Single native binary per platform with low RAM usage, no WebView engine quirks, direct Rust code sharing (`vietcal-core`, `fsdk`, OS keychain, SQLite), and native visual consistency with F-Launcher.
-- **Trade-offs:** Higher initial UI build effort compared to wrapping `apps/web`, requiring disciplined milestone phasing (`D1`–`D4`) and targeted QA for Vietnamese IME and accessibility.
+- **Trade-offs:** Higher initial UI build effort compared to wrapping the former browser client, requiring disciplined milestone phasing (`D1`–`D4`) and targeted QA for Vietnamese IME and accessibility.

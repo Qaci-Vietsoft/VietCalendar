@@ -1,7 +1,7 @@
 ## 1. Signed bundle schema and 2026–2027 dataset
 
 - [ ] 1.1 Define the signed holiday bundle schema and create a verified baseline bundle covering 2026 and 2027 (including Tết 2027 holidays and make-up days) with Ed25519 signature tooling.
-- [ ] 1.2 Add `GET /holidays/status` and source metadata to `docs/api-contract.yaml` and run `pnpm gen`.
+- [ ] 1.2 Add `GET /holidays/status` and source metadata to `docs/api-contract.yaml` and update the Rust client as needed.
 
 ## 2. Verification and runtime integration (`apps/api-rs`)
 

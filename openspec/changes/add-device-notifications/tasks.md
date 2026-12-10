@@ -11,4 +11,4 @@
 ## 3. F-Eco notification integration and Settings UI
 
 - [ ] 3.1 Add configurable F-Eco notification delivery adapter in `apps/api-rs/src/alarms.rs` (gracefully disabled when unconfigured).
-- [ ] 3.2 Expose notification channel preferences (`desktopNotifications`, `emailReminders`) in `docs/api-contract.yaml` and `apps/web/src/components/SettingsDialog.tsx`.
+- [ ] 3.2 Expose notification channel preferences (`desktopNotifications`, `emailReminders`) in `docs/api-contract.yaml` and desktop settings.

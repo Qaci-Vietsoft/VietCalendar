@@ -31,12 +31,12 @@ Trusted directory members (organization admins or users assigned to a department
 
 #### Scenario: Bearer link used by a different signed-in account
 
-- **WHEN** a user signed in with a different email submits an RSVP or proposal via `/invites/{token}` (or web route `/invites/{token}`)
+- **WHEN** a user signed in with a different email submits an RSVP or proposal via `/invites/{token}`
 - **THEN** the response is recorded for the invitation without linking that account for in-app `/events/{id}` access.
 
 ### Requirement: Guest responses
 
-Authorized attendees SHALL be able to accept, decline or tentatively accept the series with an optional note through `/events/{id}/rsvp`, and bearer-link holders SHALL be able to respond through `/invites/{token}/rsvp` (or web route `/invites/{token}`).
+Authorized attendees SHALL be able to accept, decline or tentatively accept the series with an optional note through `/events/{id}/rsvp`, and bearer-link holders SHALL be able to respond through `/invites/{token}/rsvp`.
 
 #### Scenario: Answer by private link
 

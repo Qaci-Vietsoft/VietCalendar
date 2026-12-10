@@ -19,4 +19,4 @@ Currently VietCalendar only shows in-app notices while a window is open and send
 
 - `apps/desktop`: Rust native OS notification adapter, local `tokio` alarm scheduler reading from SQLite cache, click-to-focus event deep link.
 - `apps/api-rs`: `mail.rs` TLS/Auth SMTP transport & retry cap; `alarms.rs` F-Eco notification hook; settings schema in `docs/api-contract.yaml`.
-- `apps/web`: Settings notification controls and permission request prompt.
+- `apps/desktop`: Settings notification controls and permission request prompt.

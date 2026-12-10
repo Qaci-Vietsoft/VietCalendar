@@ -1,4 +1,6 @@
-# Delivery milestones
+# Original PoC delivery milestones
+
+This historical checklist predates the native desktop client. See [the roadmap](roadmap.md) for desktop delivery and [README](../README.md) for current verification.
 
 Start each milestone from the versioned OpenAPI contract. Frontend can use fixtures and generated types while Backend implements the same operations. Each row defines the evidence required to finish its task.
 

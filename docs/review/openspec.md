@@ -1,6 +1,6 @@
 # OpenSpec Cross-Review
 
-Review of PR #32 (`openspec/`, `README.md`, `.github/workflows/ci.yml`) against OpenSpec 2.3.0 conventions, source docs, Playwright E2E tests (`apps/web/e2e/`), backend regression checks (`apps/api-rs/scripts/check-review.py`), and the Rust/React implementation.
+Historical review of PR #32 (`openspec/`, `README.md`, `.github/workflows/ci.yml`) against OpenSpec 2.3.0 conventions, source docs, Playwright E2E tests (the former browser client), backend regression checks (`apps/api-rs/scripts/check-review.py`), and the Rust/React implementation.
 
 ## Validation Summary
 
@@ -30,12 +30,12 @@ However, several critical behavioral and security invariants enforced by the Rus
 
 2. **Omitted task reminders, task due dates/edits/deletes, and `/notifications` endpoints**
    - **File:** `openspec/specs/tasks-notifications/spec.md`
-   - **Issue:** `Personal tasks` only describes creating and completing tasks, and `Reminder delivery` only covers **event** reminders. In reality (`apps/api-rs/src/routes.rs`, `apps/api-rs/src/alarms.rs`, `apps/web/e2e/m4.e2e.ts`), tasks also support optional `due` and `reminder` timestamps, editing, and deletion, and incomplete tasks with a due `reminder` produce an in-app notification (`Nhắc việc: <title>`). The spec also omits the `/notifications` and `/notifications/{id}/read` endpoints, the event reminder offset bounds (`0..=40320` integer minutes), and invalidation of pending queued email reminders when an event is edited or deleted (`alarms::invalidate`).
+   - **Issue:** `Personal tasks` only describes creating and completing tasks, and `Reminder delivery` only covers **event** reminders. In reality (`apps/api-rs/src/routes.rs`, `apps/api-rs/src/alarms.rs`, the former browser client), tasks also support optional `due` and `reminder` timestamps, editing, and deletion, and incomplete tasks with a due `reminder` produce an in-app notification (`Nhắc việc: <title>`). The spec also omits the `/notifications` and `/notifications/{id}/read` endpoints, the event reminder offset bounds (`0..=40320` integer minutes), and invalidation of pending queued email reminders when an event is edited or deleted (`alarms::invalidate`).
    - **Concrete fix:** Expand `Personal tasks` to cover due dates, task reminders, editing, and deletion; expand `Reminder delivery` to include both event reminders (in-app/email, `0..=40320` integer-minute validation, invalidation on edit/delete) and task reminders (in-app only, suppressed once completed), and reference `/notifications` and `/notifications/{id}/read`.
 
 3. **Missing 366-day recurring resource reservation cap, adjacent-booking allowance, and projected resource-calendar privacy**
    - **File:** `openspec/specs/resources-rooms/spec.md`
-   - **Issue:** `Exclusive reservations` omits three core rules enforced in `apps/api-rs/src/events.rs`, `apps/api-rs/migrations/005_resources_schedules.sql`, and `apps/web/e2e/m4.e2e.ts` / `booking.e2e.ts`: (a) recurring events reserving a room or equipment must end within 366 days of the first occurrence (`422 Resource series must end within 366 days`); (b) exclusion uses half-open `[)` ranges, so back-to-back reservations are permitted; and (c) viewing a resource calendar projects reservations from other calendars, but masks them as `Bận` (and excludes them from text search) whenever the viewer lacks `details` access to the source calendar.
+   - **Issue:** `Exclusive reservations` omits three core rules enforced in `apps/api-rs/src/events.rs`, `apps/api-rs/migrations/005_resources_schedules.sql`, and the former browser client / `booking.e2e.ts`: (a) recurring events reserving a room or equipment must end within 366 days of the first occurrence (`422 Resource series must end within 366 days`); (b) exclusion uses half-open `[)` ranges, so back-to-back reservations are permitted; and (c) viewing a resource calendar projects reservations from other calendars, but masks them as `Bận` (and excludes them from text search) whenever the viewer lacks `details` access to the source calendar.
    - **Concrete fix:** Add explicit clauses and scenarios under `Exclusive reservations` (or a new requirement for resource calendars) covering the 366-day horizon cap for recurring resource series, back-to-back allowance, and `Bận` masking for projected events without source-calendar `details` access.
 
 4. **Missing daily-cap scenario, host-event synchronization, and lost-access cancellation rule for bookings**
@@ -49,7 +49,7 @@ However, several critical behavioral and security invariants enforced by the Rus
 
 5. **Inaccurate `/adjustments` display wording, missing `off -> all` moon-toggle rule, and missing almanac date bounds**
    - **File:** `openspec/specs/lunar-holidays/spec.md`
-   - **Issue:** `Holidays and adjustments` says the calendar displays holidays and workday adjustments "from `/adjustments`", whereas calendar views actually read both holidays and merged adjustment labels from `/almanac` (supported civil range `1900-01-01` through `2099-12-31`), while `/adjustments` and `/adjustments/{id}` are the admin-only CRUD endpoints (`403` for non-admins). Also, Vietnamese holidays themselves default to `dayOff` in `/suggestions` unless overridden (`apps/api-rs/src/availability.rs`). In `Lunar display modes`, clarify that lunar mode (`key` default / `all` / `off`) is stored per-device (`localStorage`) rather than in `/me/settings`, and that activating the moon button or `L` switches `off` or `key` to `all` and `all` to `key` (`apps/web/src/components/CalendarApp.tsx`). Touch-device tap on a day number also shows a full lunar tooltip (`apps/web/e2e/v2.e2e.ts`).
+   - **Issue:** `Holidays and adjustments` says the calendar displays holidays and workday adjustments "from `/adjustments`", whereas calendar views actually read both holidays and merged adjustment labels from `/almanac` (supported civil range `1900-01-01` through `2099-12-31`), while `/adjustments` and `/adjustments/{id}` are the admin-only CRUD endpoints (`403` for non-admins). Also, Vietnamese holidays themselves default to `dayOff` in `/suggestions` unless overridden (`apps/api-rs/src/availability.rs`). In `Lunar display modes`, clarify that lunar mode (`key` default / `all` / `off`) is stored per-device (`localStorage`) rather than in `/me/settings`, and that activating the moon button or `L` switches `off` or `key` to `all` and `all` to `key` (the former browser client). Touch-device tap on a day number also shows a full lunar tooltip (the former browser client).
    - **Concrete fix:** Update `Holidays and adjustments` to distinguish `/almanac` (read, 1900–2099, holidays + merged adjustments) from `/adjustments` / `/adjustments/{id}` (admin CRUD) and note holiday default `dayOff` behavior. Update `Lunar display modes` to specify `key` as default, device-local storage, and the `off -> all -> key` toggle behavior.
 
 6. **Missing `/me/settings` (account preferences & working hours) and `/calendars` CRUD / protected-calendar rules**
@@ -59,7 +59,7 @@ However, several critical behavioral and security invariants enforced by the Rus
 
 7. **Incomplete `Tìm người` overlay rules and missing `resourceIds` support on `/availability` & `/suggestions`**
    - **File:** `openspec/specs/availability/spec.md`
-   - **Issue:** `Find people overlays` omits several implemented behaviors (`apps/web/src/lib/people.ts`, `apps/web/src/components/usePeople.ts`): (a) room/resource calendars are excluded when resolving a colleague's access, (b) known detailed event intervals are subtracted from `/availability` busy blocks so nothing is drawn twice, (c) overlay blocks are read-only, persisted per account on the device, and hidden offline, and (d) colleagues with `none` access remain listed with a no-access label. Additionally, `Common openings` only mentions participants, whereas both `/availability` and `/suggestions` also accept `resourceIds` (`apps/api-rs/src/availability.rs`).
+   - **Issue:** `Find people overlays` omits several implemented behaviors (the former browser client, the former browser client): (a) room/resource calendars are excluded when resolving a colleague's access, (b) known detailed event intervals are subtracted from `/availability` busy blocks so nothing is drawn twice, (c) overlay blocks are read-only, persisted per account on the device, and hidden offline, and (d) colleagues with `none` access remain listed with a no-access label. Additionally, `Common openings` only mentions participants, whereas both `/availability` and `/suggestions` also accept `resourceIds` (`apps/api-rs/src/availability.rs`).
    - **Concrete fix:** Expand `Common openings` to mention optional `resourceIds` alongside `userIds`, and add room-calendar exclusion, busy-interval deduplication, read-only/offline-hidden behavior, and `none`-access display to `Find people overlays`.
 
 8. **Missing event kinds (`focusTime`/`outOfOffice`), search busy-calendar exclusion, and ICS limits/extensions**
@@ -68,8 +68,8 @@ However, several critical behavioral and security invariants enforced by the Rus
    - **Concrete fix:** Document event kinds/busy semantics under `Timed and all-day events`, clarify busy-calendar exclusion under `Occurrence search`, and note `X-VIETCALENDAR-*` / `VALARM` support and the 5 MiB / 500-event import limits under `Calendar interchange`.
 
 9. **Incomplete quick-create, event popover, and drag-move undo coverage**
-   - **File:** `openspec/specs/web-ui/spec.md`
-   - **Issue:** `Quick calendar edits` mentions range creation and delete undo, but omits quick-create type tabs (`Sự kiện`, `Việc cần làm`, `Lịch hẹn`), non-modal anchored event popovers (`Chi tiết sự kiện`), and undo (`Hoàn tác`) for drag-moved events (`apps/web/e2e/v2.e2e.ts`). `Keyboard and theme` only samples `T`/`N`/`C`, omitting view keys (`D`/`W`/`M`/`Y`/`A`, `1`–`5`), `J`/`K`/`P`/arrows, `/`, `V`, `B`, `Z`, `?`, and `Esc` (`apps/web/src/components/Shortcuts.tsx`).
+   - **File:** the former browser UI spec
+   - **Issue:** `Quick calendar edits` mentions range creation and delete undo, but omits quick-create type tabs (`Sự kiện`, `Việc cần làm`, `Lịch hẹn`), non-modal anchored event popovers (`Chi tiết sự kiện`), and undo (`Hoàn tác`) for drag-moved events (the former browser client). `Keyboard and theme` only samples `T`/`N`/`C`, omitting view keys (`D`/`W`/`M`/`Y`/`A`, `1`–`5`), `J`/`K`/`P`/arrows, `/`, `V`, `B`, `Z`, `?`, and `Esc` (the former browser client).
    - **Concrete fix:** Add quick-create type tabs, non-modal event popover, and move-undo to `Quick calendar edits`, and broaden the shortcut requirement wording to reference the shortcut set shown in `?`.
 
 10. **CI does not validate archived changes**
@@ -82,7 +82,7 @@ However, several critical behavioral and security invariants enforced by the Rus
 ### Nit
 
 11. **Short `## Purpose` sections below the OpenSpec template's 50-character guideline**
-    - **Files:** `openspec/specs/auth-sessions/spec.md`, `openspec/specs/booking-pages/spec.md`, `openspec/specs/pwa-offline/spec.md`, `openspec/specs/web-ui/spec.md` (and several other specs right around 50 chars)
+    - **Files:** `openspec/specs/auth-sessions/spec.md`, `openspec/specs/booking-pages/spec.md`, the former browser capability specs (and several other specs right around 50 chars)
     - **Issue:** OpenSpec's `spec.md` template recommends 1–2 sentences (50+ characters) explaining capability scope. Several specs use brief fragments under 50 characters.
     - **Concrete fix:** Expand each `## Purpose` to 1–2 full sentences stating what the capability owns and excludes.
 

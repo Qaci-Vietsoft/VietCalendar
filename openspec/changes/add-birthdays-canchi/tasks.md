@@ -1,7 +1,7 @@
 ## 1. Can Chi and 2026–2030 lunar verification
 
-- [ ] 1.1 Implement Can Chi (year, month, day) in `apps/api-rs/src/lunar.rs` and `packages/shared/src/lunar/index.ts` and expose `canChiYear`, `canChiMonth`, `canChiDay` in `/almanac`.
-- [ ] 1.2 Add a deterministic 2026–2030 UTC+7 Vietnamese lunar reference fixture covering every month start, leap month, Tết, and Can Chi check, verified by both `cargo test` and `pnpm test`.
+- [ ] 1.1 Implement Can Chi (year, month, day) in `crates/vietcal-core/src/lunar.rs` and expose `canChiYear`, `canChiMonth`, `canChiDay` in `/almanac`.
+- [ ] 1.2 Add a deterministic 2026–2030 UTC+7 Vietnamese lunar reference fixture covering every month start, leap month, Tết, and Can Chi check, verified by `cargo test`.
 
 ## 2. Short-month lunar recurrence rule
 
@@ -11,4 +11,4 @@
 ## 3. Solar and lunar birthdays
 
 - [ ] 3.1 Add migration adding `birthday_month`, `birthday_day`, `birthday_year` (optional), `birthday_calendar` (`solar`/`lunar`), and `birthday_leap_month` to `contact`.
-- [ ] 3.2 Project contact birthdays into a toggleable "Sinh nhật" calendar overlay in `/occurrences` and add birthday inputs in `ContactsPage.tsx` and Can Chi labels in calendar views.
+- [ ] 3.2 Project contact birthdays into a toggleable "Sinh nhật" calendar overlay in `/occurrences` and add birthday inputs in desktop contacts and Can Chi labels in calendar views.

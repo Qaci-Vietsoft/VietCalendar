@@ -45,7 +45,7 @@ event = {"calendarId": "admin-personal", "title": f"Compose invitation {time.tim
          "when": {"startDate": "2026-03-01", "endDate": "2026-03-02", "timezone": "Asia/Ho_Chi_Minh"}}
 path = "/events/" + request("POST", "/events", event)["id"]
 uid, text = capture(event["title"], 1, "REQUEST")
-link = re.search(r"/invites/[a-f0-9]{64}", text)[0]
+link = re.search(r"/api/v1(/invites/[a-f0-9]{64})", text)[1]
 assert request("PUT", link + "/rsvp", {"answer": "maybe", "note": "From Mailpit"})["answer"] == "maybe"
 assert request("GET", path + "/attendees")[0]["note"] == "From Mailpit"
 event["location"] = "Meeting room"
@@ -61,7 +61,7 @@ slots = request("GET", f"/public/tu-van/slots?start={window[0]}&end={window[1]}"
 assert slots, "Seeded schedule has no open slots"
 visitor = f"visitor-{time.time_ns()}@example.test"
 booking = request("POST", "/public/tu-van/bookings", {"start": slots[0]["start"], "name": "Khách Mailpit", "email": visitor})
-manage = "/bookings/" + booking["manageUrl"].split("/bookings/")[1]
+manage = re.search(r"/api/v1(/bookings/[a-f0-9]{64})$", booking["manageUrl"])[1]
 uid, text = capture("Tư vấn 30 phút", 0, "REQUEST", visitor)
 assert booking["manageUrl"] in text
 request("DELETE", manage)

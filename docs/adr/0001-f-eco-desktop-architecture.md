@@ -14,7 +14,7 @@ VietCalendar is part of the **VietSoft** productivity suite distributed through 
 
 VietCalendar already has a working codebase:
 - **Backend:** Rust Axum + PostgreSQL (`apps/api-rs`), implementing events, RRULE/lunar recurrence, invitations, rooms/resources, availability, ICS interchange, and alarms.
-- **Frontend:** React + Vite TypeScript PWA (`apps/web`, ~40 UI components and 5 calendar views) + shared lunar/time package (`packages/shared`).
+- **Frontend:** React + Vite TypeScript PWA (~40 UI components and 5 calendar views) + shared lunar/time package.
 
 We must choose how VietCalendar becomes a desktop F-Eco application while minimizing rework and fitting F-Eco's security, packaging, and update model.
 
@@ -22,9 +22,9 @@ We must choose how VietCalendar becomes a desktop F-Eco application while minimi
 
 ## Options Considered
 
-### Option A (Recommended): Tauri 2 Desktop Shell around `apps/web` + Hosted VietCalendar Server + Local Offline Cache
+### Option A (Recommended): Tauri 2 Desktop Shell around the former browser client + Hosted VietCalendar Server + Local Offline Cache
 
-Wrap the existing React/Vite frontend (`apps/web`) in a lightweight **Tauri 2** desktop application (`apps/desktop`), talking over HTTPS to a **hosted VietCalendar Rust Axum + PostgreSQL server** (staging and production), with a local offline cache and write queue stored in `FECO_APP_DATA_DIR`.
+Wrap the existing React/Vite frontend in a lightweight **Tauri 2** desktop application (`apps/desktop`), talking over HTTPS to a **hosted VietCalendar Rust Axum + PostgreSQL server** (staging and production), with a local offline cache and write queue stored in `FECO_APP_DATA_DIR`.
 
 - **Pros:**
   - Reuses 100% of the existing React/Vite UI, Vietnamese i18n, drag-and-drop interactions, and shared lunar/time modules.
@@ -42,7 +42,7 @@ Rewrite the entire calendar frontend in Rust + `egui` (matching F-Launcher's UI 
 
 - **Pros:**
   - Zero webview dependency; uniform look-and-feel with F-Launcher.
-  - Direct Rust integration with `fsdk` and `packages/shared` logic (ported from TS to Rust, or reusing `apps/api-rs` crates).
+  - Direct Rust integration with `fsdk` and the former TypeScript library logic (ported from TS to Rust, or reusing `apps/api-rs` crates).
 - **Cons:**
   - Full rewrite of ~40 React components, complex drag-and-drop time grids, accessibility, responsive layouts, and rich Vietnamese typography/IME handling.
   - Duplicates frontend effort because staging/production web hosting is also a Wave 1 requirement.
@@ -62,7 +62,7 @@ Register VietCalendar as a web-only entry in F-Store without a desktop binary.
 
 ## Decision
 
-**Adopt Option A: Tauri 2 desktop shell (`apps/desktop`) wrapping `apps/web`, backed by a hosted VietCalendar Rust Axum + PostgreSQL server, with local offline cache in `FECO_APP_DATA_DIR`.**
+**Adopt Option A: Tauri 2 desktop shell (`apps/desktop`) wrapping the former browser client, backed by a hosted VietCalendar Rust Axum + PostgreSQL server, with local offline cache in `FECO_APP_DATA_DIR`.**
 
 ---
 
@@ -95,7 +95,7 @@ Register VietCalendar as a web-only entry in F-Store without a desktop binary.
   - Calendar collaboration (invitations, RSVP, shared calendars, room conflict locking, free/busy, VietMail integration, email reminders, and webhooks) is inherently multi-user and requires a centrally hosted `apps/api-rs` + PostgreSQL deployment.
   - Running an embedded backend per desktop would break multi-user scheduling, room exclusion constraints, and external webhooks.
 - **What runs locally on the desktop:**
-  - Tauri 2 shell (`apps/desktop`) serving the bundled `apps/web` static assets, managing F-SDK auth, OS notifications, local offline SQLite cache, pending mutation queue, local version history, and optional on-device NL quick-create model.
+  - Tauri 2 shell (`apps/desktop`) serving the bundled the former browser client static assets, managing F-SDK auth, OS notifications, local offline SQLite cache, pending mutation queue, local version history, and optional on-device NL quick-create model.
 
 ### 3. Device Notifications
 
@@ -136,5 +136,5 @@ Register VietCalendar as a web-only entry in F-Store without a desktop binary.
 
 ## Consequences
 
-- **Positive:** Fast path to Wave 1 desktop delivery by reusing `apps/web` and `apps/api-rs`; single UI for desktop and web; clean alignment with F-Eco SSO, TUF updates, and `FECO_APP_DATA_DIR`.
+- **Positive:** Fast path to Wave 1 desktop delivery by reusing the former browser client and `apps/api-rs`; single UI for desktop and web; clean alignment with F-Eco SSO, TUF updates, and `FECO_APP_DATA_DIR`.
 - **Trade-offs:** Requires hosting and operating staging/production instances of `apps/api-rs` + PostgreSQL, maintaining OS code-signing certificates in CI, and building an offline sync/conflict layer in `apps/desktop`.

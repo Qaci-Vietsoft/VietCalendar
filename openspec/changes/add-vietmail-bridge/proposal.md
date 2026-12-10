@@ -7,7 +7,7 @@ Wave 1 requires seamless handoff between VietCalendar and VietMail (sending invi
 ## What Changes
 
 - Define a VietMail interoperability contract:
-  - Outbound invitation and meeting-update emails include RFC 5545 `text/calendar` (`METHOD=REQUEST` / `CANCEL` / `REPLY`) parts plus a VietCalendar deep-link (`vietcalendar://invite?token=...` for desktop and HTTPS fallback for web).
+  - Outbound invitation and meeting-update emails include RFC 5545 `text/calendar` (`METHOD=REQUEST` / `CANCEL` / `REPLY`) parts plus a VietCalendar deep-link (`vietcalendar://invite?token=...` for desktop).
   - Add an authenticated "Add from VietMail" endpoint (`POST /invites/import-ics`) and desktop deep-link handler so VietMail can hand an `.ics` invitation directly to VietCalendar (subject to stranger-approval rules).
   - When a user responds (Yes/No/Maybe) to an event originated from VietMail, emit a `METHOD=REPLY` `.ics` response back to the organizer's mail address so VietMail reflects the updated meeting status.
 - Harden `apps/api-rs/src/ics.rs` with Windows-to-IANA timezone alias mapping (e.g., `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) and compatibility test fixtures exported from Google Calendar and Outlook.
@@ -20,4 +20,4 @@ Wave 1 requires seamless handoff between VietCalendar and VietMail (sending invi
 
 - `apps/api-rs`: `POST /invites/import-ics`, outbound `METHOD=REPLY` builder in `mail.rs`, Windows TZID mapping & compatibility tests in `ics.rs`.
 - `apps/desktop`: custom protocol deep-link handler (`vietcalendar://`) opening the invite directly in the `egui` desktop client.
-- `docs/api-contract.yaml` and `packages/shared`: `/invites/import-ics` schema.
+- `docs/api-contract.yaml`: `/invites/import-ics` schema.

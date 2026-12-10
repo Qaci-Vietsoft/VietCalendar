@@ -104,8 +104,12 @@ fn message(m: &Value, recipient: &str) -> Result<Message> {
     }
     let link = m["token"]
         .as_str()
-        .map(|t| format!("/invites/{t}"))
-        .or_else(|| m["manage"].as_str().map(|t| format!("/bookings/{t}")));
+        .map(|t| format!("/api/v1/invites/{t}"))
+        .or_else(|| {
+            m["manage"]
+                .as_str()
+                .map(|t| format!("/api/v1/bookings/{t}"))
+        });
     if let Some(link) = link {
         content.push('\n');
         content.push_str(&public_url(&link)?);

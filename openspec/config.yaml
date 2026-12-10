@@ -2,14 +2,14 @@ schema: spec-driven
 context: |
   VietCalendar is a Vietnamese-first local calendar PoC for families, coworkers,
   resource coordinators, appointment hosts, external guests and administrators.
-  The Rust Axum API (apps/api-rs) uses sqlx and PostgreSQL and serves the
-  React/Vite PWA (apps/web). Local mail is captured by Mailpit.
+  The native Rust + egui desktop client (apps/desktop) uses the Rust Axum API
+  (apps/api-rs), backed by sqlx and PostgreSQL. Local mail is captured by Mailpit.
   Use Vietnamese labels, Monday-start weeks and the Asia/Ho_Chi_Minh default.
   Keep civil dates and exclusive all-day ends distinct from timed instants.
   docs/api-contract.yaml is the API source of truth for /api/v1. In specs,
   reference paths relative to that prefix and keep schemas in OpenAPI.
   Compose startup: docker compose up --build -d --wait
-  App: http://localhost:3000. Mailpit: http://localhost:8025.
+  API: http://localhost:3000. Mailpit: http://localhost:8025.
   See README.md for development setup and verification commands.
   Roadmap: see docs/roadmap.md for the F-Eco / VietSoft alignment roadmap, docs/f-eco-alignment.md for the gap analysis, and docs/adr/0001-f-eco-desktop-architecture.md for the desktop architecture decision.
 
@@ -19,5 +19,5 @@ rules:
     - Keep proposals focused on observable behavior and verification scope.
   specs:
     - Use RFC 2119 keywords (SHALL/MUST) and #### Scenario: blocks with **WHEN** / **THEN**.
-    - Keep /api/v1 paths relative to that prefix and label browser routes explicitly (e.g., web route `/book/{slug}`).
+    - Keep /api/v1 paths relative to that prefix.
     - Keep schema definitions in docs/api-contract.yaml and preserve Vietnamese UI terminology where applicable.
