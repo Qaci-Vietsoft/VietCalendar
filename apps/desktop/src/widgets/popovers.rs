@@ -26,6 +26,8 @@ pub struct QuickCreateState {
     pub calendar_id: String,
     pub kind: ApiEventKind,
     pub focus_requested: bool,
+    pub phrase: Option<String>,
+    pub phrase_error: Option<&'static str>,
 }
 
 impl QuickCreateState {
@@ -47,6 +49,8 @@ impl QuickCreateState {
             calendar_id: default_calendar_id,
             kind: ApiEventKind::Event,
             focus_requested: false,
+            phrase: None,
+            phrase_error: None,
         }
     }
 
@@ -101,6 +105,7 @@ pub enum QuickCreateAction {
     None,
     Save,
     MoreOptions,
+    Preview,
     Cancel,
 }
 
@@ -146,6 +151,47 @@ pub fn show_quick_create_popover(
                             }
                         });
                     });
+
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(state.phrase.is_none(), "Nhập thủ công")
+                            .clicked()
+                        {
+                            state.phrase = None;
+                            state.focus_requested = false;
+                        }
+                        if ui
+                            .selectable_label(state.phrase.is_some(), "Nhập theo câu")
+                            .clicked()
+                            && state.phrase.is_none()
+                        {
+                            state.phrase = Some(String::new());
+                            state.focus_requested = false;
+                        }
+                    });
+
+                    if let Some(phrase) = &mut state.phrase {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(phrase)
+                                .hint_text("VD: họp nhóm 3 giờ chiều thứ Năm phòng 204")
+                                .char_limit(512)
+                                .desired_width(pop_w - 36.0),
+                        );
+                        if !state.focus_requested {
+                            response.request_focus();
+                            state.focus_requested = true;
+                        }
+                        if response.changed() {
+                            state.phrase_error = None;
+                        }
+                        if let Some(error) = state.phrase_error {
+                            ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+                        }
+                        if ui.button("Xem trước").clicked() {
+                            action = QuickCreateAction::Preview;
+                        }
+                        return;
+                    }
 
                     // Title input (auto-focused once on open)
                     let title_resp = ui.add(
@@ -315,7 +361,11 @@ pub fn show_quick_create_popover(
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             action = QuickCreateAction::Cancel;
         } else if ctx.input(|i| i.key_pressed(Key::Enter)) {
-            action = QuickCreateAction::Save;
+            action = if state.phrase.is_some() {
+                QuickCreateAction::Preview
+            } else {
+                QuickCreateAction::Save
+            };
         } else if ctx.input(|i| i.pointer.any_click())
             && !area_resp.response.hovered()
             && !ctx.egui_is_using_pointer()

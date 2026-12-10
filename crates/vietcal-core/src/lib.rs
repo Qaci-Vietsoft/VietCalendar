@@ -3,6 +3,7 @@
 pub mod holidays;
 pub mod ics;
 pub mod lunar;
+pub mod quick_create;
 pub mod rrule;
 pub mod time;
 pub mod value;
