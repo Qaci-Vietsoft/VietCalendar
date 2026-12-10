@@ -674,3 +674,134 @@ fn generate_ui_v2_screenshots() {
     img.save(out_dir.join("popover-rsvp-light.png"))
         .expect("save popover-rsvp-light.png");
 }
+
+#[test]
+fn overlapping_all_day_and_timed_chips_have_unique_widget_ids() {
+    use std::collections::HashMap;
+    use vietcalendar_desktop::data::{
+        AttendeeAnswer, Calendar, CalendarGroup, EffectiveRole, EventKind, Occurrence, When,
+    };
+    use vietcalendar_desktop::lunar::LunarDisplayMode;
+    use vietcalendar_desktop::theme::{ThemeMode, ThemeTokens};
+    use vietcalendar_desktop::views::time_grid::{
+        TimeGridDragState, TimeGridOptions, show_time_grid,
+    };
+
+    let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+    let cal_a = Calendar {
+        id: "cal-a".into(),
+        name: "Lịch của Quản trị".into(),
+        color: "#0f6e5c".into(),
+        group: CalendarGroup::Mine,
+        visible: true,
+        effective_role: EffectiveRole::Manage,
+        owner_id: "u1".into(),
+        resource_id: None,
+    };
+    let cal_b = Calendar {
+        id: "cal-b".into(),
+        name: "Phòng Sen".into(),
+        color: "#7e22ce".into(),
+        group: CalendarGroup::Other,
+        visible: true,
+        effective_role: EffectiveRole::Details,
+        owner_id: "u2".into(),
+        resource_id: None,
+    };
+
+    let occurrences = vec![
+        Occurrence {
+            event_id: "ev-allday-1".into(),
+            instance_key: "2026-12-11".into(),
+            calendar_id: "cal-a".into(),
+            title: "Sự kiện cả ngày A".into(),
+            when: When::AllDay {
+                start_date: day,
+                end_date_exclusive: day + chrono::Duration::days(1),
+            },
+            kind: EventKind::Event,
+            busy: false,
+            is_invited: false,
+            answer: AttendeeAnswer::Yes,
+            location: None,
+        },
+        Occurrence {
+            event_id: "ev-allday-2".into(),
+            instance_key: "2026-12-11".into(),
+            calendar_id: "cal-b".into(),
+            title: "Sự kiện cả ngày B".into(),
+            when: When::AllDay {
+                start_date: day,
+                end_date_exclusive: day + chrono::Duration::days(1),
+            },
+            kind: EventKind::Event,
+            busy: false,
+            is_invited: false,
+            answer: AttendeeAnswer::Yes,
+            location: None,
+        },
+        Occurrence {
+            event_id: "ev-timed-1".into(),
+            instance_key: "2026-12-11T03:00:00Z".into(),
+            calendar_id: "cal-a".into(),
+            title: "Họp giao ban A".into(),
+            when: When::Timed {
+                start: day.and_hms_opt(10, 0, 0).unwrap(),
+                end: day.and_hms_opt(11, 0, 0).unwrap(),
+            },
+            kind: EventKind::Event,
+            busy: true,
+            is_invited: false,
+            answer: AttendeeAnswer::Yes,
+            location: None,
+        },
+        Occurrence {
+            event_id: "ev-timed-1".into(),
+            instance_key: "2026-12-11T03:00:00Z".into(),
+            calendar_id: "cal-b".into(),
+            title: "Họp giao ban B".into(),
+            when: When::Timed {
+                start: day.and_hms_opt(10, 0, 0).unwrap(),
+                end: day.and_hms_opt(11, 0, 0).unwrap(),
+            },
+            kind: EventKind::Event,
+            busy: true,
+            is_invited: false,
+            answer: AttendeeAnswer::Yes,
+            location: None,
+        },
+    ];
+
+    let mut drag = TimeGridDragState::default();
+    let mut fonts_set = false;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1000.0, 700.0))
+        .build_ui(move |ui| {
+            if !fonts_set {
+                vietcalendar_desktop::fonts::configure_vietnamese_fonts(ui.ctx());
+                fonts_set = true;
+            }
+            let tokens = ThemeTokens::for_mode(ThemeMode::Light);
+            let mut cal_map = HashMap::new();
+            cal_map.insert(cal_a.id.as_str(), &cal_a);
+            cal_map.insert(cal_b.id.as_str(), &cal_b);
+            let opts = TimeGridOptions {
+                days_count: 1,
+                anchor_date: day,
+                today: day,
+                now_time: chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+                lunar_mode: LunarDisplayMode::EveryDay,
+                auto_scroll_to_now: false,
+                draft: None,
+                overlays: &[],
+            };
+            show_time_grid(ui, &tokens, &cal_map, &occurrences, &opts, &mut drag);
+        });
+    harness.run();
+
+    // All overlapping chips sharing the same instance_key must remain uniquely accessible.
+    assert!(harness.query_by_label("Sự kiện cả ngày A").is_some());
+    assert!(harness.query_by_label("Sự kiện cả ngày B").is_some());
+    assert!(harness.query_by_label("Họp giao ban A").is_some());
+    assert!(harness.query_by_label("Họp giao ban B").is_some());
+}
