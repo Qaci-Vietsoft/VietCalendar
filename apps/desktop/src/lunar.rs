@@ -2,27 +2,30 @@
 
 use chrono::NaiveDate;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LunarDate {
     pub year: i32,
     pub month: i32,
     pub day: i32,
     pub leap: bool,
+    pub can_chi_year: String,
+    pub can_chi_month: String,
+    pub can_chi_day: String,
 }
 
 impl LunarDate {
-    pub fn is_mung_1_or_ram(self) -> bool {
+    pub fn is_mung_1_or_ram(&self) -> bool {
         self.day == 1 || self.day == 15
     }
 
     /// Compact label for grid cells / day headers (`1/11`, `15/11`, or `1/11N` if leap).
-    pub fn short_label(self) -> String {
+    pub fn short_label(&self) -> String {
         let leap_suffix = if self.leap { "N" } else { "" };
         format!("{}/{}{}", self.day, self.month, leap_suffix)
     }
 
     /// Full Vietnamese lunar label (`Mùng 1 tháng 11 âm lịch`, `Rằm tháng 11 âm lịch`, etc.).
-    pub fn full_label(self) -> String {
+    pub fn full_label(&self) -> String {
         let day_str = if self.day <= 10 {
             format!("Mùng {}", self.day)
         } else if self.day == 15 {
@@ -32,6 +35,27 @@ impl LunarDate {
         };
         let leap_str = if self.leap { " nhuận" } else { "" };
         format!("{day_str} tháng {}{leap_str} âm lịch", self.month)
+    }
+
+    /// Vietnamese Can Chi line (`Ngày Nhâm Tuất, tháng Canh Dần, năm Bính Ngọ`).
+    pub fn can_chi_label(&self) -> String {
+        if self.can_chi_year.is_empty() {
+            return String::new();
+        }
+        format!(
+            "Ngày {}, tháng {}, năm {}",
+            self.can_chi_day, self.can_chi_month, self.can_chi_year
+        )
+    }
+
+    /// Full Vietnamese lunar label accompanied by Can Chi (day, month, year).
+    pub fn full_label_with_can_chi(&self) -> String {
+        let cc = self.can_chi_label();
+        if cc.is_empty() {
+            self.full_label()
+        } else {
+            format!("{} · {cc}", self.full_label())
+        }
     }
 }
 
@@ -64,12 +88,18 @@ pub fn solar_to_lunar(date: NaiveDate) -> LunarDate {
             month: l.month,
             day: l.day,
             leap: l.leap,
+            can_chi_year: vietcal_core::lunar::can_chi_year(l.year),
+            can_chi_month: vietcal_core::lunar::can_chi_month(l.year, l.month),
+            can_chi_day: vietcal_core::lunar::can_chi_day(date),
         },
         Err(_) => LunarDate {
             year: 0,
             month: 0,
             day: 0,
             leap: false,
+            can_chi_year: String::new(),
+            can_chi_month: String::new(),
+            can_chi_day: String::new(),
         },
     }
 }
@@ -89,6 +119,8 @@ mod tests {
             (dec9.year, dec9.month, dec9.day, dec9.leap),
             (2026, 11, 1, false)
         );
+        assert_eq!(dec9.can_chi_year, "Bính Ngọ");
+        assert_eq!(dec9.can_chi_month, "Canh Tý");
 
         let dec23 = solar_to_lunar(d(2026, 12, 23));
         assert_eq!(
@@ -101,9 +133,17 @@ mod tests {
     fn matches_tet_2026_and_2027() {
         let tet_2026 = solar_to_lunar(d(2026, 2, 17));
         assert_eq!((tet_2026.year, tet_2026.month, tet_2026.day), (2026, 1, 1));
+        assert_eq!(
+            tet_2026.can_chi_label(),
+            "Ngày Nhâm Tuất, tháng Canh Dần, năm Bính Ngọ"
+        );
 
         let tet_2027 = solar_to_lunar(d(2027, 2, 6));
         assert_eq!((tet_2027.year, tet_2027.month, tet_2027.day), (2027, 1, 1));
+        assert_eq!(
+            tet_2027.can_chi_label(),
+            "Ngày Bính Thìn, tháng Nhâm Dần, năm Đinh Mùi"
+        );
     }
 
     #[test]
@@ -113,5 +153,6 @@ mod tests {
         assert_eq!(dec9.full_label(), "Mùng 1 tháng 11 âm lịch");
         assert!(!dec9.short_label().contains("ÂL"));
         assert!(!dec9.full_label().contains("ÂL"));
+        assert!(dec9.full_label_with_can_chi().contains("năm Bính Ngọ"));
     }
 }

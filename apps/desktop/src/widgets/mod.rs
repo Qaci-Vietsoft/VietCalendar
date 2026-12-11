@@ -671,6 +671,7 @@ pub struct SidebarState<'a> {
     pub people_query_changed: &'a mut bool,
     pub my_calendars_open: &'a mut bool,
     pub other_calendars_open: &'a mut bool,
+    pub show_birthdays: &'a mut bool,
     pub calendars: &'a mut [Calendar],
     pub status_hint: &'a mut Option<String>,
 }
@@ -678,6 +679,7 @@ pub struct SidebarState<'a> {
 pub struct SidebarResult {
     pub picked_date: Option<NaiveDate>,
     pub create_clicked: bool,
+    pub open_contacts: bool,
     pub create_btn_rect: Rect,
     pub people_box_rect: Rect,
 }
@@ -687,6 +689,7 @@ impl Default for SidebarResult {
         Self {
             picked_date: None,
             create_clicked: false,
+            open_contacts: false,
             create_btn_rect: Rect::NOTHING,
             people_box_rect: Rect::NOTHING,
         }
@@ -886,7 +889,7 @@ pub fn show_sidebar(
                         ui.scope_id().with(("mini", day)),
                         egui::Sense::click(),
                     )
-                    .on_hover_text(solar_to_lunar(day).full_label());
+                    .on_hover_text(solar_to_lunar(day).full_label_with_can_chi());
                 if resp.clicked() {
                     *state.selected_date = day;
                     result.picked_date = Some(day);
@@ -1123,6 +1126,71 @@ pub fn show_sidebar(
                 state.calendars,
                 CalendarGroup::Mine,
             );
+
+            // Sinh nhật overlay toggle + Danh bạ button
+            if *state.my_calendars_open {
+                let bday_color = tokens.resolve_calendar_color("#db2777");
+                ui.horizontal(|ui| {
+                    let (row_rect, row_resp) =
+                        ui.allocate_exact_size(vec2(154.0, 28.0), egui::Sense::click());
+                    if row_resp.hovered() {
+                        ui.painter()
+                            .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
+                    }
+                    let cb_rect = Rect::from_min_size(
+                        pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
+                        vec2(16.0, 16.0),
+                    );
+                    if *state.show_birthdays {
+                        ui.painter()
+                            .rect_filled(cb_rect, CornerRadius::same(3), bday_color);
+                        paint_icon(
+                            ui.painter(),
+                            cb_rect.shrink(1.0),
+                            Icon::Check,
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().rect_stroke(
+                            cb_rect,
+                            CornerRadius::same(3),
+                            Stroke::new(2.0, tokens.faint),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    ui.painter().text(
+                        pos2(cb_rect.right() + 10.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Sinh nhật",
+                        FontId::proportional(13.5),
+                        tokens.ink,
+                    );
+                    row_resp.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::CheckBox,
+                            true,
+                            *state.show_birthdays,
+                            "Sinh nhật",
+                        )
+                    });
+                    if row_resp.clicked() {
+                        *state.show_birthdays = !*state.show_birthdays;
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Danh bạ").size(11.5).color(tokens.accent),
+                            )
+                            .fill(tokens.field)
+                            .corner_radius(CornerRadius::same(6)),
+                        )
+                        .on_hover_text("Quản lý danh bạ và sinh nhật (dương lịch / âm lịch)")
+                        .clicked()
+                    {
+                        result.open_contacts = true;
+                    }
+                });
+            }
 
             ui.add_space(6.0);
 

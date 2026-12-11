@@ -108,7 +108,7 @@ pub fn show_year_view(
                                     ui.scope_id().with(("year_day", month, idx)),
                                     egui::Sense::click(),
                                 )
-                                .on_hover_text(solar_to_lunar(day).full_label());
+                                .on_hover_text(solar_to_lunar(day).full_label_with_can_chi());
                             if resp.clicked() {
                                 clicked_date = Some(day);
                             }

@@ -65,7 +65,7 @@ pub fn show_agenda_view(
                     }));
                     if show_lunar {
                         ui.label(
-                            RichText::new(format!("· {}", lunar.full_label()))
+                            RichText::new(format!("· {}", lunar.full_label_with_can_chi()))
                                 .size(12.0)
                                 .color(tokens.faint),
                         );

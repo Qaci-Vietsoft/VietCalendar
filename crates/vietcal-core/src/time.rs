@@ -169,8 +169,13 @@ pub fn validate(body: &Value) -> Result<()> {
         Rule::parse(rrule)?;
     } else if !repeat.is_null() {
         let timed = w.get("start").is_some();
+        let valid_short = match repeat.get("shortMonth") {
+            None | Some(Value::Null) => true,
+            Some(v) => matches!(v.as_str(), Some("clamp_last_day" | "skip")),
+        };
         if (repeat["frequency"] == "yearly") != repeat.get("month").is_some()
             || (timed && w["timezone"] != "Asia/Ho_Chi_Minh")
+            || !valid_short
         {
             return Err(error("Invalid lunar recurrence"));
         }
@@ -281,6 +286,8 @@ pub fn instances_in(
             dt += Duration::days(1);
         }
     } else {
+        let clamp_short_month = repeat["shortMonth"].as_str() == Some("clamp_last_day");
+        let target_day = int(&repeat["day"]);
         let mut dt = near_first;
         while dt.and_utc().timestamp_millis() < end.saturating_add(2 * DAY) && dt.year() < 2100 {
             budget.scan()?;
@@ -292,7 +299,12 @@ pub fn instances_in(
                 break;
             }
             let l = lunar::solar_to_lunar(civil)?;
-            if i64::from(l.day) == int(&repeat["day"])
+            let expected_day = if clamp_short_month {
+                target_day.min(i64::from(lunar::lunar_month_days(civil)?))
+            } else {
+                target_day
+            };
+            if i64::from(l.day) == expected_day
                 && (repeat["frequency"] == "monthly" || i64::from(l.month) == int(&repeat["month"]))
                 && (repeat["leapMonth"] == "both" || l.leap == (repeat["leapMonth"] == "leap"))
                 && !candidate(dt, budget)?

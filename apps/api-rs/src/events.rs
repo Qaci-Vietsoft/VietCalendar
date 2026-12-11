@@ -1,11 +1,12 @@
 use crate::{
     alarms,
     db::*,
-    invitations,
+    invitations, lunar,
     routes::{access, calendars, rank},
     schedules,
     time::{self, DAY, FAR_END},
 };
+use chrono::Datelike;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -509,6 +510,167 @@ fn fold_search(value: &str) -> String {
         .collect()
 }
 
+pub const BIRTHDAYS_CALENDAR_ID: &str = "birthdays";
+
+fn solar_month_days(year: i32, month: u32) -> u32 {
+    match month {
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn birthday_title(
+    name: &str,
+    cal: &str,
+    month: i32,
+    day: i32,
+    leap: bool,
+    age: Option<i32>,
+) -> String {
+    let mut notes = Vec::new();
+    if let Some(a) = age.filter(|&a| a > 0) {
+        notes.push(format!("{a} tuổi"));
+    }
+    if cal == "lunar" {
+        let leap_suffix = if leap { "N" } else { "" };
+        notes.push(format!("{day}/{month}{leap_suffix} âm lịch"));
+    }
+    if notes.is_empty() {
+        format!("Sinh nhật {name}")
+    } else {
+        format!("Sinh nhật {name} ({})", notes.join(" · "))
+    }
+}
+
+async fn project_birthdays(
+    db: &mut Db,
+    user: &str,
+    window: std::ops::Range<i64>,
+    search: &str,
+    budget: &mut time::ExpansionBudget,
+    response_bytes: &mut usize,
+    out: &mut Vec<(i64, String, Value)>,
+) -> Result<()> {
+    let (start, end) = (window.start, window.end);
+    let contacts = q!(
+        db,
+        r#"SELECT id,name,birthday_month,birthday_day,birthday_year,birthday_calendar,birthday_leap_month
+           FROM contact WHERE owner_id=$1 AND birthday_month IS NOT NULL AND birthday_day IS NOT NULL
+           ORDER BY name,id"#,
+        user
+    )
+    .rows;
+    if contacts.is_empty() {
+        return Ok(());
+    }
+    let tz_name = q!(
+        db,
+        "SELECT settings->>'timezone' AS tz FROM app_user WHERE id=$1",
+        user
+    )
+    .first()
+    .and_then(|r| r["tz"].as_str().map(ToOwned::to_owned))
+    .unwrap_or_else(|| "Asia/Ho_Chi_Minh".to_owned());
+    let tz = time::zone(&tz_name)?;
+    let first_day = time::local(start, tz)
+        .date()
+        .pred_opt()
+        .unwrap_or_else(|| time::local(start, tz).date());
+    let last_day = time::local(end, tz)
+        .date()
+        .succ_opt()
+        .unwrap_or_else(|| time::local(end, tz).date());
+
+    let mut day = first_day;
+    while day <= last_day {
+        if (1900..2100).contains(&day.year()) {
+            let l = lunar::solar_to_lunar(day)?;
+            let l_month_days = lunar::lunar_month_days(day)?;
+            let next_day = day.succ_opt().unwrap_or(day);
+            for c in &contacts {
+                let b_month = int(&c["birthday_month"]) as i32;
+                let b_day = int(&c["birthday_day"]) as i32;
+                let b_year = c["birthday_year"].as_i64().map(|y| y as i32);
+                let b_cal = c["birthday_calendar"].as_str().unwrap_or("solar");
+                let b_leap = flag(&c["birthday_leap_month"]);
+
+                let matched = if b_cal == "lunar" {
+                    let expected_day = b_day.min(l_month_days);
+                    let leap_matches = if b_leap {
+                        if lunar::has_leap_month(l.year, b_month) {
+                            l.leap
+                        } else {
+                            !l.leap
+                        }
+                    } else {
+                        !l.leap
+                    };
+                    l.month == b_month && l.day == expected_day && leap_matches
+                } else {
+                    let expected_day =
+                        (b_day as u32).min(solar_month_days(day.year(), b_month as u32));
+                    day.month() == b_month as u32 && day.day() == expected_day
+                };
+                if !matched {
+                    continue;
+                }
+                let when = json!({
+                    "startDate": day.to_string(),
+                    "endDate": next_day.to_string(),
+                    "timezone": tz_name
+                });
+                let (a, b) = time::bounds(&when)?;
+                if a >= end || b <= start {
+                    continue;
+                }
+                let age = b_year.map(|y| {
+                    if b_cal == "lunar" {
+                        l.year - y
+                    } else {
+                        day.year() - y
+                    }
+                });
+                let title = birthday_title(text(&c["name"]), b_cal, b_month, b_day, b_leap, age);
+                if !search.is_empty() && !fold_search(&title).contains(search) {
+                    continue;
+                }
+                budget.instance()?;
+                *response_bytes += title.len() + 512;
+                if *response_bytes > 8 * 1024 * 1024 {
+                    return Err(error(422, "Occurrence response limit exceeded"));
+                }
+                let key = day.to_string();
+                let event_id = format!("birthday:{}", text(&c["id"]));
+                out.push((
+                    a,
+                    key.clone(),
+                    json!({
+                        "eventId": event_id,
+                        "instanceKey": key,
+                        "calendarId": BIRTHDAYS_CALENDAR_ID,
+                        "title": title,
+                        "kind": "event",
+                        "busy": false,
+                        "when": when
+                    }),
+                ));
+            }
+        }
+        let Some(next) = day.succ_opt() else {
+            break;
+        };
+        day = next;
+    }
+    Ok(())
+}
+
 pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value> {
     let start = time::instant(text(&query["start"]))?;
     let end = time::instant(text(&query["end"]))?;
@@ -531,6 +693,19 @@ pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value
         .map(text)
         .filter(|id| seen.insert(*id))
     {
+        if id == BIRTHDAYS_CALENDAR_ID {
+            project_birthdays(
+                db,
+                user,
+                start..end,
+                &search,
+                &mut budget,
+                &mut response_bytes,
+                &mut out,
+            )
+            .await?;
+            continue;
+        }
         let cal = access(db, user, id, 1).await?;
         let role = rank(&cal["effectiveRole"]);
         if role == 1 && !search.is_empty() {
@@ -592,4 +767,37 @@ pub async fn delete_booking(db: &mut Db, id: &str) -> Result<()> {
     )?;
     schedules::sync_event(db, id, "DELETE", &row["body"], "all", None).await?;
     delete(db, id, &row["body"]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn birthday_title_formats_solar_lunar_and_age() {
+        assert_eq!(
+            birthday_title("Minh", "solar", 5, 10, false, None),
+            "Sinh nhật Minh"
+        );
+        assert_eq!(
+            birthday_title("Minh", "solar", 5, 10, false, Some(30)),
+            "Sinh nhật Minh (30 tuổi)"
+        );
+        assert_eq!(
+            birthday_title("Lan", "lunar", 8, 15, false, None),
+            "Sinh nhật Lan (15/8 âm lịch)"
+        );
+        assert_eq!(
+            birthday_title("Lan", "lunar", 5, 1, true, Some(28)),
+            "Sinh nhật Lan (28 tuổi · 1/5N âm lịch)"
+        );
+    }
+
+    #[test]
+    fn solar_month_days_handles_leap_years() {
+        assert_eq!(solar_month_days(2024, 2), 29);
+        assert_eq!(solar_month_days(2025, 2), 28);
+        assert_eq!(solar_month_days(2026, 4), 30);
+        assert_eq!(solar_month_days(2026, 12), 31);
+    }
 }

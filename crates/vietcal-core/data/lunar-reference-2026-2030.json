@@ -1,0 +1,823 @@
+{
+  "description": "Verified Vietnamese UTC+7 lunar reference dataset for 2026-2030 (61 lunar month starts including leap month 2028-05N, Tet dates including UTC+7 Tet 2030-02-02, Can Chi, and major solar terms).",
+  "tet": [
+    {
+      "year": 2026,
+      "date": "2026-02-17",
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Canh Dần",
+      "canChiDay": "Nhâm Tuất"
+    },
+    {
+      "year": 2027,
+      "date": "2027-02-06",
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Nhâm Dần",
+      "canChiDay": "Bính Thìn"
+    },
+    {
+      "year": 2028,
+      "date": "2028-01-26",
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Giáp Dần",
+      "canChiDay": "Canh Tuất"
+    },
+    {
+      "year": 2029,
+      "date": "2029-02-13",
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Bính Dần",
+      "canChiDay": "Giáp Tuất"
+    },
+    {
+      "year": 2030,
+      "date": "2030-02-02",
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Mậu Dần",
+      "canChiDay": "Mậu Thìn"
+    }
+  ],
+  "leapMonths": [
+    {
+      "lunarYear": 2028,
+      "lunarMonth": 5,
+      "startDate": "2028-06-23",
+      "days": 29
+    }
+  ],
+  "monthStarts": [
+    {
+      "date": "2026-02-17",
+      "lunarYear": 2026,
+      "lunarMonth": 1,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Canh Dần",
+      "canChiDay": "Nhâm Tuất"
+    },
+    {
+      "date": "2026-03-19",
+      "lunarYear": 2026,
+      "lunarMonth": 2,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Tân Mão",
+      "canChiDay": "Nhâm Thìn"
+    },
+    {
+      "date": "2026-04-17",
+      "lunarYear": 2026,
+      "lunarMonth": 3,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Nhâm Thìn",
+      "canChiDay": "Tân Dậu"
+    },
+    {
+      "date": "2026-05-17",
+      "lunarYear": 2026,
+      "lunarMonth": 4,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Quý Tỵ",
+      "canChiDay": "Tân Mão"
+    },
+    {
+      "date": "2026-06-15",
+      "lunarYear": 2026,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Giáp Ngọ",
+      "canChiDay": "Canh Thân"
+    },
+    {
+      "date": "2026-07-14",
+      "lunarYear": 2026,
+      "lunarMonth": 6,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Ất Mùi",
+      "canChiDay": "Kỷ Sửu"
+    },
+    {
+      "date": "2026-08-13",
+      "lunarYear": 2026,
+      "lunarMonth": 7,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Bính Thân",
+      "canChiDay": "Kỷ Mùi"
+    },
+    {
+      "date": "2026-09-11",
+      "lunarYear": 2026,
+      "lunarMonth": 8,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Đinh Dậu",
+      "canChiDay": "Mậu Tý"
+    },
+    {
+      "date": "2026-10-10",
+      "lunarYear": 2026,
+      "lunarMonth": 9,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Mậu Tuất",
+      "canChiDay": "Đinh Tỵ"
+    },
+    {
+      "date": "2026-11-09",
+      "lunarYear": 2026,
+      "lunarMonth": 10,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Kỷ Hợi",
+      "canChiDay": "Đinh Hợi"
+    },
+    {
+      "date": "2026-12-09",
+      "lunarYear": 2026,
+      "lunarMonth": 11,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Canh Tý",
+      "canChiDay": "Đinh Tỵ"
+    },
+    {
+      "date": "2027-01-08",
+      "lunarYear": 2026,
+      "lunarMonth": 12,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Bính Ngọ",
+      "canChiMonth": "Tân Sửu",
+      "canChiDay": "Đinh Hợi"
+    },
+    {
+      "date": "2027-02-06",
+      "lunarYear": 2027,
+      "lunarMonth": 1,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Nhâm Dần",
+      "canChiDay": "Bính Thìn"
+    },
+    {
+      "date": "2027-03-08",
+      "lunarYear": 2027,
+      "lunarMonth": 2,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Quý Mão",
+      "canChiDay": "Bính Tuất"
+    },
+    {
+      "date": "2027-04-07",
+      "lunarYear": 2027,
+      "lunarMonth": 3,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Giáp Thìn",
+      "canChiDay": "Bính Thìn"
+    },
+    {
+      "date": "2027-05-06",
+      "lunarYear": 2027,
+      "lunarMonth": 4,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Ất Tỵ",
+      "canChiDay": "Ất Dậu"
+    },
+    {
+      "date": "2027-06-05",
+      "lunarYear": 2027,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Bính Ngọ",
+      "canChiDay": "Ất Mão"
+    },
+    {
+      "date": "2027-07-04",
+      "lunarYear": 2027,
+      "lunarMonth": 6,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Đinh Mùi",
+      "canChiDay": "Giáp Thân"
+    },
+    {
+      "date": "2027-08-02",
+      "lunarYear": 2027,
+      "lunarMonth": 7,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Mậu Thân",
+      "canChiDay": "Quý Sửu"
+    },
+    {
+      "date": "2027-09-01",
+      "lunarYear": 2027,
+      "lunarMonth": 8,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Kỷ Dậu",
+      "canChiDay": "Quý Mùi"
+    },
+    {
+      "date": "2027-09-30",
+      "lunarYear": 2027,
+      "lunarMonth": 9,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Canh Tuất",
+      "canChiDay": "Nhâm Tý"
+    },
+    {
+      "date": "2027-10-29",
+      "lunarYear": 2027,
+      "lunarMonth": 10,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Tân Hợi",
+      "canChiDay": "Tân Tỵ"
+    },
+    {
+      "date": "2027-11-28",
+      "lunarYear": 2027,
+      "lunarMonth": 11,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Nhâm Tý",
+      "canChiDay": "Tân Hợi"
+    },
+    {
+      "date": "2027-12-28",
+      "lunarYear": 2027,
+      "lunarMonth": 12,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Đinh Mùi",
+      "canChiMonth": "Quý Sửu",
+      "canChiDay": "Tân Tỵ"
+    },
+    {
+      "date": "2028-01-26",
+      "lunarYear": 2028,
+      "lunarMonth": 1,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Giáp Dần",
+      "canChiDay": "Canh Tuất"
+    },
+    {
+      "date": "2028-02-25",
+      "lunarYear": 2028,
+      "lunarMonth": 2,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Ất Mão",
+      "canChiDay": "Canh Thìn"
+    },
+    {
+      "date": "2028-03-26",
+      "lunarYear": 2028,
+      "lunarMonth": 3,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Bính Thìn",
+      "canChiDay": "Canh Tuất"
+    },
+    {
+      "date": "2028-04-25",
+      "lunarYear": 2028,
+      "lunarMonth": 4,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Đinh Tỵ",
+      "canChiDay": "Canh Thìn"
+    },
+    {
+      "date": "2028-05-24",
+      "lunarYear": 2028,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Mậu Ngọ",
+      "canChiDay": "Kỷ Dậu"
+    },
+    {
+      "date": "2028-06-23",
+      "lunarYear": 2028,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": true,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Mậu Ngọ",
+      "canChiDay": "Kỷ Mão"
+    },
+    {
+      "date": "2028-07-22",
+      "lunarYear": 2028,
+      "lunarMonth": 6,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Kỷ Mùi",
+      "canChiDay": "Mậu Thân"
+    },
+    {
+      "date": "2028-08-20",
+      "lunarYear": 2028,
+      "lunarMonth": 7,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Canh Thân",
+      "canChiDay": "Đinh Sửu"
+    },
+    {
+      "date": "2028-09-19",
+      "lunarYear": 2028,
+      "lunarMonth": 8,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Tân Dậu",
+      "canChiDay": "Đinh Mùi"
+    },
+    {
+      "date": "2028-10-18",
+      "lunarYear": 2028,
+      "lunarMonth": 9,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Nhâm Tuất",
+      "canChiDay": "Bính Tý"
+    },
+    {
+      "date": "2028-11-16",
+      "lunarYear": 2028,
+      "lunarMonth": 10,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Quý Hợi",
+      "canChiDay": "Ất Tỵ"
+    },
+    {
+      "date": "2028-12-16",
+      "lunarYear": 2028,
+      "lunarMonth": 11,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Giáp Tý",
+      "canChiDay": "Ất Hợi"
+    },
+    {
+      "date": "2029-01-15",
+      "lunarYear": 2028,
+      "lunarMonth": 12,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Mậu Thân",
+      "canChiMonth": "Ất Sửu",
+      "canChiDay": "Ất Tỵ"
+    },
+    {
+      "date": "2029-02-13",
+      "lunarYear": 2029,
+      "lunarMonth": 1,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Bính Dần",
+      "canChiDay": "Giáp Tuất"
+    },
+    {
+      "date": "2029-03-15",
+      "lunarYear": 2029,
+      "lunarMonth": 2,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Đinh Mão",
+      "canChiDay": "Giáp Thìn"
+    },
+    {
+      "date": "2029-04-14",
+      "lunarYear": 2029,
+      "lunarMonth": 3,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Mậu Thìn",
+      "canChiDay": "Giáp Tuất"
+    },
+    {
+      "date": "2029-05-13",
+      "lunarYear": 2029,
+      "lunarMonth": 4,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Kỷ Tỵ",
+      "canChiDay": "Quý Mão"
+    },
+    {
+      "date": "2029-06-12",
+      "lunarYear": 2029,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Canh Ngọ",
+      "canChiDay": "Quý Dậu"
+    },
+    {
+      "date": "2029-07-11",
+      "lunarYear": 2029,
+      "lunarMonth": 6,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Tân Mùi",
+      "canChiDay": "Nhâm Dần"
+    },
+    {
+      "date": "2029-08-10",
+      "lunarYear": 2029,
+      "lunarMonth": 7,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Nhâm Thân",
+      "canChiDay": "Nhâm Thân"
+    },
+    {
+      "date": "2029-09-08",
+      "lunarYear": 2029,
+      "lunarMonth": 8,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Quý Dậu",
+      "canChiDay": "Tân Sửu"
+    },
+    {
+      "date": "2029-10-08",
+      "lunarYear": 2029,
+      "lunarMonth": 9,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Giáp Tuất",
+      "canChiDay": "Tân Mùi"
+    },
+    {
+      "date": "2029-11-06",
+      "lunarYear": 2029,
+      "lunarMonth": 10,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Ất Hợi",
+      "canChiDay": "Canh Tý"
+    },
+    {
+      "date": "2029-12-05",
+      "lunarYear": 2029,
+      "lunarMonth": 11,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Bính Tý",
+      "canChiDay": "Kỷ Tỵ"
+    },
+    {
+      "date": "2030-01-04",
+      "lunarYear": 2029,
+      "lunarMonth": 12,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Kỷ Dậu",
+      "canChiMonth": "Đinh Sửu",
+      "canChiDay": "Kỷ Hợi"
+    },
+    {
+      "date": "2030-02-02",
+      "lunarYear": 2030,
+      "lunarMonth": 1,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Mậu Dần",
+      "canChiDay": "Mậu Thìn"
+    },
+    {
+      "date": "2030-03-04",
+      "lunarYear": 2030,
+      "lunarMonth": 2,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Kỷ Mão",
+      "canChiDay": "Mậu Tuất"
+    },
+    {
+      "date": "2030-04-03",
+      "lunarYear": 2030,
+      "lunarMonth": 3,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Canh Thìn",
+      "canChiDay": "Mậu Thìn"
+    },
+    {
+      "date": "2030-05-02",
+      "lunarYear": 2030,
+      "lunarMonth": 4,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Tân Tỵ",
+      "canChiDay": "Đinh Dậu"
+    },
+    {
+      "date": "2030-06-01",
+      "lunarYear": 2030,
+      "lunarMonth": 5,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Nhâm Ngọ",
+      "canChiDay": "Đinh Mão"
+    },
+    {
+      "date": "2030-07-01",
+      "lunarYear": 2030,
+      "lunarMonth": 6,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Quý Mùi",
+      "canChiDay": "Đinh Dậu"
+    },
+    {
+      "date": "2030-07-30",
+      "lunarYear": 2030,
+      "lunarMonth": 7,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Giáp Thân",
+      "canChiDay": "Bính Dần"
+    },
+    {
+      "date": "2030-08-29",
+      "lunarYear": 2030,
+      "lunarMonth": 8,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Ất Dậu",
+      "canChiDay": "Bính Thân"
+    },
+    {
+      "date": "2030-09-27",
+      "lunarYear": 2030,
+      "lunarMonth": 9,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Bính Tuất",
+      "canChiDay": "Ất Sửu"
+    },
+    {
+      "date": "2030-10-27",
+      "lunarYear": 2030,
+      "lunarMonth": 10,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Đinh Hợi",
+      "canChiDay": "Ất Mùi"
+    },
+    {
+      "date": "2030-11-25",
+      "lunarYear": 2030,
+      "lunarMonth": 11,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 30,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Mậu Tý",
+      "canChiDay": "Giáp Tý"
+    },
+    {
+      "date": "2030-12-25",
+      "lunarYear": 2030,
+      "lunarMonth": 12,
+      "lunarDay": 1,
+      "leap": false,
+      "days": 29,
+      "canChiYear": "Canh Tuất",
+      "canChiMonth": "Kỷ Sửu",
+      "canChiDay": "Giáp Ngọ"
+    }
+  ],
+  "solarTerms": [
+    {
+      "date": "2026-02-04",
+      "solarTerm": "Lập xuân"
+    },
+    {
+      "date": "2026-03-20",
+      "solarTerm": "Xuân phân"
+    },
+    {
+      "date": "2026-06-21",
+      "solarTerm": "Hạ chí"
+    },
+    {
+      "date": "2026-09-23",
+      "solarTerm": "Thu phân"
+    },
+    {
+      "date": "2026-12-22",
+      "solarTerm": "Đông chí"
+    },
+    {
+      "date": "2027-02-04",
+      "solarTerm": "Lập xuân"
+    },
+    {
+      "date": "2027-03-21",
+      "solarTerm": "Xuân phân"
+    },
+    {
+      "date": "2027-06-21",
+      "solarTerm": "Hạ chí"
+    },
+    {
+      "date": "2027-09-23",
+      "solarTerm": "Thu phân"
+    },
+    {
+      "date": "2027-12-22",
+      "solarTerm": "Đông chí"
+    },
+    {
+      "date": "2028-02-04",
+      "solarTerm": "Lập xuân"
+    },
+    {
+      "date": "2028-03-20",
+      "solarTerm": "Xuân phân"
+    },
+    {
+      "date": "2028-06-21",
+      "solarTerm": "Hạ chí"
+    },
+    {
+      "date": "2028-09-22",
+      "solarTerm": "Thu phân"
+    },
+    {
+      "date": "2028-12-21",
+      "solarTerm": "Đông chí"
+    },
+    {
+      "date": "2029-02-03",
+      "solarTerm": "Lập xuân"
+    },
+    {
+      "date": "2029-03-20",
+      "solarTerm": "Xuân phân"
+    },
+    {
+      "date": "2029-06-21",
+      "solarTerm": "Hạ chí"
+    },
+    {
+      "date": "2029-09-23",
+      "solarTerm": "Thu phân"
+    },
+    {
+      "date": "2029-12-21",
+      "solarTerm": "Đông chí"
+    },
+    {
+      "date": "2030-02-04",
+      "solarTerm": "Lập xuân"
+    },
+    {
+      "date": "2030-03-20",
+      "solarTerm": "Xuân phân"
+    },
+    {
+      "date": "2030-06-21",
+      "solarTerm": "Hạ chí"
+    },
+    {
+      "date": "2030-09-23",
+      "solarTerm": "Thu phân"
+    },
+    {
+      "date": "2030-12-22",
+      "solarTerm": "Đông chí"
+    }
+  ]
+}

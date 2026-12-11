@@ -196,7 +196,7 @@ pub fn show_time_grid(
             };
             if show_lunar {
                 let lun_text = if days.len() == 1 {
-                    lunar.full_label()
+                    lunar.full_label_with_can_chi()
                 } else {
                     lunar.short_label()
                 };
@@ -213,7 +213,7 @@ pub fn show_time_grid(
                 ui.scope_id().with(("day_hdr_tip", day)),
                 egui::Sense::hover(),
             )
-            .on_hover_text(lunar.full_label());
+            .on_hover_text(lunar.full_label_with_can_chi());
         }
     }
 

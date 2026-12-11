@@ -272,6 +272,74 @@ async fn calendar_route(
     ))
 }
 
+const CONTACT_FIELDS: &str = r#"id,name,email,birthday_month AS "birthdayMonth",birthday_day AS "birthdayDay",birthday_year AS "birthdayYear",birthday_calendar AS "birthdayCalendar",CASE WHEN birthday_month IS NOT NULL THEN birthday_leap_month ELSE NULL END AS "birthdayLeapMonth""#;
+const CONTACT_OPTIONAL: [&str; 5] = [
+    "birthdayMonth",
+    "birthdayDay",
+    "birthdayYear",
+    "birthdayCalendar",
+    "birthdayLeapMonth",
+];
+
+fn solar_month_max_day(year: Option<i64>, month: i64) -> i64 {
+    match month {
+        2 => match year {
+            Some(y) if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
+            Some(_) => 28,
+            None => 29,
+        },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn parse_contact_birthday(input: &Value) -> Result<(Value, Value, Value, Value, bool)> {
+    let month = input["birthdayMonth"].as_i64();
+    let day = input["birthdayDay"].as_i64();
+    let year = input["birthdayYear"].as_i64();
+    let calendar = input["birthdayCalendar"].as_str();
+    let leap = input["birthdayLeapMonth"].as_bool();
+    match (month, day) {
+        (None, None) => {
+            if year.is_some() || calendar.is_some() || leap == Some(true) {
+                return Err(error(422, "Birthday month and day required"));
+            }
+            Ok((Value::Null, Value::Null, Value::Null, Value::Null, false))
+        }
+        (Some(m), Some(d)) => {
+            if !(1..=12).contains(&m) {
+                return Err(error(422, "Invalid birthday month"));
+            }
+            if let Some(y) = year
+                && !(1900..=2099).contains(&y)
+            {
+                return Err(error(422, "Invalid birthday year"));
+            }
+            let cal = calendar.unwrap_or("solar");
+            let leap_flag = leap.unwrap_or(false);
+            match cal {
+                "solar" => {
+                    if leap_flag {
+                        return Err(error(422, "Solar birthday cannot be a leap month"));
+                    }
+                    let max_day = solar_month_max_day(year, m);
+                    if !(1..=max_day).contains(&d) {
+                        return Err(error(422, "Invalid solar birthday"));
+                    }
+                }
+                "lunar" => {
+                    if !(1..=30).contains(&d) {
+                        return Err(error(422, "Invalid lunar birthday"));
+                    }
+                }
+                _ => return Err(error(422, "Invalid birthday calendar")),
+            }
+            Ok((json!(m), json!(d), json!(year), json!(cal), leap_flag))
+        }
+        _ => Err(error(422, "Birthday month and day required")),
+    }
+}
+
 async fn contacts(
     db: &mut Db,
     user: &str,
@@ -281,18 +349,67 @@ async fn contacts(
     search: &str,
 ) -> Result<Value> {
     match m {
-        "GET" => Ok(json!(q!(db, "SELECT id,name,email FROM contact WHERE owner_id=$1 AND (strpos(lower(name),lower($2))>0 OR strpos(email,lower($2))>0) ORDER BY name,email", user, search).rows)),
-        "DELETE" => changed(q!(db, "DELETE FROM contact WHERE id=$1 AND owner_id=$2", id, user), "Contact unavailable"),
+        "GET" => Ok(json!(
+            q!(
+                db,
+                format!(
+                    "SELECT {CONTACT_FIELDS} FROM contact WHERE owner_id=$1 AND (strpos(lower(name),lower($2))>0 OR strpos(email,lower($2))>0) ORDER BY name,email"
+                ),
+                user,
+                search
+            )
+            .rows
+            .into_iter()
+            .map(|r| clean(r, &CONTACT_OPTIONAL))
+            .collect::<Vec<_>>()
+        )),
+        "DELETE" => changed(
+            q!(db, "DELETE FROM contact WHERE id=$1 AND owner_id=$2", id, user),
+            "Contact unavailable",
+        ),
         _ => {
             let name = text(&input["name"]).trim();
             let email = text(&input["email"]).trim().to_lowercase();
-            if name.is_empty() || !valid_email(&email) { return Err(error(422, "Name and email required")); }
+            if name.is_empty() || !valid_email(&email) {
+                return Err(error(422, "Name and email required"));
+            }
+            let (b_month, b_day, b_year, b_cal, b_leap) = parse_contact_birthday(input)?;
             let rows = if id.is_empty() {
-                q!(db, "INSERT INTO contact(owner_id,name,email) VALUES($1,$2,$3) RETURNING id,name,email", user, name, email)
+                q!(
+                    db,
+                    format!(
+                        "INSERT INTO contact(owner_id,name,email,birthday_month,birthday_day,birthday_year,birthday_calendar,birthday_leap_month) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING {CONTACT_FIELDS}"
+                    ),
+                    user,
+                    name,
+                    email,
+                    b_month,
+                    b_day,
+                    b_year,
+                    b_cal,
+                    b_leap
+                )
             } else {
-                q!(db, "UPDATE contact SET name=$3,email=$4 WHERE id=$1 AND owner_id=$2 RETURNING id,name,email", id, user, name, email)
+                q!(
+                    db,
+                    format!(
+                        "UPDATE contact SET name=$3,email=$4,birthday_month=$5,birthday_day=$6,birthday_year=$7,birthday_calendar=$8,birthday_leap_month=$9 WHERE id=$1 AND owner_id=$2 RETURNING {CONTACT_FIELDS}"
+                    ),
+                    id,
+                    user,
+                    name,
+                    email,
+                    b_month,
+                    b_day,
+                    b_year,
+                    b_cal,
+                    b_leap
+                )
             };
-            required(rows.first(), "Contact unavailable")
+            Ok(clean(
+                required(rows.first(), "Contact unavailable")?,
+                &CONTACT_OPTIONAL,
+            ))
         }
     }
 }
@@ -396,4 +513,83 @@ async fn almanac(db: &mut Db, query: &Value, settings: &Value) -> Result<Value> 
         day = day.succ_opt().unwrap();
     }
     Ok(json!(days))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_contact_birthday_validates_solar_and_lunar() {
+        // No birthday
+        let none =
+            parse_contact_birthday(&json!({"name": "An", "email": "an@example.com"})).unwrap();
+        assert_eq!(
+            none,
+            (Value::Null, Value::Null, Value::Null, Value::Null, false)
+        );
+
+        // Lunar birthday with leap month and year
+        let lunar = parse_contact_birthday(&json!({
+            "birthdayMonth": 5,
+            "birthdayDay": 30,
+            "birthdayYear": 1995,
+            "birthdayCalendar": "lunar",
+            "birthdayLeapMonth": true
+        }))
+        .unwrap();
+        assert_eq!(
+            lunar,
+            (json!(5), json!(30), json!(1995), json!("lunar"), true)
+        );
+
+        // Solar leap-day rejected for non-leap year, accepted for leap year
+        assert!(
+            parse_contact_birthday(&json!({
+                "birthdayMonth": 2,
+                "birthdayDay": 29,
+                "birthdayYear": 2025,
+                "birthdayCalendar": "solar"
+            }))
+            .is_err()
+        );
+        assert!(
+            parse_contact_birthday(&json!({
+                "birthdayMonth": 2,
+                "birthdayDay": 29,
+                "birthdayYear": 2024,
+                "birthdayCalendar": "solar"
+            }))
+            .is_ok()
+        );
+
+        // Solar cannot have leap month
+        assert!(
+            parse_contact_birthday(&json!({
+                "birthdayMonth": 8,
+                "birthdayDay": 15,
+                "birthdayCalendar": "solar",
+                "birthdayLeapMonth": true
+            }))
+            .is_err()
+        );
+
+        // Lunar day 31 rejected
+        assert!(
+            parse_contact_birthday(&json!({
+                "birthdayMonth": 8,
+                "birthdayDay": 31,
+                "birthdayCalendar": "lunar"
+            }))
+            .is_err()
+        );
+
+        // Partial birthday rejected
+        assert!(
+            parse_contact_birthday(&json!({
+                "birthdayMonth": 8
+            }))
+            .is_err()
+        );
+    }
 }

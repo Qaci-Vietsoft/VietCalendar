@@ -134,6 +134,16 @@ pub fn show_month_view(
                 tokens.faint,
             );
         }
+        let header_tip_rect = egui::Rect::from_min_max(
+            cell_rect.min,
+            pos2(cell_rect.right(), cell_rect.top() + 26.0),
+        );
+        ui.interact(
+            header_tip_rect,
+            ui.scope_id().with(("month_lunar_tip", day)),
+            egui::Sense::hover(),
+        )
+        .on_hover_text(lunar.full_label_with_can_chi());
 
         // Day events (all-day first, then timed) — own + detailed colleague events
         let mut day_occs: Vec<(&Occurrence, Option<egui::Color32>)> = occurrences

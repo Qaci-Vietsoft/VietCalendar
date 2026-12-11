@@ -301,3 +301,206 @@ async fn desktop_exchange_and_account_linking() {
     api_task.abort();
     issuer_task.abort();
 }
+
+#[tokio::test]
+async fn canchi_short_month_and_birthdays_overlay() {
+    let Ok(database) = std::env::var("VIETCAL_TEST_DATABASE_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&database).await.unwrap();
+    db::migrate(&pool, false).await.unwrap();
+    let state = ApiState {
+        pool,
+        feco: None,
+        local_auth: true,
+        secure: false,
+    };
+    let (listener, url) = listen().await;
+    let api = router(state).unwrap();
+    let api_task = tokio::spawn(async { axum::serve(listener, api).await.unwrap() });
+
+    let marker = &db::token()[..16];
+    let client = Client::new(&url).unwrap();
+    let session = client
+        .register(&Register {
+            name: "Birthday Tester".into(),
+            email: format!("bday-{marker}@example.com"),
+            password: "test-password".into(),
+        })
+        .await
+        .unwrap();
+    let authed = client.clone().with_session(session.access_token);
+    let other_session = client
+        .register(&Register {
+            name: "Other Tester".into(),
+            email: format!("other-bday-{marker}@example.com"),
+            password: "test-password".into(),
+        })
+        .await
+        .unwrap();
+    let other = client.with_session(other_session.access_token);
+
+    // 1. /almanac returns Can Chi for 2026 Tet (2026-02-17)
+    let almanac = authed.almanac("2026-02-17", "2026-02-18").await.unwrap();
+    assert_eq!(almanac.len(), 1);
+    assert_eq!(almanac[0].can_chi_year, "Bính Ngọ");
+    assert_eq!(almanac[0].can_chi_month, "Canh Dần");
+    assert_eq!(almanac[0].can_chi_day, "Nhâm Tuất");
+
+    // 2. Lunar recurrence with shortMonth: clamp_last_day resolves lunar 30/2 to 29/2 (2026-04-16)
+    let cals = authed.calendars().await.unwrap();
+    let primary_id = cals
+        .iter()
+        .find(|c| c.owner_id == session.user.id)
+        .unwrap()
+        .id
+        .clone();
+    let lunar_event = authed
+        .create_event(&vietcal_client::EventInput {
+            calendar_id: primary_id.clone(),
+            title: "Giỗ 30 tháng 2 âm".into(),
+            when: vietcal_client::When::AllDay(vietcal_client::AllDay {
+                start_date: "2026-01-01".into(),
+                end_date: "2026-01-02".into(),
+                timezone: "Asia/Ho_Chi_Minh".into(),
+            }),
+            kind: vietcal_client::EventKind::Event,
+            busy: false,
+            guests: vec![],
+            resource_ids: vec![],
+            reminders: vec![],
+            repeat: Some(vietcal_client::Repeat::LunarRule(
+                vietcal_client::LunarRule {
+                    frequency: vietcal_client::LunarFrequency::Yearly,
+                    day: 30,
+                    month: Some(2),
+                    until: None,
+                    leap_month: vietcal_client::LeapMonth::Regular,
+                    short_month: Some(vietcal_client::ShortMonth::ClampLastDay),
+                },
+            )),
+            description: None,
+            location: None,
+        })
+        .await
+        .unwrap();
+    let occs = authed
+        .occurrences(
+            &vietcal_client::Range {
+                start: "2026-04-01T00:00:00Z".into(),
+                end: "2026-05-01T00:00:00Z".into(),
+            },
+            std::slice::from_ref(&primary_id),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        occs.iter()
+            .any(|o| o.event_id == lunar_event.id && o.instance_key == "2026-04-16"),
+        "Expected clamped lunar day 29 on 2026-04-16, got {occs:?}"
+    );
+
+    // 3. Contact solar + lunar birthdays projected on virtual "birthdays" overlay
+    // 15/08 lunar in 2026 is 2026-09-25.
+    let lunar_contact = authed
+        .create_contact(&vietcal_client::ContactInput {
+            name: "Lan".into(),
+            email: format!("lan-{marker}@example.com"),
+            birthday_month: Some(8),
+            birthday_day: Some(15),
+            birthday_year: Some(1996),
+            birthday_calendar: Some(vietcal_client::BirthdayCalendar::Lunar),
+            birthday_leap_month: Some(false),
+        })
+        .await
+        .unwrap();
+    assert_eq!(lunar_contact.birthday_month, Some(8));
+    assert_eq!(lunar_contact.birthday_day, Some(15));
+    assert_eq!(
+        lunar_contact.birthday_calendar,
+        Some(vietcal_client::BirthdayCalendar::Lunar)
+    );
+
+    // Lunar day 30 in short month 2 (2026 has 29 days -> clamps to 2026-04-16)
+    let short_lunar_contact = authed
+        .create_contact(&vietcal_client::ContactInput {
+            name: "Tùng".into(),
+            email: format!("tung-{marker}@example.com"),
+            birthday_month: Some(2),
+            birthday_day: Some(30),
+            birthday_year: None,
+            birthday_calendar: Some(vietcal_client::BirthdayCalendar::Lunar),
+            birthday_leap_month: Some(false),
+        })
+        .await
+        .unwrap();
+
+    // Solar birthday on 2026-09-10
+    let solar_contact = authed
+        .create_contact(&vietcal_client::ContactInput {
+            name: "Huy".into(),
+            email: format!("huy-{marker}@example.com"),
+            birthday_month: Some(9),
+            birthday_day: Some(10),
+            birthday_year: Some(1990),
+            birthday_calendar: Some(vietcal_client::BirthdayCalendar::Solar),
+            birthday_leap_month: Some(false),
+        })
+        .await
+        .unwrap();
+
+    let bday_occs = authed
+        .occurrences(
+            &vietcal_client::Range {
+                start: "2026-01-01T00:00:00Z".into(),
+                end: "2026-12-31T00:00:00Z".into(),
+            },
+            &["birthdays".into()],
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        bday_occs.iter().any(|o| {
+            o.event_id == format!("birthday:{}", lunar_contact.id)
+                && o.instance_key == "2026-09-25"
+                && o.title.contains("Lan")
+                && o.title.contains("15/8 âm lịch")
+        }),
+        "Expected lunar 15/8 birthday on 2026-09-25, got {bday_occs:?}"
+    );
+    assert!(
+        bday_occs.iter().any(|o| {
+            o.event_id == format!("birthday:{}", short_lunar_contact.id)
+                && o.instance_key == "2026-04-16"
+                && o.title.contains("Tùng")
+        }),
+        "Expected clamped lunar 30/2 birthday on 2026-04-16, got {bday_occs:?}"
+    );
+    assert!(
+        bday_occs.iter().any(|o| {
+            o.event_id == format!("birthday:{}", solar_contact.id)
+                && o.instance_key == "2026-09-10"
+                && o.title.contains("Huy")
+                && o.title.contains("36 tuổi")
+        }),
+        "Expected solar 10/9 birthday on 2026-09-10, got {bday_occs:?}"
+    );
+
+    // Other account must not see the first account's birthdays
+    let other_bdays = other
+        .occurrences(
+            &vietcal_client::Range {
+                start: "2026-01-01T00:00:00Z".into(),
+                end: "2026-12-31T00:00:00Z".into(),
+            },
+            &["birthdays".into()],
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(other_bdays.is_empty());
+
+    api_task.abort();
+}
