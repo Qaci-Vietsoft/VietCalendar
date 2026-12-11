@@ -955,3 +955,72 @@ fn same_day_birthdays_and_timed_events_have_unique_widget_ids() {
     assert!(harness.query_by_label("Họp giao ban A").is_some());
     assert!(harness.query_by_label("Họp giao ban B").is_some());
 }
+
+#[test]
+fn phrase_quick_create_previews_then_saves_edited_weekly_event() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    let today = harness.state().today;
+    let initial_count = harness.state().occurrence_count(today, today);
+
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Nhập theo câu").click();
+    harness.run();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("hoc tieng Anh 7h toi thu 2,4,6".into()));
+    harness.run();
+    harness.get_by_label("Xem trước").click();
+    harness.run();
+
+    let editor = harness.state().event_editor.as_ref().unwrap();
+    assert_eq!(editor.title, "hoc tieng Anh");
+    assert_eq!(editor.start_time, "19:00");
+    assert_eq!(editor.repeat.rrule, "FREQ=WEEKLY;BYDAY=MO,WE,FR");
+    assert_eq!(
+        harness.state().occurrence_count(today, today),
+        initial_count
+    );
+    harness.state_mut().event_editor.as_mut().unwrap().title = "Học tiếng Anh với Lan".into();
+    harness.get_by_label("Lưu").click();
+    harness.run();
+    harness.run();
+
+    assert!(harness.state().event_editor.is_none());
+    assert_eq!(
+        harness.state().occurrence_count(today, today),
+        initial_count + 1
+    );
+    assert_eq!(harness.state().undo_count(), 1);
+}
+
+#[test]
+fn phrase_quick_create_keeps_invalid_input_available_for_correction() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Nhập theo câu").click();
+    harness.run();
+
+    let phrase = "Họp nhóm ngày 31/2";
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text(phrase.into()));
+    harness.run();
+    harness.get_by_label("Xem trước").click();
+    harness.run();
+
+    assert!(harness.state().event_editor.is_none());
+    assert!(
+        harness
+            .query_by_label("Ngày hoặc thứ không hợp lệ. Hãy sửa câu và thử lại.")
+            .is_some()
+    );
+    assert!(harness.query_all_by_value(phrase).next().is_some());
+}

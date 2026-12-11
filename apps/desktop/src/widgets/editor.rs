@@ -218,6 +218,7 @@ impl RepeatForm {
 
 #[derive(Debug, Clone)]
 pub struct EventEditorState {
+    pub phrase_preview: bool,
     pub editing_event_id: Option<String>,
     pub instance_key: Option<String>,
     pub had_repeat_originally: bool,
@@ -262,6 +263,7 @@ impl EventEditorState {
         };
         let end_rem = qc.end_min % (24 * 60);
         Self {
+            phrase_preview: false,
             editing_event_id: None,
             instance_key: None,
             had_repeat_originally: false,
@@ -299,6 +301,45 @@ impl EventEditorState {
         }
     }
 
+    pub fn from_phrase(qc: &QuickCreateState, draft: vietcal_core::quick_create::Draft) -> Self {
+        use vietcal_core::quick_create::DraftRepeat;
+
+        let mut editor = Self::from_quick_create(qc);
+        editor.phrase_preview = true;
+        editor.title = draft.title;
+        editor.location = draft.location.unwrap_or_default();
+        editor.start_date = draft.date.format("%d/%m/%Y").to_string();
+        editor.end_date.clone_from(&editor.start_date);
+        editor.all_day = draft.time.is_none();
+        if let Some((start, end)) = draft.time {
+            editor.start_time = start.format("%H:%M").to_string();
+            editor.end_time = end.format("%H:%M").to_string();
+            if end <= start {
+                editor.end_date = (draft.date + Duration::days(1))
+                    .format("%d/%m/%Y")
+                    .to_string();
+            }
+        }
+        match draft.repeat {
+            Some(DraftRepeat::Weekly(days)) => {
+                let names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+                let days: Vec<_> = days
+                    .iter()
+                    .map(|day| names[day.num_days_from_monday() as usize])
+                    .collect();
+                editor.repeat.preset = RepeatPreset::Custom;
+                editor.repeat.rrule = format!("FREQ=WEEKLY;BYDAY={}", days.join(","));
+            }
+            Some(DraftRepeat::LunarYearly { day, month }) => {
+                editor.repeat.preset = RepeatPreset::LunarYearly;
+                editor.repeat.lunar_day = day;
+                editor.repeat.lunar_month = month;
+            }
+            None => {}
+        }
+        editor
+    }
+
     pub fn from_event(ev: &ApiEvent, instance_key: Option<String>) -> Self {
         let (all_day, s_date, s_time, e_date, e_time, tz) = match &ev.when {
             ApiWhen::AllDay(a) => {
@@ -330,6 +371,7 @@ impl EventEditorState {
             }
         };
         Self {
+            phrase_preview: false,
             editing_event_id: Some(ev.id.clone()),
             instance_key,
             had_repeat_originally: ev.repeat.is_some(),
@@ -439,6 +481,8 @@ pub fn show_event_editor(
     let mut action = EventEditorAction::None;
     let window_title = if state.editing_event_id.is_some() {
         "Chỉnh sửa sự kiện"
+    } else if state.phrase_preview {
+        "Xem trước sự kiện"
     } else {
         "Tạo sự kiện mới"
     };

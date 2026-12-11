@@ -1571,6 +1571,35 @@ impl eframe::App for VietCalendarApp {
                 QuickCreateAction::MoreOptions => {
                     self.event_editor = Some(EventEditorState::from_quick_create(&qc));
                 }
+                QuickCreateAction::Preview => {
+                    use vietcal_core::quick_create::{ParseError, parse};
+
+                    let now = if self.auth_state == AuthUiState::Fixture {
+                        self.today.and_time(self.now_time)
+                    } else {
+                        Local::now().naive_local()
+                    };
+                    match parse(qc.phrase.as_deref().unwrap_or_default(), now, qc.day) {
+                        Ok(draft) => {
+                            self.event_editor = Some(EventEditorState::from_phrase(&qc, draft))
+                        }
+                        Err(error) => {
+                            qc.phrase_error = Some(match error {
+                                ParseError::MissingTitle => "Thêm tên cho sự kiện.",
+                                ParseError::MissingDateOrTime => {
+                                    "Nhập ngày hoặc giờ, ví dụ: họp 3 giờ chiều thứ Năm."
+                                }
+                                ParseError::Date => {
+                                    "Ngày hoặc thứ không hợp lệ. Hãy sửa câu và thử lại."
+                                }
+                                ParseError::Time => {
+                                    "Giờ hoặc khoảng giờ không hợp lệ. Hãy sửa câu và thử lại."
+                                }
+                            });
+                            self.quick_create = Some(qc);
+                        }
+                    }
+                }
                 QuickCreateAction::Cancel => {}
             }
         }

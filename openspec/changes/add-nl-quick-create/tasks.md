@@ -1,10 +1,11 @@
-## 1. Schema, deterministic parser, and plug-in interface
+## 1. Offline rule-based parsing
 
-- [ ] 1.1 Define the strict `NlEventDraft` JSON schema and deterministic Vietnamese date/time parser (relative days, Vietnamese weekdays, `XhYY`, lunar date hints like `mùng 1`, `rằm`) in `crates/vietcal-core`.
-- [ ] 1.2 Implement the plug-in provider abstraction (`local_model`, `user_api_key`, `mcp`, `rule_only`) ensuring data-only JSON responses with no code execution.
+- [x] 1.1 Parse accented and unaccented Vietnamese and preserve original title and location text.
+- [x] 1.2 Resolve solar, relative, and lunar dates, clock times, time ranges, and weekly recurrence.
+- [x] 1.3 Cover representative phrases and invalid input with unit tests.
 
-## 2. Desktop local-model bridge and QuickCreate UI
+## 2. Desktop preview and confirmation
 
-- [ ] 2.1 Add desktop settings plus OS keychain storage for user-supplied API keys or local model endpoint configuration in `apps/desktop`.
-- [ ] 2.2 Add natural-language input mode with preview-and-confirm flow in `apps/desktop`.
-- [ ] 2.3 Add unit tests for Vietnamese phrase parsing, malformed model output rejection, and fallback to deterministic parsing.
+- [x] 2.1 Add a phrase input mode to Quick Create and prefill the editable event preview.
+- [x] 2.2 Test preview and confirmation through the desktop event flow.
+- [x] 2.3 Update Vietnamese in-app help.

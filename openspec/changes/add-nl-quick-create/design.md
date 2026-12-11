@@ -1,12 +1,7 @@
-# Design: Pluggable Vietnamese NL Quick-Create
+# Design: Offline Vietnamese quick-create
 
-## Cross-Suite AI Guardrails
+The Rust parser normalizes accents and case for rule matching while preserving original title and location text. Its inputs are the phrase and the local reference date and time. Its output is a typed draft with date, optional time range, optional location, and optional recurrence. Parsing is pure and works offline.
 
-- **No built-in hosted AI service:** VietCalendar ships no hardcoded vendor API keys and sends zero user text to any remote AI service unless the user explicitly configures their own API key or MCP server.
-- **No third-party code execution:** Provider outputs are parsed strictly as JSON against a static schema (`NlEventDraft`) and validated before populating the `QuickCreate` form. No eval, script execution, or dynamic plugin code loading is permitted.
-- **Human in the loop:** Parsed results always populate the quick-create preview for user review and confirmation before calling `POST /events`.
+Vietnamese dates use day/month order. A weekday without an explicit week denotes its next occurrence, including today when the start time has not passed. “Tuần sau” means the next Monday-based week. Use a one-hour duration when only a start time is entered. A date without a time produces an all-day event. A list of weekdays produces a weekly recurrence starting on the first applicable day. Numeric lunar dates without a year use the next matching regular lunar month and prefill a yearly lunar recurrence. “Mùng 1” and “rằm” choose the next matching day in a regular lunar month.
 
-## Provider Resolution Order
-
-1. User-selected provider in Settings: `local_model` (on-device small model), `user_api_key`, `mcp`, or `rule_only` (deterministic Vietnamese parser).
-2. If the selected model provider is unavailable or times out (>3s), gracefully fall back to the deterministic Vietnamese date/time parser and notify the user.
+Quick Create's phrase action opens the existing event editor with the parsed values, using the same validation and save path as manual editing. A parse failure keeps the original input visible and shows a Vietnamese message so the user can revise the phrase.
