@@ -552,3 +552,103 @@ fn offline_queue_replay_and_409_conflict_resolution() {
 
     vietcalendar_desktop::cache::wipe_account_cache(None, "u-d4-conflict");
 }
+
+#[test]
+#[ignore = "requires local VietCalendar docker compose server (VIETCALENDAR_E2E_URL) and GPU/wgpu"]
+fn live_e2e_design_system_screenshots() {
+    use vietcalendar_desktop::theme::ThemeMode;
+    use vietcalendar_desktop::views::CalendarView;
+
+    let server_url = std::env::var("VIETCALENDAR_E2E_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:3000".to_string());
+    let out_dir = std::env::var("VIETCALENDAR_SHOT_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots"));
+    std::fs::create_dir_all(&out_dir).expect("create screenshots dir");
+
+    let now = chrono::Local::now();
+    let token_store = Arc::new(InMemoryTokenStore::default());
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            let mut app = VietCalendarApp::live_with_options(
+                now.date_naive(),
+                now.time(),
+                server_url.clone(),
+                token_store.clone(),
+            );
+            app.login_email = "admin@vietcalendar.local".to_string();
+            app.login_password = "VietCalendarDemo".to_string();
+            app.tour.open = false;
+            app
+        });
+
+    run_until(&mut harness, |s| !s.is_signed_in());
+    harness.get_by_label("Đăng nhập").click();
+    run_until(&mut harness, |s| {
+        s.is_signed_in() && s.calendar_count() > 0 && !s.is_loading()
+    });
+    assert!(harness.state().source_error().is_none());
+    harness.step();
+    harness.step();
+
+    // 1. Week Light
+    harness.state_mut().view = CalendarView::Week;
+    harness.state_mut().theme_mode = ThemeMode::Light;
+    harness.step();
+    harness.step();
+    harness
+        .render()
+        .expect("render week-light")
+        .save(out_dir.join("week-light.png"))
+        .expect("save week-light.png");
+
+    // 2. Week Dark
+    harness.state_mut().theme_mode = ThemeMode::Dark;
+    harness.step();
+    harness.step();
+    harness
+        .render()
+        .expect("render week-dark")
+        .save(out_dir.join("week-dark.png"))
+        .expect("save week-dark.png");
+
+    // 3. Month Light
+    harness.state_mut().theme_mode = ThemeMode::Light;
+    harness.state_mut().view = CalendarView::Month;
+    harness.step();
+    harness.step();
+    harness
+        .render()
+        .expect("render month-light")
+        .save(out_dir.join("month-light.png"))
+        .expect("save month-light.png");
+
+    // 4. Event Editor Light
+    harness.state_mut().view = CalendarView::Week;
+    harness.step();
+    harness.key_press(egui::Key::C);
+    harness.step();
+    harness.get_by_label("Thêm tùy chọn").click();
+    harness.step();
+    harness.step();
+    harness
+        .render()
+        .expect("render editor-light")
+        .save(out_dir.join("editor-light.png"))
+        .expect("save editor-light.png");
+    harness.state_mut().event_editor = None;
+    harness.step();
+
+    // 5. Dialog (.ics import/export) Light
+    harness.get_by_label("Cài đặt").click();
+    harness.run();
+    harness.get_by_label("Nhập / xuất .ics").click();
+    harness.run();
+    harness
+        .render()
+        .expect("render dialog-ics-light")
+        .save(out_dir.join("dialog-ics-light.png"))
+        .expect("save dialog-ics-light.png");
+}

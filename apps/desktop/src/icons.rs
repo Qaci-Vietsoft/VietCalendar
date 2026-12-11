@@ -1,7 +1,9 @@
-//! Minimal 20px outline vector icons drawn with `egui::Painter` (1.7px stroke)
-//! matching `docs/ui-v2-spec.md`.
+//! 24x24 Lucide-style outline vector icons (2px stroke) and VietCalendar brand logo
+//! drawn with `egui::Painter` per VietSoft Design System (`api/assets/Icons.md`, `Apps/VietCalendar.svg`).
 
-use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, pos2, vec2};
+
+use crate::theme::ds;
 
 #[derive(Debug, Clone, Copy)]
 pub enum Icon {
@@ -29,11 +31,72 @@ pub enum Icon {
     Globe,
 }
 
+/// Paint the official VietSoft `VietCalendar.svg` app mark inside `rect` (64×64 viewBox).
+/// Fixed brand colors (#7440B5 purple, #FFFFFF page, #E5C5FF rings) do not invert in dark mode.
+pub fn paint_vietcalendar_logo(painter: &egui::Painter, rect: Rect) {
+    let s = rect.width().min(rect.height()) / 64.0;
+    let o = rect.center() - vec2(32.0 * s, 32.0 * s);
+    let p = |x: f32, y: f32| -> Pos2 { pos2(o.x + x * s, o.y + y * s) };
+    let r = |x: f32, y: f32, w: f32, h: f32| -> Rect {
+        Rect::from_min_size(p(x, y), vec2(w * s, h * s))
+    };
+
+    let purple = Color32::from_rgb(0x74, 0x40, 0xb5);
+    let ring_lavender = Color32::from_rgb(0xe5, 0xc5, 0xff);
+
+    // Outer rounded square (rx=14)
+    let outer_r = (14.0 * s).round().clamp(2.0, 255.0) as u8;
+    painter.rect_filled(r(0.0, 0.0, 64.0, 64.0), CornerRadius::same(outer_r), purple);
+
+    // Inner white calendar page (x=10, y=14, w=44, h=39, rx=5)
+    let page_r = (5.0 * s).round().clamp(1.0, 255.0) as u8;
+    painter.rect_filled(
+        r(10.0, 14.0, 44.0, 39.0),
+        CornerRadius::same(page_r),
+        Color32::WHITE,
+    );
+
+    // Header divider line (y=24)
+    painter.line_segment([p(10.0, 24.0), p(54.0, 24.0)], Stroke::new(3.5 * s, purple));
+
+    // Binding rings (x=21 and x=43, y=10..18)
+    for rx in [21.0_f32, 43.0_f32] {
+        let outer_ring = Rect::from_center_size(p(rx, 14.0), vec2(7.0 * s, 14.5 * s));
+        let inner_ring = Rect::from_center_size(p(rx, 14.0), vec2(4.0 * s, 11.5 * s));
+        painter.rect_filled(outer_ring, CornerRadius::same(255), purple);
+        painter.rect_filled(inner_ring, CornerRadius::same(255), ring_lavender);
+    }
+
+    // "12" glyph matching SVG path:
+    // m19 35 5-3v13 m8-10 c1-5 11-5 11 1 0 3-4 5-10 9 h11
+    let glyph_stroke = Stroke::new((3.6 * s).max(1.4), purple);
+    // "1"
+    painter.add(egui::Shape::line(
+        vec![p(19.0, 35.0), p(24.0, 32.0), p(24.0, 45.0)],
+        glyph_stroke,
+    ));
+    // "2"
+    let two_pts = vec![
+        p(32.0, 35.0),
+        p(33.2, 32.6),
+        p(36.2, 31.6),
+        p(39.6, 32.0),
+        p(42.2, 33.6),
+        p(43.0, 36.0),
+        p(42.2, 38.4),
+        p(38.8, 41.0),
+        p(33.0, 45.0),
+        p(44.0, 45.0),
+    ];
+    painter.add(egui::Shape::line(two_pts, glyph_stroke));
+}
+
 pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let s = rect.width().min(rect.height()) / 24.0;
     let o = rect.center() - vec2(12.0 * s, 12.0 * s);
     let p = |x: f32, y: f32| -> Pos2 { pos2(o.x + x * s, o.y + y * s) };
-    let stroke = Stroke::new((1.7 * s).max(1.2), color);
+    // VietSoft icon standard: 2px stroke in 24x24 viewBox
+    let stroke = Stroke::new((2.0 * s).max(1.4), color);
 
     match icon {
         Icon::Menu => {
@@ -62,11 +125,10 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             painter.line_segment([p(5.0, 12.0), p(19.0, 12.0)], stroke);
         }
         Icon::Search => {
-            painter.circle_stroke(p(11.0, 11.0), 6.0 * s, stroke);
-            painter.line_segment([p(15.5, 15.5), p(20.0, 20.0)], stroke);
+            painter.circle_stroke(p(11.0, 11.0), 6.5 * s, stroke);
+            painter.line_segment([p(16.0, 16.0), p(20.0, 20.0)], stroke);
         }
         Icon::Moon => {
-            // Crescent moon arc approximated by polyline
             let pts: Vec<Pos2> = [
                 (15.5, 4.5),
                 (11.5, 5.0),
@@ -114,7 +176,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 p(12.0, 13.8),
             ];
             painter.add(egui::Shape::line(q.to_vec(), stroke));
-            painter.circle_filled(p(12.0, 16.8), (1.1 * s).max(1.0), color);
+            painter.circle_filled(p(12.0, 16.8), (1.2 * s).max(1.1), color);
         }
         Icon::Settings => {
             painter.circle_stroke(p(12.0, 12.0), 3.2 * s, stroke);
@@ -149,7 +211,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             painter.add(egui::Shape::line(second_s.to_vec(), stroke));
         }
         Icon::Check => {
-            let check_stroke = Stroke::new((2.4 * s).max(1.5), color);
+            let check_stroke = Stroke::new((2.2 * s).max(1.5), color);
             painter.line_segment([p(5.0, 12.5), p(9.5, 17.0)], check_stroke);
             painter.line_segment([p(9.5, 17.0), p(19.0, 7.5)], check_stroke);
         }
@@ -231,7 +293,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
     }
 }
 
-/// Draw a 40x40 (or custom size) circular icon button with hover highlight.
+/// Draw a VietSoft `.hbtn` icon button (recommended 44×44 tap target, `r-sm` 8px hover fill).
 pub fn icon_button(
     ui: &mut egui::Ui,
     size: f32,
@@ -242,10 +304,18 @@ pub fn icon_button(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
     if response.hovered() {
-        ui.painter()
-            .circle_filled(rect.center(), size * 0.5, hover_bg);
+        ui.painter().rect_filled(rect, ds::RADIUS_SM, hover_bg);
     }
-    let icon_rect = Rect::from_center_size(rect.center(), vec2(20.0, 20.0));
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            ds::RADIUS_SM,
+            Stroke::new(2.5, ui.visuals().selection.stroke.color),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let icon_px = (size * 0.46).clamp(15.0, 20.0);
+    let icon_rect = Rect::from_center_size(rect.center(), vec2(icon_px, icon_px));
     paint_icon(ui.painter(), icon_rect, icon, color);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
     response.on_hover_text(tooltip)

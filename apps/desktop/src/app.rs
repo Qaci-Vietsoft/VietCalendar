@@ -8,11 +8,13 @@ use crate::data::{
     InMemoryFixtureSource, MutationOutcome, Occurrence, VietCalClientSource, When,
     birthdays_calendar, event_to_input, format_local_rfc3339, occurrence_to_fallback_event,
 };
+use crate::fonts::{font_bold, font_medium};
+use crate::icons::paint_vietcalendar_logo;
 use crate::lunar::LunarDisplayMode;
 use crate::notifications::AlarmManager;
 use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
 use crate::single_instance::SingleInstancePrimary;
-use crate::theme::{ThemeMode, ThemeTokens, apply_theme};
+use crate::theme::{ThemeMode, ThemeTokens, apply_theme, ds};
 use crate::views::agenda::show_agenda_view;
 use crate::views::month::show_month_view;
 use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, show_time_grid};
@@ -34,11 +36,10 @@ use crate::widgets::popovers::{
     ScopeDialogResult, ScopeDialogState, show_event_popover, show_quick_create_popover,
     show_scope_dialog,
 };
+use crate::widgets::vs::{VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_message};
 use crate::widgets::{HeaderState, SidebarState, show_header, show_sidebar};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
-use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Key, Margin, Rect, RichText, Stroke, vec2,
-};
+use egui::{Color32, Frame, Key, Margin, Rect, RichText, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use tokio::runtime::Runtime;
@@ -828,43 +829,29 @@ impl VietCalendarApp {
     fn show_sign_in_ui(&mut self, ui: &mut egui::Ui, tokens: &ThemeTokens) {
         let ctx = ui.ctx().clone();
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(tokens.surface))
+            .frame(Frame::new().fill(tokens.bg))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(64.0);
-                    Frame::new()
-                        .fill(tokens.surface)
-                        .stroke(Stroke::new(1.0, tokens.line))
-                        .corner_radius(CornerRadius::same(12))
-                        .inner_margin(Margin::same(24))
+                    ui.add_space(56.0);
+                    vs_dialog_frame(tokens)
+                        .inner_margin(Margin::same(ds::PAD as i8))
                         .show(ui, |ui| {
-                            ui.set_width(360.0);
+                            ui.set_width(380.0);
 
-                            // Brand
+                            // VietCalendar official brand mark (36x36) + title
                             ui.horizontal(|ui| {
                                 let (mark_rect, _) =
-                                    ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-                                ui.painter().rect_filled(
-                                    mark_rect,
-                                    CornerRadius::same(8),
-                                    tokens.accent,
-                                );
-                                ui.painter().text(
-                                    mark_rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    "V",
-                                    FontId::proportional(16.0),
-                                    tokens.accent_ink,
-                                );
-                                ui.add_space(6.0);
+                                    ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
+                                paint_vietcalendar_logo(ui.painter(), mark_rect);
+                                ui.add_space(8.0);
                                 ui.label(
                                     RichText::new("VietCalendar")
-                                        .size(20.0)
-                                        .color(tokens.ink),
+                                        .font(font_bold(ds::TEXT_H2))
+                                        .color(tokens.heading),
                                 );
                             });
 
-                            ui.add_space(16.0);
+                            ui.add_space(ds::GAP);
 
                             if self.auth_state == AuthUiState::Checking {
                                 let status = self
@@ -873,7 +860,11 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang kiểm tra phiên đăng nhập...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(RichText::new(status).color(tokens.muted));
+                                    ui.label(
+                                        RichText::new(status)
+                                            .font(font_medium(ds::TEXT_SMALL))
+                                            .color(tokens.muted_fg),
+                                    );
                                 });
                                 return;
                             }
@@ -886,46 +877,52 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang xác thực...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(RichText::new(status).color(tokens.muted));
+                                    ui.label(
+                                        RichText::new(status)
+                                            .font(font_medium(ds::TEXT_SMALL))
+                                            .color(tokens.muted_fg),
+                                    );
                                 });
                                 ui.add_space(8.0);
                             }
 
                             if let Some(err) = &self.auth_error {
-                                Frame::new()
-                                    .fill(tokens.field)
-                                    .stroke(Stroke::new(1.0, tokens.now))
-                                    .corner_radius(CornerRadius::same(6))
-                                    .inner_margin(Margin::same(10))
-                                    .show(ui, |ui| {
-                                        ui.label(RichText::new(err).size(12.5).color(tokens.now));
-                                    });
-                                ui.add_space(10.0);
+                                vs_message(ui, tokens, VsTone::Error, err, |_| {});
+                                ui.add_space(12.0);
                             }
 
-                            ui.label(RichText::new("Máy chủ").size(12.5).color(tokens.muted));
+                            ui.label(
+                                RichText::new("Máy chủ")
+                                    .font(font_bold(ds::TEXT_SMALL))
+                                    .color(tokens.heading),
+                            );
                             ui.add_space(4.0);
                             ui.add_enabled(
                                 !busy,
                                 egui::TextEdit::singleline(&mut self.server_url)
-                                    .desired_width(360.0)
+                                    .desired_width(380.0)
+                                    .min_size(vec2(380.0, 40.0))
                                     .hint_text("http://127.0.0.1:3000"),
                             );
 
                             ui.add_space(14.0);
 
-                            // F-Eco browser PKCE login button
-                            let feco_btn = egui::Button::new(
-                                RichText::new("Đăng nhập bằng F-Eco")
-                                    .size(14.0)
-                                    .color(tokens.accent_ink),
-                            )
-                            .fill(tokens.accent)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(18))
-                            .min_size(vec2(360.0, 38.0));
+                            // F-Eco browser PKCE login button (Primary CTA, 48px)
+                            let feco_clicked = ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    vs_button(
+                                        ui,
+                                        tokens,
+                                        "Đăng nhập bằng F-Eco",
+                                        VsButtonVariant::Primary,
+                                        380.0,
+                                        false,
+                                    )
+                                    .clicked()
+                                })
+                                .inner;
 
-                            if ui.add_enabled(!busy, feco_btn).clicked() {
+                            if feco_clicked {
                                 if has_feco_oidc_env() {
                                     self.auth_error = None;
                                     self.auth_state = AuthUiState::Submitting;
@@ -945,60 +942,76 @@ impl VietCalendarApp {
                                 }
                             }
 
-                            ui.add_space(16.0);
+                            ui.add_space(ds::GAP);
                             let (sep_rect, _) =
-                                ui.allocate_exact_size(vec2(360.0, 1.0), egui::Sense::hover());
+                                ui.allocate_exact_size(vec2(380.0, 1.0), egui::Sense::hover());
                             ui.painter().line_segment(
                                 [sep_rect.left_center(), sep_rect.right_center()],
-                                Stroke::new(1.0, tokens.line),
+                                Stroke::new(1.0, tokens.border),
                             );
                             ui.add_space(12.0);
 
                             ui.label(
                                 RichText::new("Đăng nhập nội bộ (Dev)")
-                                    .size(13.0)
-                                    .color(tokens.muted),
-                            );
-                            ui.add_space(6.0);
-
-                            ui.label(RichText::new("Email").size(12.0).color(tokens.muted));
-                            ui.add_enabled(
-                                !busy,
-                                egui::TextEdit::singleline(&mut self.login_email)
-                                    .desired_width(360.0)
-                                    .hint_text("admin@vietcalendar.local"),
+                                    .font(font_bold(13.0))
+                                    .color(tokens.muted_fg),
                             );
                             ui.add_space(8.0);
 
-                            ui.label(RichText::new("Mật khẩu").size(12.0).color(tokens.muted));
+                            ui.label(
+                                RichText::new("Email")
+                                    .font(font_bold(13.0))
+                                    .color(tokens.heading),
+                            );
+                            ui.add_space(4.0);
+                            ui.add_enabled(
+                                !busy,
+                                egui::TextEdit::singleline(&mut self.login_email)
+                                    .desired_width(380.0)
+                                    .min_size(vec2(380.0, 40.0))
+                                    .hint_text("admin@vietcalendar.local"),
+                            );
+                            ui.add_space(10.0);
+
+                            ui.label(
+                                RichText::new("Mật khẩu")
+                                    .font(font_bold(13.0))
+                                    .color(tokens.heading),
+                            );
+                            ui.add_space(4.0);
                             ui.add_enabled(
                                 !busy,
                                 egui::TextEdit::singleline(&mut self.login_password)
                                     .password(true)
                                     .hint_text("Mật khẩu")
-                                    .desired_width(360.0),
+                                    .desired_width(380.0)
+                                    .min_size(vec2(380.0, 40.0)),
                             );
-                            ui.add_space(12.0);
+                            ui.add_space(14.0);
 
                             let submit_pressed = !busy
                                 && ui.input(|i| i.key_pressed(Key::Enter))
                                 && !self.login_email.trim().is_empty();
 
-                            let dev_btn = egui::Button::new(
-                                RichText::new(if busy {
-                                    "Đang đăng nhập..."
-                                } else {
-                                    "Đăng nhập"
+                            let dev_clicked = ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    vs_button(
+                                        ui,
+                                        tokens,
+                                        if busy {
+                                            "Đang đăng nhập..."
+                                        } else {
+                                            "Đăng nhập"
+                                        },
+                                        VsButtonVariant::Secondary,
+                                        380.0,
+                                        false,
+                                    )
+                                    .clicked()
                                 })
-                                .size(14.0)
-                                .color(tokens.ink),
-                            )
-                            .fill(tokens.field)
-                            .stroke(Stroke::new(1.0, tokens.line))
-                            .corner_radius(CornerRadius::same(18))
-                            .min_size(vec2(360.0, 36.0));
+                                .inner;
 
-                            if (ui.add_enabled(!busy, dev_btn).clicked() || submit_pressed)
+                            if (dev_clicked || submit_pressed)
                                 && !self.login_email.trim().is_empty()
                             {
                                 self.auth_error = None;
@@ -1177,9 +1190,9 @@ impl eframe::App for VietCalendarApp {
         let user_name = self.session.as_ref().map(|s| s.user.name.clone());
         let is_authenticated = self.auth_state == AuthUiState::SignedIn;
 
-        // Top Header (64px)
+        // Top Header (VietSoft Topbar, 76px)
         egui::Panel::top("header_panel")
-            .frame(Frame::new().fill(tokens.surface))
+            .frame(Frame::new().fill(tokens.card))
             .show(ui, |ui| {
                 let action = show_header(
                     ui,
@@ -1292,8 +1305,8 @@ impl eframe::App for VietCalendarApp {
             let overlays_snapshot = self.source.get_overlays().to_vec();
             egui::Panel::left("sidebar_panel")
                 .resizable(false)
-                .exact_size(256.0)
-                .frame(Frame::new().fill(tokens.surface))
+                .exact_size(ds::SIDEBAR_WIDTH)
+                .frame(Frame::new().fill(tokens.card))
                 .show(ui, |ui| {
                     let side = show_sidebar(
                         ui,
@@ -1317,6 +1330,11 @@ impl eframe::App for VietCalendarApp {
                             calendars: &mut self.calendars,
                             status_hint: &mut self.status_hint,
                         },
+                    );
+                    let r = ui.max_rect();
+                    ui.painter().line_segment(
+                        [r.right_top(), r.right_bottom()],
+                        Stroke::new(1.0, tokens.border),
                     );
                     self.tour_anchors.create_btn = side.create_btn_rect;
                     self.tour_anchors.people_box = side.people_box_rect;
@@ -1348,231 +1366,230 @@ impl eframe::App for VietCalendarApp {
             }
         }
 
-        // Main calendar canvas
+        // Main calendar canvas (`vs-bg` outer surface + `vs-card` calendar container)
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(tokens.surface))
+            .frame(
+                Frame::new()
+                    .fill(tokens.bg)
+                    .inner_margin(Margin::symmetric(10, 6)),
+            )
             .show(ui, |ui| {
-                // Offline / pending sync banner
+                // Offline / pending sync banner (VietSoft Message: Warn)
                 let pending_count = self.source.pending_mutations_count();
                 if self.source.is_offline() || pending_count > 0 {
-                    Frame::new()
-                        .fill(tokens.field)
-                        .stroke(Stroke::new(1.0, tokens.line))
-                        .inner_margin(Margin::symmetric(12, 5))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let msg = if self.source.is_offline() && pending_count > 0 {
-                                    format!("Ngoại tuyến · {pending_count} thay đổi chờ đồng bộ")
-                                } else if self.source.is_offline() {
-                                    "Chế độ ngoại tuyến (đang dùng bộ nhớ đệm cục bộ)".to_string()
-                                } else {
-                                    format!("Đang có {pending_count} thay đổi chờ đồng bộ")
-                                };
-                                ui.label(RichText::new(msg).size(12.5).color(tokens.ink));
-                                if !self.source.is_offline() && ui.button("Đồng bộ ngay").clicked()
-                                {
-                                    self.source.sync_pending(&ctx);
-                                }
-                            });
-                        });
-                }
-
-                // Loading / Error states in Vietnamese
-                if let Some(err) = self.source.error().map(str::to_string) {
-                    Frame::new()
-                        .fill(tokens.field)
-                        .stroke(Stroke::new(1.0, tokens.now))
-                        .inner_margin(Margin::symmetric(12, 6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(err).size(12.5).color(tokens.now));
-                                if ui.button("Thử lại").clicked() {
-                                    self.source.refresh(&ctx);
-                                }
-                            });
-                        });
-                } else if self.source.is_loading() {
-                    Frame::new()
-                        .fill(tokens.accent_soft)
-                        .inner_margin(Margin::symmetric(12, 4))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(
-                                    RichText::new("Đang tải lịch...")
-                                        .size(12.5)
-                                        .color(tokens.accent),
-                                );
-                            });
-                        });
-                }
-
-                let bday_cal = birthdays_calendar();
-                let mut cal_map: HashMap<&str, &Calendar> =
-                    self.calendars.iter().map(|c| (c.id.as_str(), c)).collect();
-                cal_map.insert(BIRTHDAYS_CALENDAR_ID, &bday_cal);
-                self.tour_anchors.grid_center = ui.available_rect_before_wrap().center();
-
-                let draft_slot = self.quick_create.as_ref().map(|qc| {
-                    let color = cal_map
-                        .get(qc.calendar_id.as_str())
-                        .map(|c| tokens.resolve_calendar_color(&c.color))
-                        .unwrap_or(tokens.cal_jade);
-                    DraftSlot {
-                        day: qc.day,
-                        start_min: qc.start_min,
-                        end_min: qc.end_min,
-                        title: qc.title.clone(),
-                        color,
-                        all_day: qc.all_day,
+                    let msg = if self.source.is_offline() && pending_count > 0 {
+                        format!("Ngoại tuyến · {pending_count} thay đổi chờ đồng bộ")
+                    } else if self.source.is_offline() {
+                        "Chế độ ngoại tuyến (đang dùng bộ nhớ đệm cục bộ)".to_string()
+                    } else {
+                        format!("Đang có {pending_count} thay đổi chờ đồng bộ")
+                    };
+                    let mut sync_clicked = false;
+                    let is_offline = self.source.is_offline();
+                    vs_message(ui, &tokens, VsTone::Warn, &msg, |ui| {
+                        if !is_offline && ui.button("Đồng bộ ngay").clicked() {
+                            sync_clicked = true;
+                        }
+                    });
+                    if sync_clicked {
+                        self.source.sync_pending(&ctx);
                     }
-                });
+                    ui.add_space(8.0);
+                }
 
-                match self.view {
-                    CalendarView::Day | CalendarView::Week => {
-                        let days_count = if self.view == CalendarView::Day { 1 } else { 7 };
-                        let start = if days_count == 7 {
-                            monday_of_week(self.anchor_date)
-                        } else {
-                            self.anchor_date
-                        };
-                        let end = start + Duration::days(days_count as i64 - 1);
-                        let occs = self.visible_occurrences(start, end);
-                        let grid_res = show_time_grid(
-                            ui,
-                            &tokens,
-                            &cal_map,
-                            &occs,
-                            &TimeGridOptions {
-                                days_count,
-                                anchor_date: self.anchor_date,
-                                today: self.today,
-                                now_time: self.now_time,
-                                lunar_mode: self.lunar_mode,
-                                auto_scroll_to_now: self.auto_scroll_to_now,
-                                draft: draft_slot.as_ref(),
-                                overlays: self.source.get_overlays(),
-                            },
-                            &mut self.time_grid_drag,
-                        );
-                        if grid_res.auto_scroll_consumed {
-                            self.auto_scroll_to_now = false;
+                // Loading / Error states in Vietnamese (VietSoft Message)
+                if let Some(err) = self.source.error().map(str::to_string) {
+                    let mut retry_clicked = false;
+                    vs_message(ui, &tokens, VsTone::Error, &err, |ui| {
+                        if ui.button("Thử lại").clicked() {
+                            retry_clicked = true;
                         }
-                        if let Some((occ, rect)) = grid_res.clicked_event {
-                            self.open_event_popover(occ, rect, &ctx);
-                        }
-                        if let Some((day, s, e, rect)) = grid_res.quick_create_slot {
-                            self.open_quick_create_at(day, s, e, rect);
-                        }
-                        if let Some(mv) = grid_res.move_event {
-                            let prev = self
-                                .source
-                                .get_cached_event(&mv.occ.event_id)
-                                .unwrap_or_else(|| occurrence_to_fallback_event(&mv.occ));
-                            let mut input = event_to_input(&prev);
-                            input.when = ApiWhen::Timed(ApiTimed {
-                                start: format_local_rfc3339(mv.new_start),
-                                end: format_local_rfc3339(mv.new_end),
-                                timezone: match &prev.when {
-                                    ApiWhen::Timed(t) => t.timezone.clone(),
-                                    ApiWhen::AllDay(a) => a.timezone.clone(),
-                                },
-                            });
-                            self.source.update_event(
-                                &mv.occ.event_id,
-                                Scope::This,
-                                Some(&mv.occ.instance_key),
-                                input,
-                                Some(prev),
-                                &ctx,
-                            );
-                        }
-                        if let Some(rz) = grid_res.resize_event {
-                            let prev = self
-                                .source
-                                .get_cached_event(&rz.occ.event_id)
-                                .unwrap_or_else(|| occurrence_to_fallback_event(&rz.occ));
-                            let mut input = event_to_input(&prev);
-                            if let When::Timed { start, .. } = rz.occ.when {
-                                input.when = ApiWhen::Timed(ApiTimed {
-                                    start: format_local_rfc3339(start),
-                                    end: format_local_rfc3339(rz.new_end),
-                                    timezone: match &prev.when {
-                                        ApiWhen::Timed(t) => t.timezone.clone(),
-                                        ApiWhen::AllDay(a) => a.timezone.clone(),
+                    });
+                    if retry_clicked {
+                        self.source.refresh(&ctx);
+                    }
+                    ui.add_space(8.0);
+                } else if self.source.is_loading() {
+                    vs_message(ui, &tokens, VsTone::Info, "Đang tải lịch...", |ui| {
+                        ui.spinner();
+                    });
+                    ui.add_space(8.0);
+                }
+
+                Frame::new()
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(ds::RADIUS)
+                    .show(ui, |ui| {
+                        let bday_cal = birthdays_calendar();
+                        let mut cal_map: HashMap<&str, &Calendar> =
+                            self.calendars.iter().map(|c| (c.id.as_str(), c)).collect();
+                        cal_map.insert(BIRTHDAYS_CALENDAR_ID, &bday_cal);
+                        self.tour_anchors.grid_center = ui.available_rect_before_wrap().center();
+
+                        let draft_slot = self.quick_create.as_ref().map(|qc| {
+                            let color = cal_map
+                                .get(qc.calendar_id.as_str())
+                                .map(|c| tokens.resolve_calendar_color(&c.color))
+                                .unwrap_or(tokens.cal_jade);
+                            DraftSlot {
+                                day: qc.day,
+                                start_min: qc.start_min,
+                                end_min: qc.end_min,
+                                title: qc.title.clone(),
+                                color,
+                                all_day: qc.all_day,
+                            }
+                        });
+
+                        match self.view {
+                            CalendarView::Day | CalendarView::Week => {
+                                let days_count = if self.view == CalendarView::Day { 1 } else { 7 };
+                                let start = if days_count == 7 {
+                                    monday_of_week(self.anchor_date)
+                                } else {
+                                    self.anchor_date
+                                };
+                                let end = start + Duration::days(days_count as i64 - 1);
+                                let occs = self.visible_occurrences(start, end);
+                                let grid_res = show_time_grid(
+                                    ui,
+                                    &tokens,
+                                    &cal_map,
+                                    &occs,
+                                    &TimeGridOptions {
+                                        days_count,
+                                        anchor_date: self.anchor_date,
+                                        today: self.today,
+                                        now_time: self.now_time,
+                                        lunar_mode: self.lunar_mode,
+                                        auto_scroll_to_now: self.auto_scroll_to_now,
+                                        draft: draft_slot.as_ref(),
+                                        overlays: self.source.get_overlays(),
                                     },
-                                });
-                                self.source.update_event(
-                                    &rz.occ.event_id,
-                                    Scope::This,
-                                    Some(&rz.occ.instance_key),
-                                    input,
-                                    Some(prev),
-                                    &ctx,
+                                    &mut self.time_grid_drag,
                                 );
+                                if grid_res.auto_scroll_consumed {
+                                    self.auto_scroll_to_now = false;
+                                }
+                                if let Some((occ, rect)) = grid_res.clicked_event {
+                                    self.open_event_popover(occ, rect, &ctx);
+                                }
+                                if let Some((day, s, e, rect)) = grid_res.quick_create_slot {
+                                    self.open_quick_create_at(day, s, e, rect);
+                                }
+                                if let Some(mv) = grid_res.move_event {
+                                    let prev = self
+                                        .source
+                                        .get_cached_event(&mv.occ.event_id)
+                                        .unwrap_or_else(|| occurrence_to_fallback_event(&mv.occ));
+                                    let mut input = event_to_input(&prev);
+                                    input.when = ApiWhen::Timed(ApiTimed {
+                                        start: format_local_rfc3339(mv.new_start),
+                                        end: format_local_rfc3339(mv.new_end),
+                                        timezone: match &prev.when {
+                                            ApiWhen::Timed(t) => t.timezone.clone(),
+                                            ApiWhen::AllDay(a) => a.timezone.clone(),
+                                        },
+                                    });
+                                    self.source.update_event(
+                                        &mv.occ.event_id,
+                                        Scope::This,
+                                        Some(&mv.occ.instance_key),
+                                        input,
+                                        Some(prev),
+                                        &ctx,
+                                    );
+                                }
+                                if let Some(rz) = grid_res.resize_event {
+                                    let prev = self
+                                        .source
+                                        .get_cached_event(&rz.occ.event_id)
+                                        .unwrap_or_else(|| occurrence_to_fallback_event(&rz.occ));
+                                    let mut input = event_to_input(&prev);
+                                    if let When::Timed { start, .. } = rz.occ.when {
+                                        input.when = ApiWhen::Timed(ApiTimed {
+                                            start: format_local_rfc3339(start),
+                                            end: format_local_rfc3339(rz.new_end),
+                                            timezone: match &prev.when {
+                                                ApiWhen::Timed(t) => t.timezone.clone(),
+                                                ApiWhen::AllDay(a) => a.timezone.clone(),
+                                            },
+                                        });
+                                        self.source.update_event(
+                                            &rz.occ.event_id,
+                                            Scope::This,
+                                            Some(&rz.occ.instance_key),
+                                            input,
+                                            Some(prev),
+                                            &ctx,
+                                        );
+                                    }
+                                }
+                            }
+                            CalendarView::Month => {
+                                let grid_start = monday_of_week(
+                                    NaiveDate::from_ymd_opt(
+                                        self.anchor_date.year(),
+                                        self.anchor_date.month(),
+                                        1,
+                                    )
+                                    .unwrap(),
+                                );
+                                let occs = self.visible_occurrences(
+                                    grid_start,
+                                    grid_start + Duration::days(41),
+                                );
+                                let month_res = show_month_view(
+                                    ui,
+                                    &tokens,
+                                    &cal_map,
+                                    &occs,
+                                    self.source.get_overlays(),
+                                    self.anchor_date,
+                                    self.today,
+                                    self.lunar_mode,
+                                );
+                                if let Some((occ, rect)) = month_res.clicked_event {
+                                    self.open_event_popover(occ, rect, &ctx);
+                                } else if let Some(clicked) = month_res.clicked_date {
+                                    self.anchor_date = clicked;
+                                    self.mini_month_date = clicked;
+                                }
+                            }
+                            CalendarView::Agenda => {
+                                let occs = self.visible_occurrences(
+                                    self.anchor_date,
+                                    self.anchor_date + Duration::days(30),
+                                );
+                                if let Some((occ, rect)) = show_agenda_view(
+                                    ui,
+                                    &tokens,
+                                    &cal_map,
+                                    &occs,
+                                    self.anchor_date,
+                                    self.today,
+                                    self.lunar_mode,
+                                ) {
+                                    self.open_event_popover(occ, rect, &ctx);
+                                }
+                            }
+                            CalendarView::Year => {
+                                if let Some(clicked) = show_year_view(
+                                    ui,
+                                    &tokens,
+                                    self.anchor_date,
+                                    self.today,
+                                    self.lunar_mode,
+                                ) {
+                                    self.anchor_date = clicked;
+                                    self.mini_month_date = clicked;
+                                    self.view = CalendarView::Day;
+                                    self.auto_scroll_to_now = true;
+                                }
                             }
                         }
-                    }
-                    CalendarView::Month => {
-                        let grid_start = monday_of_week(
-                            NaiveDate::from_ymd_opt(
-                                self.anchor_date.year(),
-                                self.anchor_date.month(),
-                                1,
-                            )
-                            .unwrap(),
-                        );
-                        let occs =
-                            self.visible_occurrences(grid_start, grid_start + Duration::days(41));
-                        let month_res = show_month_view(
-                            ui,
-                            &tokens,
-                            &cal_map,
-                            &occs,
-                            self.source.get_overlays(),
-                            self.anchor_date,
-                            self.today,
-                            self.lunar_mode,
-                        );
-                        if let Some((occ, rect)) = month_res.clicked_event {
-                            self.open_event_popover(occ, rect, &ctx);
-                        } else if let Some(clicked) = month_res.clicked_date {
-                            self.anchor_date = clicked;
-                            self.mini_month_date = clicked;
-                        }
-                    }
-                    CalendarView::Agenda => {
-                        let occs = self.visible_occurrences(
-                            self.anchor_date,
-                            self.anchor_date + Duration::days(30),
-                        );
-                        if let Some((occ, rect)) = show_agenda_view(
-                            ui,
-                            &tokens,
-                            &cal_map,
-                            &occs,
-                            self.anchor_date,
-                            self.today,
-                            self.lunar_mode,
-                        ) {
-                            self.open_event_popover(occ, rect, &ctx);
-                        }
-                    }
-                    CalendarView::Year => {
-                        if let Some(clicked) = show_year_view(
-                            ui,
-                            &tokens,
-                            self.anchor_date,
-                            self.today,
-                            self.lunar_mode,
-                        ) {
-                            self.anchor_date = clicked;
-                            self.mini_month_date = clicked;
-                            self.view = CalendarView::Day;
-                            self.auto_scroll_to_now = true;
-                        }
-                    }
-                }
+                    });
             });
 
         // Quick-create popover
@@ -1967,20 +1984,27 @@ impl eframe::App for VietCalendarApp {
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
                     Frame::new()
-                        .fill(tokens.ink)
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(14, 8))
+                        .fill(tokens.heading)
+                        .corner_radius(ds::RADIUS_SM)
+                        .inner_margin(Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(msg).size(13.0).color(tokens.surface));
+                                ui.label(
+                                    RichText::new(msg)
+                                        .font(font_medium(13.5))
+                                        .color(tokens.card),
+                                );
                                 ui.add_space(8.0);
+                                let undo_color = match tokens.mode {
+                                    ThemeMode::Light => Color32::from_rgb(0xa5, 0xa4, 0xf7),
+                                    ThemeMode::Dark => tokens.primary_strong,
+                                };
                                 if ui
                                     .add(
                                         egui::Button::new(
                                             RichText::new("Hoàn tác")
-                                                .size(13.0)
-                                                .strong()
-                                                .color(tokens.accent),
+                                                .font(font_bold(13.5))
+                                                .color(undo_color),
                                         )
                                         .fill(Color32::TRANSPARENT)
                                         .stroke(Stroke::NONE),
@@ -1992,7 +2016,7 @@ impl eframe::App for VietCalendarApp {
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("×").size(14.0).color(tokens.surface),
+                                            RichText::new("×").size(14.0).color(tokens.card),
                                         )
                                         .fill(Color32::TRANSPARENT)
                                         .stroke(Stroke::NONE),
@@ -2006,23 +2030,27 @@ impl eframe::App for VietCalendarApp {
                 });
         }
 
-        // Subtle status toast for placeholder actions
+        // Subtle status toast
         if let Some(hint) = self.status_hint.clone() {
             egui::Area::new(ui.scope_id().with("status_hint_toast"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -16.0])
                 .order(egui::Order::Foreground)
                 .show(&ctx, |ui| {
                     Frame::new()
-                        .fill(tokens.ink)
-                        .corner_radius(CornerRadius::same(16))
-                        .inner_margin(Margin::symmetric(12, 6))
+                        .fill(tokens.heading)
+                        .corner_radius(ds::RADIUS_SM)
+                        .inner_margin(Margin::symmetric(14, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(hint).size(12.0).color(tokens.surface));
+                                ui.label(
+                                    RichText::new(hint)
+                                        .font(font_medium(13.0))
+                                        .color(tokens.card),
+                                );
                                 if ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("×").size(13.0).color(tokens.surface),
+                                            RichText::new("×").size(13.0).color(tokens.card),
                                         )
                                         .frame(false),
                                     )

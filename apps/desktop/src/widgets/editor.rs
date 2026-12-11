@@ -1,9 +1,13 @@
 use crate::data::{Calendar, CalendarSource, EffectiveRole, format_local_rfc3339};
+use crate::fonts::font_bold;
 use crate::lunar::solar_to_lunar;
 use crate::people::matches_vi;
-use crate::theme::ThemeTokens;
+use crate::theme::{ThemeTokens, ds};
 use crate::views::format_dd_mm_yyyy;
 use crate::widgets::popovers::QuickCreateState;
+use crate::widgets::vs::{
+    VsButtonVariant, VsTone, vs_badge, vs_button, vs_dialog_frame, vs_message,
+};
 use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use egui::{Align2, Color32, CornerRadius, Frame, Key, Margin, RichText, ScrollArea, Stroke, vec2};
 use std::collections::HashMap;
@@ -501,42 +505,30 @@ pub fn show_event_editor(
     egui::Window::new(window_title)
         .collapsible(false)
         .resizable(true)
-        .default_size(vec2(520.0, 620.0))
-        .max_height(680.0)
+        .default_size(vec2(580.0, 680.0))
+        .max_height(740.0)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-        .frame(
-            Frame::new()
-                .fill(tokens.surface)
-                .stroke(Stroke::new(1.0, tokens.line))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(18)),
-        )
+        .frame(vs_dialog_frame(tokens))
         .show(ctx, |ui| {
             ScrollArea::vertical()
                 .id_salt("event_editor_scroll")
                 .auto_shrink([false, false])
-                .max_height(540.0)
+                .max_height(610.0)
                 .show(ui, |ui| {
-                    ui.set_width(484.0);
+                    ui.set_width(536.0);
 
                     if let Some(err) = &state.error {
-                        Frame::new()
-                            .fill(tokens.field)
-                            .stroke(Stroke::new(1.0, tokens.now))
-                            .corner_radius(CornerRadius::same(6))
-                            .inner_margin(Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new(err).size(12.5).color(tokens.now));
-                            });
-                        ui.add_space(8.0);
+                        vs_message(ui, tokens, VsTone::Error, err, |_| {});
+                        ui.add_space(10.0);
                     }
 
                     // Title
                     let title_resp = ui.add(
                         egui::TextEdit::singleline(&mut state.title)
                             .hint_text("Thêm tiêu đề")
-                            .desired_width(480.0)
-                            .font(egui::FontId::proportional(18.0)),
+                            .desired_width(488.0)
+                            .min_size(vec2(488.0, 40.0))
+                            .font(font_bold(ds::TEXT_H3)),
                     );
                     if !state.focus_requested {
                         title_resp.request_focus();
@@ -586,27 +578,27 @@ pub fn show_event_editor(
                         ui.label(RichText::new("Bắt đầu:").size(13.0).color(tokens.muted));
                         ui.add(
                             egui::TextEdit::singleline(&mut state.start_date)
-                                .desired_width(100.0)
+                                .desired_width(114.0)
                                 .hint_text("dd/mm/yyyy"),
                         );
                         if !state.all_day {
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.start_time)
-                                    .desired_width(64.0)
+                                    .desired_width(68.0)
                                     .hint_text("HH:MM"),
                             );
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(6.0);
                         ui.label(RichText::new("Kết thúc:").size(13.0).color(tokens.muted));
                         ui.add(
                             egui::TextEdit::singleline(&mut state.end_date)
-                                .desired_width(100.0)
+                                .desired_width(114.0)
                                 .hint_text("dd/mm/yyyy"),
                         );
                         if !state.all_day {
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.end_time)
-                                    .desired_width(64.0)
+                                    .desired_width(68.0)
                                     .hint_text("HH:MM"),
                             );
                         }
@@ -956,30 +948,25 @@ pub fn show_event_editor(
                     );
                 });
 
-            ui.add_space(12.0);
+            ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if state.editing_event_id.is_some()
-                    && ui
-                        .add(
-                            egui::Button::new(RichText::new("Xóa").size(13.5).color(tokens.now))
-                                .fill(tokens.surface)
-                                .stroke(Stroke::new(1.0, tokens.line))
-                                .corner_radius(CornerRadius::same(18))
-                                .min_size(vec2(72.0, 34.0)),
-                        )
-                        .clicked()
+                    && vs_button(
+                        ui,
+                        tokens,
+                        "Xóa",
+                        VsButtonVariant::DangerOutline,
+                        80.0,
+                        true,
+                    )
+                    .clicked()
                 {
                     action = EventEditorAction::Delete;
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let save_btn =
-                        egui::Button::new(RichText::new("Lưu").size(13.5).color(tokens.accent_ink))
-                            .fill(tokens.accent)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(18))
-                            .min_size(vec2(80.0, 34.0));
-                    if ui.add(save_btn).clicked() {
+                    if vs_button(ui, tokens, "Lưu", VsButtonVariant::Primary, 92.0, true).clicked()
+                    {
                         match state.build_event_input() {
                             Ok(input) => {
                                 state.error = None;
@@ -991,14 +978,10 @@ pub fn show_event_editor(
                         }
                     }
 
-                    ui.add_space(6.0);
-                    let cancel_btn =
-                        egui::Button::new(RichText::new("Hủy").size(13.5).color(tokens.ink))
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::new(1.0, tokens.line))
-                            .corner_radius(CornerRadius::same(18))
-                            .min_size(vec2(72.0, 34.0));
-                    if ui.add(cancel_btn).clicked() {
+                    ui.add_space(8.0);
+                    if vs_button(ui, tokens, "Hủy", VsButtonVariant::Secondary, 80.0, true)
+                        .clicked()
+                    {
                         action = EventEditorAction::Cancel;
                     }
                 });
@@ -1551,13 +1534,16 @@ fn show_room_picker(
         })
         .collect();
     if !conflicted_names.is_empty() {
-        ui.label(
-            RichText::new(format!(
+        ui.add_space(4.0);
+        vs_message(
+            ui,
+            tokens,
+            VsTone::Warn,
+            &format!(
                 "Cảnh báo trùng phòng: {} đang bận trong khung giờ này.",
                 conflicted_names.join(", ")
-            ))
-            .size(12.5)
-            .color(tokens.now),
+            ),
+            |_| {},
         );
     }
 
@@ -1604,7 +1590,7 @@ fn show_room_picker(
                             }
                         }
                         if conflict {
-                            ui.label(RichText::new("Đang bận").size(11.5).color(tokens.now));
+                            vs_badge(ui, tokens, "Đang bận", VsTone::Error);
                         }
                         ui.label(RichText::new(meta).size(11.5).color(tokens.faint));
                     });

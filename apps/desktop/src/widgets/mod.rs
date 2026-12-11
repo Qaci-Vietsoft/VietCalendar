@@ -2,16 +2,19 @@ pub mod d3;
 pub mod editor;
 pub mod help;
 pub mod popovers;
+pub mod vs;
 
 use crate::data::{Calendar, CalendarGroup};
-use crate::icons::{Icon, icon_button, paint_icon};
+use crate::fonts::{font_bold, font_medium};
+use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{
     FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonOverlay, matches_vi, next_free_color_index,
     person_color,
 };
-use crate::theme::{ThemeMode, ThemeTokens};
+use crate::theme::{ThemeMode, ThemeTokens, ds};
 use crate::views::{CalendarView, month_grid_days, shift_months};
+use crate::widgets::vs::vs_menu_frame;
 use chrono::{Datelike, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
@@ -113,19 +116,19 @@ pub fn show_header(
     let mut bell_btn_rect = Rect::NOTHING;
 
     Frame::new()
-        .fill(tokens.surface)
-        .inner_margin(Margin::symmetric(8, 0))
+        .fill(tokens.card)
+        .inner_margin(Margin::symmetric(14, 0))
         .show(ui, |ui| {
-            ui.set_height(64.0);
+            ui.set_height(ds::TOPBAR_HEIGHT);
             ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().item_spacing.x = 6.0;
 
                 if icon_button(
                     ui,
-                    40.0,
+                    ds::TAP_TARGET,
                     Icon::Menu,
-                    tokens.muted,
-                    tokens.field,
+                    tokens.muted_fg,
+                    tokens.muted_bg,
                     "Ẩn/hiện thanh bên",
                 )
                 .clicked()
@@ -133,42 +136,41 @@ pub fn show_header(
                     action.toggle_sidebar = true;
                 }
 
-                // Brand mark + title
+                // VietCalendar official brand mark (36x36) + title (700, 20px)
                 ui.add_space(4.0);
-                let (mark_rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(mark_rect, CornerRadius::same(8), tokens.accent);
-                ui.painter().text(
-                    mark_rect.center(),
-                    Align2::CENTER_CENTER,
-                    "V",
-                    FontId::proportional(16.0),
-                    tokens.accent_ink,
-                );
+                let (mark_rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
+                paint_vietcalendar_logo(ui.painter(), mark_rect);
                 ui.add_space(4.0);
                 ui.add_sized(
-                    vec2(142.0, 32.0),
-                    egui::Label::new(RichText::new("VietCalendar").size(19.0).color(tokens.muted)),
+                    vec2(146.0, 36.0),
+                    egui::Label::new(
+                        RichText::new("VietCalendar")
+                            .font(font_bold(20.0))
+                            .color(tokens.heading),
+                    ),
                 );
 
-                // Hôm nay pill
-                let today_btn =
-                    egui::Button::new(RichText::new("Hôm nay").size(14.0).color(tokens.ink))
-                        .fill(tokens.surface)
-                        .stroke(Stroke::new(1.0, tokens.line))
-                        .corner_radius(CornerRadius::same(18))
-                        .min_size(vec2(84.0, 36.0));
+                // Hôm nay button (r-sm 8px, 40px height)
+                let today_btn = egui::Button::new(
+                    RichText::new("Hôm nay")
+                        .font(font_bold(ds::TEXT_SMALL))
+                        .color(tokens.heading),
+                )
+                .fill(tokens.card)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(ds::RADIUS_SM)
+                .min_size(vec2(88.0, 40.0));
                 if ui.add(today_btn).on_hover_text("Về hôm nay (T)").clicked() {
                     action.go_today = true;
                 }
 
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 if icon_button(
                     ui,
-                    36.0,
+                    ds::TAP_TARGET,
                     Icon::ChevronLeft,
-                    tokens.muted,
-                    tokens.field,
+                    tokens.muted_fg,
+                    tokens.muted_bg,
                     "Kỳ trước",
                 )
                 .clicked()
@@ -177,10 +179,10 @@ pub fn show_header(
                 }
                 if icon_button(
                     ui,
-                    36.0,
+                    ds::TAP_TARGET,
                     Icon::ChevronRight,
-                    tokens.muted,
-                    tokens.field,
+                    tokens.muted_fg,
+                    tokens.muted_bg,
                     "Kỳ sau",
                 )
                 .clicked()
@@ -190,24 +192,28 @@ pub fn show_header(
 
                 ui.add_space(6.0);
                 let period_title = format_period_title(current_view, anchor_date);
-                ui.label(RichText::new(period_title).size(21.0).color(tokens.ink));
+                ui.label(
+                    RichText::new(period_title)
+                        .font(font_bold(ds::TEXT_H3))
+                        .color(tokens.heading),
+                );
 
                 // Right-side controls
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.add_space(4.0);
+                    ui.add_space(2.0);
 
-                    // Avatar
+                    // Avatar (V-Launcher style: rounded 10px, vs-info-bg / vs-info-fg)
                     let (av_rect, av_resp) =
-                        ui.allocate_exact_size(vec2(32.0, 32.0), egui::Sense::hover());
+                        ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
                     ui.painter()
-                        .circle_filled(av_rect.center(), 16.0, tokens.accent_soft);
+                        .rect_filled(av_rect, CornerRadius::same(10), tokens.info_bg);
                     ui.painter().text(
                         av_rect.center(),
                         Align2::CENTER_CENTER,
                         user_initials,
-                        FontId::proportional(12.5),
-                        tokens.accent,
+                        font_bold(13.0),
+                        tokens.info_fg,
                     );
                     if let Some(name) = user_name {
                         av_resp.on_hover_text(name);
@@ -215,42 +221,46 @@ pub fn show_header(
 
                     ui.add_space(6.0);
 
-                    // View switcher pill (text + vector ChevronDown icon)
+                    // View switcher chip/button (40px height, r-sm 8px)
                     let view_label = current_view.label();
                     let pill_w = match current_view {
-                        CalendarView::Agenda => 114.0,
-                        _ => 92.0,
+                        CalendarView::Agenda => 122.0,
+                        _ => 98.0,
                     };
                     let (view_rect, view_resp) =
-                        ui.allocate_exact_size(vec2(pill_w, 36.0), egui::Sense::click());
+                        ui.allocate_exact_size(vec2(pill_w, 40.0), egui::Sense::click());
                     let pill_bg = if view_resp.hovered() {
-                        tokens.field
+                        tokens.muted_bg
                     } else {
-                        tokens.surface
+                        tokens.card
                     };
-                    ui.painter()
-                        .rect_filled(view_rect, CornerRadius::same(18), pill_bg);
+                    let pill_stroke = if view_resp.hovered() || *view_menu_open {
+                        tokens.primary
+                    } else {
+                        tokens.border
+                    };
+                    ui.painter().rect_filled(view_rect, ds::RADIUS_SM, pill_bg);
                     ui.painter().rect_stroke(
                         view_rect,
-                        CornerRadius::same(18),
-                        Stroke::new(1.0, tokens.line),
+                        ds::RADIUS_SM,
+                        Stroke::new(1.0, pill_stroke),
                         egui::StrokeKind::Inside,
                     );
                     ui.painter().text(
-                        pos2(view_rect.left() + 16.0, view_rect.center().y),
+                        pos2(view_rect.left() + 14.0, view_rect.center().y),
                         Align2::LEFT_CENTER,
                         view_label,
-                        FontId::proportional(14.0),
-                        tokens.ink,
+                        font_bold(ds::TEXT_SMALL),
+                        tokens.heading,
                     );
                     paint_icon(
                         ui.painter(),
                         Rect::from_center_size(
                             pos2(view_rect.right() - 16.0, view_rect.center().y),
-                            vec2(14.0, 14.0),
+                            vec2(16.0, 16.0),
                         ),
                         Icon::ChevronDown,
-                        tokens.muted,
+                        tokens.muted_fg,
                     );
                     view_resp.widget_info(|| {
                         egui::WidgetInfo::labeled(egui::Role::Button, true, view_label)
@@ -260,15 +270,16 @@ pub fn show_header(
                     if view_resp.clicked() {
                         *view_menu_open = !*view_menu_open;
                         *settings_menu_open = false;
+                        *help_menu_open = false;
                     }
 
-                    // Settings button (with theme & lunar settings)
+                    // Settings button (44x44 tap target)
                     let settings_resp = icon_button(
                         ui,
-                        40.0,
+                        ds::TAP_TARGET,
                         Icon::Settings,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Cài đặt",
                     );
                     settings_btn_rect = settings_resp.rect;
@@ -278,13 +289,13 @@ pub fn show_header(
                         *help_menu_open = false;
                     }
 
-                    // Help button (? menu)
+                    // Help button (? menu, 44x44 tap target)
                     let help_resp = icon_button(
                         ui,
-                        40.0,
+                        ds::TAP_TARGET,
                         Icon::Help,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Trợ giúp (?)",
                     );
                     help_btn_rect = help_resp.rect;
@@ -294,20 +305,20 @@ pub fn show_header(
                         *settings_menu_open = false;
                     }
 
-                    // Bell button with unread red dot when invitations are pending
+                    // Bell button with unread red dot (`vs-danger`)
                     let bell_resp = icon_button(
                         ui,
-                        40.0,
+                        ds::TAP_TARGET,
                         Icon::Bell,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Thông báo & Lời mời",
                     );
                     if bell_unread_count > 0 {
                         ui.painter().circle_filled(
                             pos2(bell_resp.rect.right() - 10.0, bell_resp.rect.top() + 10.0),
-                            4.0,
-                            tokens.now,
+                            4.5,
+                            tokens.danger,
                         );
                     }
                     bell_btn_rect = bell_resp.rect;
@@ -319,46 +330,47 @@ pub fn show_header(
                         action.toggle_bell_panel = true;
                     }
 
-                    // Search button placeholder
+                    // Search button
                     if icon_button(
                         ui,
-                        40.0,
+                        ds::TAP_TARGET,
                         Icon::Search,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Tìm sự kiện (/)",
                     )
                     .clicked()
                     {
                         *status_hint =
-                            Some("Tìm kiếm sự kiện sẽ kết nối máy chủ ở bản D1+.".to_string());
+                            Some("Tính năng tìm sự kiện đang được hoàn thiện.".to_string());
                     }
 
                     // Moon toggle for lunar labels + L shortcut
                     let moon_active = lunar_mode != LunarDisplayMode::Hidden;
                     let moon_color = if moon_active {
-                        tokens.accent
+                        tokens.active_nav_fg()
                     } else {
-                        tokens.muted
+                        tokens.muted_fg
                     };
                     let moon_hover = if moon_active {
-                        tokens.accent_soft
+                        tokens.info_bg
                     } else {
-                        tokens.field
+                        tokens.muted_bg
                     };
                     let moon_resp = icon_button(
                         ui,
-                        40.0,
+                        ds::TAP_TARGET,
                         Icon::Moon,
                         moon_color,
                         moon_hover,
                         "Bật/tắt lịch âm (L)",
                     );
                     if moon_active {
-                        ui.painter().circle_stroke(
-                            moon_resp.rect.center(),
-                            18.0,
-                            Stroke::new(1.0, tokens.accent_soft),
+                        ui.painter().rect_stroke(
+                            moon_resp.rect.shrink(3.0),
+                            ds::RADIUS_SM,
+                            Stroke::new(1.5, tokens.active_nav_indicator()),
+                            egui::StrokeKind::Inside,
                         );
                     }
                     if moon_resp.clicked() {
@@ -368,6 +380,13 @@ pub fn show_header(
             });
         });
 
+    // Topbar bottom 1px border (`vs-border`)
+    let topbar_rect = ui.min_rect();
+    ui.painter().line_segment(
+        [topbar_rect.left_bottom(), topbar_rect.right_bottom()],
+        Stroke::new(1.0, tokens.border),
+    );
+
     // View dropdown popup
     if *view_menu_open {
         let pos = pos2(view_btn_rect.left(), view_btn_rect.bottom() + 4.0);
@@ -375,50 +394,63 @@ pub fn show_header(
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(tokens.surface)
-                    .stroke(Stroke::new(1.0, tokens.line))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(4, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(188.0);
-                        for view in CalendarView::ALL {
-                            let selected = view == current_view;
-                            let row = ui.horizontal(|ui| {
-                                let btn = egui::Button::new(
-                                    RichText::new(view.label()).size(14.0).color(if selected {
-                                        tokens.accent
+                vs_menu_frame(tokens).show(ui, |ui| {
+                    ui.set_width(196.0);
+                    for view in CalendarView::ALL {
+                        let selected = view == current_view;
+                        let row = ui.horizontal(|ui| {
+                            let btn = egui::Button::new(
+                                RichText::new(view.label())
+                                    .font(if selected {
+                                        font_bold(ds::TEXT_SMALL)
                                     } else {
-                                        tokens.ink
+                                        font_medium(ds::TEXT_SMALL)
+                                    })
+                                    .color(if selected {
+                                        tokens.active_nav_fg()
+                                    } else {
+                                        tokens.fg
                                     }),
-                                )
-                                .fill(if selected {
-                                    tokens.accent_soft
-                                } else {
-                                    Color32::TRANSPARENT
-                                })
-                                .stroke(Stroke::NONE)
-                                .min_size(vec2(140.0, 32.0));
-                                let r = ui.add(btn);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            RichText::new(view.shortcut_hint())
-                                                .size(12.0)
-                                                .color(tokens.faint),
-                                        );
-                                    },
+                            )
+                            .fill(if selected {
+                                tokens.muted_bg
+                            } else {
+                                Color32::TRANSPARENT
+                            })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(148.0, 36.0));
+                            let r = ui.add(btn);
+                            if selected {
+                                let bar = Rect::from_min_max(
+                                    r.rect.left_top(),
+                                    pos2(r.rect.left() + 3.0, r.rect.bottom()),
                                 );
-                                r
-                            });
-                            if row.inner.clicked() {
-                                action.set_view = Some(view);
-                                *view_menu_open = false;
+                                ui.painter().rect_filled(
+                                    bar,
+                                    CornerRadius::same(2),
+                                    tokens.active_nav_indicator(),
+                                );
                             }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new(view.shortcut_hint())
+                                            .size(12.0)
+                                            .color(tokens.muted_fg),
+                                    );
+                                },
+                            );
+                            r
+                        });
+                        if row.inner.clicked() {
+                            action.set_view = Some(view);
+                            *view_menu_open = false;
                         }
-                    });
+                    }
+                });
             });
 
         if ui.input(|i| i.pointer.any_click())
@@ -439,14 +471,15 @@ pub fn show_header(
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(tokens.surface)
-                    .stroke(Stroke::new(1.0, tokens.line))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(10, 10))
+                vs_menu_frame(tokens)
+                    .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
-                        ui.set_width(220.0);
-                        ui.label(RichText::new("Giao diện").size(12.0).color(tokens.muted));
+                        ui.set_width(236.0);
+                        ui.label(
+                            RichText::new("Giao diện")
+                                .font(font_bold(12.5))
+                                .color(tokens.muted_fg),
+                        );
                         ui.add_space(4.0);
                         let next_theme = tokens.mode.toggle();
                         let theme_label = match tokens.mode {
@@ -454,11 +487,14 @@ pub fn show_header(
                             ThemeMode::Dark => "Chuyển sang chế độ Sáng",
                         };
                         let theme_btn = egui::Button::new(
-                            RichText::new(theme_label).size(13.5).color(tokens.ink),
+                            RichText::new(theme_label)
+                                .font(font_medium(13.5))
+                                .color(tokens.heading),
                         )
-                        .fill(tokens.field)
-                        .stroke(Stroke::new(1.0, tokens.line))
-                        .min_size(vec2(210.0, 32.0));
+                        .fill(tokens.muted_bg)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(ds::RADIUS_SM)
+                        .min_size(vec2(228.0, 36.0));
                         if ui
                             .add(theme_btn)
                             .on_hover_text(format!("Chủ đề: {}", next_theme.label()))
@@ -468,8 +504,12 @@ pub fn show_header(
                             *settings_menu_open = false;
                         }
 
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("Lịch âm").size(12.0).color(tokens.muted));
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("Lịch âm")
+                                .font(font_bold(12.5))
+                                .color(tokens.muted_fg),
+                        );
                         ui.add_space(4.0);
                         for mode in [
                             LunarDisplayMode::Mung1AndRam,
@@ -478,41 +518,53 @@ pub fn show_header(
                         ] {
                             let active = mode == lunar_mode;
                             let btn = egui::Button::new(
-                                RichText::new(mode.label()).size(13.0).color(if active {
-                                    tokens.accent
-                                } else {
-                                    tokens.ink
-                                }),
+                                RichText::new(mode.label())
+                                    .font(if active {
+                                        font_bold(13.0)
+                                    } else {
+                                        font_medium(13.0)
+                                    })
+                                    .color(if active {
+                                        tokens.active_nav_fg()
+                                    } else {
+                                        tokens.fg
+                                    }),
                             )
                             .fill(if active {
-                                tokens.accent_soft
+                                tokens.muted_bg
                             } else {
                                 Color32::TRANSPARENT
                             })
                             .stroke(Stroke::NONE)
-                            .min_size(vec2(210.0, 28.0));
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(228.0, 34.0));
                             if ui.add(btn).clicked() {
                                 action.set_lunar_mode = Some(mode);
                                 *settings_menu_open = false;
                             }
                         }
 
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
                         ui.label(
                             RichText::new("Thông báo & Dữ liệu")
-                                .size(12.0)
-                                .color(tokens.muted),
+                                .font(font_bold(12.5))
+                                .color(tokens.muted_fg),
                         );
                         ui.add_space(4.0);
                         ui.checkbox(desktop_notifications_enabled, "Thông báo máy tính");
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        RichText::new("Thử thông báo").size(12.5).color(tokens.ink),
+                                        RichText::new("Thử thông báo")
+                                            .font(font_medium(12.5))
+                                            .color(tokens.heading),
                                     )
-                                    .fill(tokens.field)
-                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                    .fill(tokens.muted_bg)
+                                    .stroke(Stroke::new(1.0, tokens.border))
+                                    .corner_radius(ds::RADIUS_SM)
+                                    .min_size(vec2(0.0, 34.0)),
                                 )
                                 .clicked()
                             {
@@ -523,11 +575,13 @@ pub fn show_header(
                                 .add(
                                     egui::Button::new(
                                         RichText::new("Nhập / xuất .ics")
-                                            .size(12.5)
-                                            .color(tokens.ink),
+                                            .font(font_medium(12.5))
+                                            .color(tokens.heading),
                                     )
-                                    .fill(tokens.field)
-                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                    .fill(tokens.muted_bg)
+                                    .stroke(Stroke::new(1.0, tokens.border))
+                                    .corner_radius(ds::RADIUS_SM)
+                                    .min_size(vec2(0.0, 34.0)),
                                 )
                                 .clicked()
                             {
@@ -569,31 +623,43 @@ pub fn show_header(
                             }
                         });
 
-                        ui.add_space(10.0);
-                        ui.label(RichText::new("Máy chủ").size(12.0).color(tokens.muted));
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("Máy chủ")
+                                .font(font_bold(12.5))
+                                .color(tokens.muted_fg),
+                        );
                         ui.add_space(4.0);
                         ui.add(
                             egui::TextEdit::singleline(server_url)
-                                .desired_width(210.0)
+                                .desired_width(228.0)
                                 .hint_text("http://127.0.0.1:3000"),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             let refresh_btn = egui::Button::new(
-                                RichText::new("Tải lại").size(12.5).color(tokens.ink),
+                                RichText::new("Tải lại")
+                                    .font(font_medium(12.5))
+                                    .color(tokens.heading),
                             )
-                            .fill(tokens.field)
-                            .stroke(Stroke::new(1.0, tokens.line));
+                            .fill(tokens.muted_bg)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(0.0, 34.0));
                             if ui.add(refresh_btn).clicked() {
                                 action.refresh = true;
                                 *settings_menu_open = false;
                             }
                             if is_authenticated {
                                 let out_btn = egui::Button::new(
-                                    RichText::new("Đăng xuất").size(12.5).color(tokens.now),
+                                    RichText::new("Đăng xuất")
+                                        .font(font_bold(12.5))
+                                        .color(tokens.danger_fg),
                                 )
-                                .fill(tokens.surface)
-                                .stroke(Stroke::new(1.0, tokens.line));
+                                .fill(tokens.card)
+                                .stroke(Stroke::new(1.0, tokens.danger))
+                                .corner_radius(ds::RADIUS_SM)
+                                .min_size(vec2(0.0, 34.0));
                                 if ui.add(out_btn).clicked() {
                                     action.sign_out = true;
                                     *settings_menu_open = false;
@@ -625,38 +691,36 @@ pub fn show_header(
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(tokens.surface)
-                    .stroke(Stroke::new(1.0, tokens.line))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin::symmetric(4, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(216.0);
-                        let items: &[(&str, &str)] = &[
-                            ("Hướng dẫn sử dụng", "manual"),
-                            ("Phím tắt (?)", "shortcuts"),
-                            ("Có gì mới", "whatsnew"),
-                            ("Xem lại giới thiệu", "tour"),
-                        ];
-                        for (label, id) in items {
-                            let btn = egui::Button::new(
-                                RichText::new(*label).size(13.5).color(tokens.ink),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .min_size(vec2(208.0, 30.0));
-                            if ui.add(btn).clicked() {
-                                match *id {
-                                    "manual" => action.open_manual = Some("bat-dau"),
-                                    "shortcuts" => action.open_shortcuts = true,
-                                    "whatsnew" => action.open_manual = Some("co-gi-moi"),
-                                    "tour" => action.start_tour = true,
-                                    _ => {}
-                                }
-                                *help_menu_open = false;
+                vs_menu_frame(tokens).show(ui, |ui| {
+                    ui.set_width(220.0);
+                    let items: &[(&str, &str)] = &[
+                        ("Hướng dẫn sử dụng", "manual"),
+                        ("Phím tắt (?)", "shortcuts"),
+                        ("Có gì mới", "whatsnew"),
+                        ("Xem lại giới thiệu", "tour"),
+                    ];
+                    for (label, id) in items {
+                        let btn = egui::Button::new(
+                            RichText::new(*label)
+                                .font(font_medium(ds::TEXT_SMALL))
+                                .color(tokens.fg),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(ds::RADIUS_SM)
+                        .min_size(vec2(212.0, 36.0));
+                        if ui.add(btn).clicked() {
+                            match *id {
+                                "manual" => action.open_manual = Some("bat-dau"),
+                                "shortcuts" => action.open_shortcuts = true,
+                                "whatsnew" => action.open_manual = Some("co-gi-moi"),
+                                "tour" => action.start_tour = true,
+                                _ => {}
                             }
+                            *help_menu_open = false;
                         }
-                    });
+                    }
+                });
             });
 
         if ui.input(|i| i.pointer.any_click())
@@ -741,19 +805,19 @@ pub fn show_sidebar(
     let mut result = SidebarResult::default();
 
     Frame::new()
-        .fill(tokens.surface)
+        .fill(tokens.card)
         .inner_margin(Margin {
             left: 16,
-            right: 12,
-            top: 4,
-            bottom: 12,
+            right: 16,
+            top: 14,
+            bottom: 14,
         })
         .show(ui, |ui| {
             ui.set_width(228.0);
 
-            // + Tạo placeholder button (48px height, 14px radius)
+            // Primary CTA button: "+ Tạo" (48px height, r-sm 8px, vs-primary-strong / vs-on-primary)
             let create_rect = ui
-                .allocate_exact_size(vec2(126.0, 48.0), egui::Sense::click())
+                .allocate_exact_size(vec2(228.0, ds::CONTROL_HEIGHT), egui::Sense::click())
                 .0;
             let create_resp = ui.interact(
                 create_rect,
@@ -761,42 +825,35 @@ pub fn show_sidebar(
                 egui::Sense::click(),
             );
             let create_bg = if create_resp.hovered() {
-                tokens.field
+                tokens.cta_hover
             } else {
-                tokens.surface_elevated
+                tokens.cta
             };
             ui.painter()
-                .rect_filled(create_rect, CornerRadius::same(14), create_bg);
-            ui.painter().rect_stroke(
-                create_rect,
-                CornerRadius::same(14),
-                Stroke::new(1.0, tokens.line),
-                egui::StrokeKind::Inside,
-            );
+                .rect_filled(create_rect, ds::RADIUS_SM, create_bg);
+            if create_resp.has_focus() {
+                ui.painter().rect_stroke(
+                    create_rect.expand(2.0),
+                    ds::RADIUS_SM,
+                    Stroke::new(2.5, tokens.ring),
+                    egui::StrokeKind::Outside,
+                );
+            }
             paint_icon(
                 ui.painter(),
                 Rect::from_center_size(
-                    pos2(create_rect.left() + 24.0, create_rect.center().y),
-                    vec2(20.0, 20.0),
+                    pos2(create_rect.center().x - 28.0, create_rect.center().y),
+                    vec2(18.0, 18.0),
                 ),
                 Icon::Plus,
-                tokens.accent,
+                tokens.on_cta,
             );
             ui.painter().text(
-                pos2(create_rect.left() + 44.0, create_rect.center().y),
+                pos2(create_rect.center().x - 12.0, create_rect.center().y),
                 Align2::LEFT_CENTER,
                 "Tạo",
-                FontId::proportional(14.5),
-                tokens.ink,
-            );
-            paint_icon(
-                ui.painter(),
-                Rect::from_center_size(
-                    pos2(create_rect.right() - 20.0, create_rect.center().y),
-                    vec2(16.0, 16.0),
-                ),
-                Icon::ChevronDown,
-                tokens.muted,
+                font_bold(ds::TEXT_LABEL),
+                tokens.on_cta,
             );
             create_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo"));
             result.create_btn_rect = create_rect;
@@ -804,7 +861,7 @@ pub fn show_sidebar(
                 result.create_clicked = true;
             }
 
-            ui.add_space(14.0);
+            ui.add_space(16.0);
 
             // Mini month header
             ui.horizontal(|ui| {
@@ -815,16 +872,16 @@ pub fn show_sidebar(
                         state.mini_month_date.month(),
                         state.mini_month_date.year()
                     ))
-                    .size(13.5)
-                    .color(tokens.ink),
+                    .font(font_bold(14.0))
+                    .color(tokens.heading),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button(
                         ui,
-                        26.0,
+                        28.0,
                         Icon::ChevronRight,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Tháng sau",
                     )
                     .clicked()
@@ -833,10 +890,10 @@ pub fn show_sidebar(
                     }
                     if icon_button(
                         ui,
-                        26.0,
+                        28.0,
                         Icon::ChevronLeft,
-                        tokens.muted,
-                        tokens.field,
+                        tokens.muted_fg,
+                        tokens.muted_bg,
                         "Tháng trước",
                     )
                     .clicked()
@@ -935,22 +992,23 @@ pub fn show_sidebar(
 
             ui.add_space(10.0);
 
-            // Tìm người box
+            // Tìm người box (VietSoft TextField: vs-bg fill, 1px vs-border, r-sm 8px)
             let people_frame = Frame::new()
-                .fill(tokens.field)
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(10, 6))
+                .fill(tokens.bg)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(ds::RADIUS_SM)
+                .inner_margin(Margin::symmetric(10, 8))
                 .show(ui, |ui| {
-                    ui.set_width(204.0);
+                    ui.set_width(206.0);
                     ui.horizontal(|ui| {
                         let (ir, _) =
                             ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
-                        paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
+                        paint_icon(ui.painter(), ir, Icon::People, tokens.muted_fg);
                         let resp = ui.add(
                             egui::TextEdit::singleline(state.people_query)
                                 .hint_text("Tìm người")
                                 .frame(Frame::NONE)
-                                .desired_width(170.0),
+                                .desired_width(172.0),
                         );
                         resp.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tìm người")
@@ -1138,20 +1196,24 @@ pub fn show_sidebar(
             // Lịch hẹn section row
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
-                ui.label(RichText::new("Lịch hẹn").size(13.5).color(tokens.ink));
+                ui.label(
+                    RichText::new("Lịch hẹn")
+                        .font(font_bold(13.5))
+                        .color(tokens.heading),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button(
                         ui,
-                        24.0,
+                        28.0,
                         Icon::Plus,
-                        tokens.muted,
-                        tokens.field,
-                        "Tạo lịch hẹn (D2+)",
+                        tokens.muted_fg,
+                        tokens.muted_bg,
+                        "Tạo lịch hẹn",
                     )
                     .clicked()
                     {
                         *status_hint_ref(state.status_hint) =
-                            Some("Lịch hẹn sẽ khả dụng ở bản D2+.".to_string());
+                            Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
                     }
                 });
             });
@@ -1264,8 +1326,12 @@ fn show_calendar_group(
     let header_resp = ui.horizontal(|ui| {
         ui.add_space(4.0);
         let resp = ui.add(
-            egui::Label::new(RichText::new(title).size(13.5).color(tokens.ink))
-                .sense(egui::Sense::click()),
+            egui::Label::new(
+                RichText::new(title)
+                    .font(font_bold(13.5))
+                    .color(tokens.heading),
+            )
+            .sense(egui::Sense::click()),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let icon = if *is_open {
@@ -1273,7 +1339,7 @@ fn show_calendar_group(
             } else {
                 Icon::ChevronDown
             };
-            let btn = icon_button(ui, 24.0, icon, tokens.muted, tokens.field, title);
+            let btn = icon_button(ui, 28.0, icon, tokens.muted_fg, tokens.muted_bg, title);
             if btn.clicked() {
                 *is_open = !*is_open;
             }
