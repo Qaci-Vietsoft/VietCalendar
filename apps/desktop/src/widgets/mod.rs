@@ -33,6 +33,8 @@ pub struct HeaderAction {
     pub open_shortcuts: bool,
     pub start_tour: bool,
     pub open_ics_dialog: bool,
+    pub open_timetable_dialog: bool,
+    pub open_subscription_dialog: bool,
     pub test_notification: bool,
     pub toggle_bell_panel: bool,
     pub bell_btn_rect: Rect,
@@ -56,6 +58,8 @@ impl Default for HeaderAction {
             open_shortcuts: false,
             start_tour: false,
             open_ics_dialog: false,
+            open_timetable_dialog: false,
+            open_subscription_dialog: false,
             test_notification: false,
             toggle_bell_panel: false,
             bell_btn_rect: Rect::NOTHING,
@@ -528,6 +532,39 @@ pub fn show_header(
                                 .clicked()
                             {
                                 action.open_ics_dialog = true;
+                                *settings_menu_open = false;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Nhập thời khóa biểu")
+                                            .size(12.5)
+                                            .color(tokens.ink),
+                                    )
+                                    .fill(tokens.field)
+                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                )
+                                .clicked()
+                            {
+                                action.open_timetable_dialog = true;
+                                *settings_menu_open = false;
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Đăng ký lịch (.ics)")
+                                            .size(12.5)
+                                            .color(tokens.ink),
+                                    )
+                                    .fill(tokens.field)
+                                    .stroke(Stroke::new(1.0, tokens.line)),
+                                )
+                                .clicked()
+                            {
+                                action.open_subscription_dialog = true;
                                 *settings_menu_open = false;
                             }
                         });

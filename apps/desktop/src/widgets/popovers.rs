@@ -97,6 +97,7 @@ impl QuickCreateState {
             repeat: None,
             description: None,
             location,
+            meeting_url: None,
         }
     }
 }
@@ -433,6 +434,7 @@ pub enum EventPopoverAction {
     Edit,
     Delete,
     History,
+    OpenMeetingUrl(String),
     Close,
     Rsvp(Response),
     ProposeTime(ApiTimed),
@@ -609,6 +611,31 @@ pub fn show_event_popover(
                                     .size(12.5)
                                     .color(tokens.muted),
                             );
+                        });
+                    }
+
+                    if let Some(url) = state
+                        .full_event
+                        .as_ref()
+                        .and_then(|e| e.meeting_url.as_deref())
+                        .map(str::trim)
+                        .filter(|u| !u.is_empty())
+                        && let Some(provider) = vietcal_core::meeting::detect_provider(url)
+                    {
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            let join_btn = egui::Button::new(
+                                RichText::new("Tham gia").size(13.0).color(Color32::WHITE),
+                            )
+                            .fill(tokens.accent)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(16))
+                            .min_size(vec2(92.0, 30.0));
+                            if ui.add(join_btn).clicked() {
+                                action = EventPopoverAction::OpenMeetingUrl(url.to_string());
+                            }
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(provider.label()).size(12.5).color(tokens.ink));
                         });
                     }
 

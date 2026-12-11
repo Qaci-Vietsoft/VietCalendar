@@ -235,6 +235,7 @@ pub struct EventEditorState {
     pub kind: ApiEventKind,
     pub busy: bool,
     pub location: String,
+    pub meeting_url: String,
     pub description: String,
     pub guests: Vec<Guest>,
     pub guest_query: String,
@@ -279,6 +280,7 @@ impl EventEditorState {
             kind: qc.kind,
             busy: true,
             location: qc.location.clone(),
+            meeting_url: String::new(),
             description: String::new(),
             guests: Vec::new(),
             guest_query: String::new(),
@@ -387,6 +389,7 @@ impl EventEditorState {
             kind: ev.kind,
             busy: ev.busy,
             location: ev.location.clone().unwrap_or_default(),
+            meeting_url: ev.meeting_url.clone().unwrap_or_default(),
             description: ev.description.clone().unwrap_or_default(),
             guests: ev.guests.clone(),
             guest_query: String::new(),
@@ -446,6 +449,13 @@ impl EventEditorState {
         let repeat = self.repeat.to_repeat(self.all_day)?;
         let location = non_empty(&self.location);
         let description = non_empty(&self.description);
+        let meeting_url =
+            match non_empty(&self.meeting_url) {
+                Some(raw) => Some(vietcal_core::meeting::validate_meeting_url(&raw).map_err(
+                    |_| "Liên kết họp phải là đường dẫn http:// hoặc https:// hợp lệ.".to_string(),
+                )?),
+                None => None,
+            };
 
         Ok(EventInput {
             calendar_id: self.calendar_id.clone(),
@@ -459,6 +469,7 @@ impl EventEditorState {
             repeat,
             description,
             location,
+            meeting_url,
         })
     }
 }
@@ -657,6 +668,40 @@ pub fn show_event_editor(
                         cal_cb.response.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Lịch")
                         });
+                    });
+
+                    ui.add_space(8.0);
+
+                    // Meeting link (paste / replace / remove)
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Liên kết họp").size(12.5).color(tokens.muted));
+                        if let Some(provider) =
+                            vietcal_core::meeting::detect_provider(&state.meeting_url)
+                        {
+                            ui.label(
+                                RichText::new(format!("· {}", provider.label()))
+                                    .size(11.5)
+                                    .color(tokens.accent),
+                            );
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut state.meeting_url)
+                                .hint_text("Dán link VietMeet, Teams, Google Meet, Zoom...")
+                                .desired_width(420.0),
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                "Đường dẫn liên kết họp",
+                            )
+                        });
+                        if !state.meeting_url.trim().is_empty() && ui.button("Xóa link").clicked()
+                        {
+                            state.meeting_url.clear();
+                        }
                     });
 
                     ui.add_space(8.0);

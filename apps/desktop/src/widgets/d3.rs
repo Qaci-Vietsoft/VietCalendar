@@ -1110,3 +1110,581 @@ pub fn show_contacts_dialog(
         state.open = false;
     }
 }
+
+const SAMPLE_TIMETABLE: &str = "\
+Môn học,Thứ,Bắt đầu,Kết thúc,Từ ngày,Đến ngày,Phòng
+Giải tích 1,T2,07:30,09:30,2026-12-07,2026-12-28,B1-204
+Lập trình Rust,T4,13:30,15:30,2026-12-07,2026-12-28,C2-101
+";
+
+#[derive(Debug, Clone, Default)]
+pub struct TimetableDialogState {
+    pub open: bool,
+    pub calendar_id: String,
+    pub content: String,
+    pub default_term_start: String,
+    pub default_term_end: String,
+    pub status: Option<String>,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl TimetableDialogState {
+    pub fn open_with(&mut self, calendars: &[Calendar]) {
+        self.open = true;
+        self.status = None;
+        self.error = None;
+        self.busy = false;
+        if self.calendar_id.is_empty()
+            || !calendars.iter().any(|c| {
+                c.id == self.calendar_id
+                    && matches!(
+                        c.effective_role,
+                        EffectiveRole::Edit | EffectiveRole::Manage
+                    )
+            })
+        {
+            self.calendar_id = calendars
+                .iter()
+                .find(|c| {
+                    matches!(
+                        c.effective_role,
+                        EffectiveRole::Edit | EffectiveRole::Manage
+                    )
+                })
+                .map(|c| c.id.clone())
+                .unwrap_or_default();
+        }
+    }
+}
+
+pub fn show_timetable_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    calendars: &[Calendar],
+    source: &mut dyn CalendarSource,
+    state: &mut TimetableDialogState,
+) {
+    if !state.open {
+        return;
+    }
+
+    if let Some(res) = source.take_timetable_import() {
+        state.busy = false;
+        match res {
+            Ok(imp) => {
+                state.status = Some(format!(
+                    "Đã nhập {} buổi học lặp hằng tuần (bỏ qua {} dòng lỗi).",
+                    imp.created, imp.skipped
+                ));
+                state.error = None;
+            }
+            Err(err) => {
+                state.error = Some(err);
+            }
+        }
+    }
+
+    let writable: Vec<&Calendar> = calendars
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.effective_role,
+                EffectiveRole::Edit | EffectiveRole::Manage
+            )
+        })
+        .collect();
+
+    let default_start = vietcal_core::timetable::parse_date_flex(&state.default_term_start);
+    let default_end = vietcal_core::timetable::parse_date_flex(&state.default_term_end);
+    let preview =
+        vietcal_core::timetable::parse_timetable(&state.content, default_start, default_end);
+
+    let mut close = false;
+    egui::Window::new("Nhập thời khóa biểu")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(580.0);
+
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Lịch đích:").size(13.0).color(tokens.ink));
+                let cal_name = writable
+                    .iter()
+                    .find(|c| c.id == state.calendar_id)
+                    .map(|c| c.name.as_str())
+                    .unwrap_or("Không có lịch có quyền ghi");
+                let tt_cb = egui::ComboBox::from_id_salt("tt_target_cal")
+                    .selected_text(cal_name)
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for cal in &writable {
+                            ui.selectable_value(&mut state.calendar_id, cal.id.clone(), &cal.name);
+                        }
+                    });
+                tt_cb.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Lịch đích thời khóa biểu")
+                });
+            });
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Học kỳ mặc định (nếu bảng chưa có):")
+                        .size(12.0)
+                        .color(tokens.muted),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.default_term_start)
+                        .hint_text("Từ (YYYY-MM-DD)")
+                        .desired_width(118.0),
+                );
+                ui.label(RichText::new("→").size(12.0).color(tokens.muted));
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.default_term_end)
+                        .hint_text("Đến (YYYY-MM-DD)")
+                        .desired_width(118.0),
+                );
+            });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Chọn tệp TKB (.csv/.tsv)").clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Thời khóa biểu", &["csv", "tsv", "txt"])
+                        .pick_file()
+                {
+                    match std::fs::read_to_string(&path) {
+                        Ok(txt) => {
+                            state.content = txt;
+                            state.error = None;
+                        }
+                        Err(e) => {
+                            state.error = Some(format!("Không thể đọc tệp: {e}"));
+                        }
+                    }
+                }
+                if ui.button("Dán ví dụ").clicked() {
+                    state.content = SAMPLE_TIMETABLE.to_string();
+                    state.error = None;
+                }
+                if !state.content.is_empty() && ui.button("Xóa nội dung").clicked() {
+                    state.content.clear();
+                    state.status = None;
+                    state.error = None;
+                }
+            });
+
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Dán thời khóa biểu (CSV/TSV: Môn học, Thứ, Bắt đầu, Kết thúc, Từ ngày, Đến ngày, Phòng):")
+                    .size(12.0)
+                    .color(tokens.muted),
+            );
+            let edit_resp = egui::ScrollArea::vertical()
+                .id_salt("tt_input_scroll")
+                .max_height(110.0)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut state.content)
+                            .hint_text("Giải tích 1,T2,07:30,09:30,2026-12-07,2026-12-28,B1-204")
+                            .desired_width(560.0)
+                            .desired_rows(4),
+                    )
+                })
+                .inner;
+            edit_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Nội dung thời khóa biểu")
+            });
+
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "Xem trước: {} hợp lệ · {} lỗi",
+                    preview.valid_count, preview.invalid_count
+                ))
+                .size(12.5)
+                .color(if preview.invalid_count > 0 {
+                    tokens.now
+                } else {
+                    tokens.accent
+                }),
+            );
+
+            egui::ScrollArea::vertical()
+                .id_salt("tt_preview_scroll")
+                .max_height(160.0)
+                .show(ui, |ui| {
+                    if preview.entries.is_empty() {
+                        ui.label(
+                            RichText::new("Chưa có dòng thời khóa biểu nào.")
+                                .size(12.0)
+                                .color(tokens.muted),
+                        );
+                    }
+                    for entry in &preview.entries {
+                        let stroke_color = if entry.valid {
+                            tokens.line
+                        } else {
+                            tokens.now
+                        };
+                        Frame::new()
+                            .fill(tokens.field)
+                            .stroke(Stroke::new(1.0, stroke_color))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.set_width(550.0);
+                                let title = if entry.subject.is_empty() {
+                                    format!("Dòng {} (thiếu tên môn)", entry.row_number)
+                                } else {
+                                    entry.subject.clone()
+                                };
+                                let time_str = format!(
+                                    "{} · {}–{} · {} → {}",
+                                    entry.weekday_label.as_deref().unwrap_or("?"),
+                                    entry.start_time.as_deref().unwrap_or("?"),
+                                    entry.end_time.as_deref().unwrap_or("?"),
+                                    entry.term_start.as_deref().unwrap_or("?"),
+                                    entry.term_end.as_deref().unwrap_or("?"),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(title).size(12.5).color(tokens.ink));
+                                    ui.label(RichText::new(time_str).size(11.5).color(tokens.muted));
+                                });
+                                if !entry.errors.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!("Lỗi: {}", entry.errors.join("; ")))
+                                            .size(11.5)
+                                            .color(tokens.now),
+                                    );
+                                }
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+
+            if let Some(st) = &state.status {
+                ui.add_space(6.0);
+                ui.label(RichText::new(st).size(12.5).color(tokens.accent));
+            }
+            if let Some(err) = &state.error {
+                ui.add_space(6.0);
+                ui.label(RichText::new(err).size(12.5).color(tokens.now));
+            }
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can_import = !state.busy
+                        && preview.valid_count > 0
+                        && !state.calendar_id.is_empty();
+                    let import_btn = egui::Button::new(
+                        RichText::new(format!("Nhập {} buổi học", preview.valid_count))
+                            .size(13.0)
+                            .color(Color32::WHITE),
+                    )
+                    .fill(if can_import {
+                        tokens.accent
+                    } else {
+                        tokens.muted
+                    })
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(16))
+                    .min_size(vec2(140.0, 32.0));
+                    if ui.add_enabled(can_import, import_btn).clicked() {
+                        state.busy = true;
+                        state.status = None;
+                        state.error = None;
+                        let input = vietcal_client::TimetableImportInput {
+                            content: state.content.clone(),
+                            default_term_start: default_start
+                                .map(|d| d.format("%Y-%m-%d").to_string()),
+                            default_term_end: default_end.map(|d| d.format("%Y-%m-%d").to_string()),
+                            timezone: Some("Asia/Ho_Chi_Minh".to_string()),
+                            dry_run: Some(false),
+                        };
+                        source.import_timetable(&state.calendar_id, input, ctx);
+                    }
+                    ui.add_space(6.0);
+                    if ui.button("Đóng").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+
+    if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SubscriptionDialogState {
+    pub open: bool,
+    pub name: String,
+    pub url: String,
+    pub color: String,
+    pub status: Option<String>,
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl Default for SubscriptionDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            name: String::new(),
+            url: String::new(),
+            color: "#2b6cb0".to_string(),
+            status: None,
+            error: None,
+            busy: false,
+        }
+    }
+}
+
+impl SubscriptionDialogState {
+    pub fn open_fresh(&mut self) {
+        self.open = true;
+        self.status = None;
+        self.error = None;
+        self.busy = false;
+    }
+}
+
+pub fn show_subscription_dialog(
+    ctx: &egui::Context,
+    tokens: &ThemeTokens,
+    source: &mut dyn CalendarSource,
+    state: &mut SubscriptionDialogState,
+) {
+    if !state.open {
+        return;
+    }
+
+    if let Some(res) = source.take_subscription_feedback() {
+        state.busy = false;
+        match res {
+            Ok(msg) => {
+                state.status = Some(msg);
+                state.error = None;
+                state.name.clear();
+                state.url.clear();
+            }
+            Err(err) => {
+                state.error = Some(err);
+            }
+        }
+    }
+
+    let subs: Vec<vietcal_client::CalendarSubscription> = source.subscriptions().to_vec();
+    let mut refresh_id: Option<String> = None;
+    let mut delete_id: Option<String> = None;
+    let mut close = false;
+
+    egui::Window::new("Đăng ký lịch (.ics)")
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .frame(
+            Frame::new()
+                .fill(tokens.surface)
+                .stroke(Stroke::new(1.0, tokens.line))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(18)),
+        )
+        .show(ctx, |ui| {
+            ui.set_width(480.0);
+
+            ui.label(
+                RichText::new("Thêm đăng ký lịch chỉ đọc từ đường dẫn .ics (HTTP/HTTPS)")
+                    .size(13.0)
+                    .color(tokens.ink),
+            );
+            ui.add_space(6.0);
+
+            ui.label(RichText::new("Tên lịch").size(12.0).color(tokens.muted));
+            let name_resp = ui.add(
+                egui::TextEdit::singleline(&mut state.name)
+                    .hint_text("Ví dụ: Lịch thi học kỳ")
+                    .desired_width(450.0),
+            );
+            name_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tên lịch đăng ký")
+            });
+
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Đường dẫn feed .ics")
+                    .size(12.0)
+                    .color(tokens.muted),
+            );
+            let url_resp = ui.add(
+                egui::TextEdit::singleline(&mut state.url)
+                    .hint_text("https://example.edu.vn/schedule.ics")
+                    .desired_width(450.0),
+            );
+            url_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Đường dẫn feed .ics")
+            });
+
+            ui.add_space(8.0);
+            let can_sub =
+                !state.busy && !state.name.trim().is_empty() && !state.url.trim().is_empty();
+            if ui
+                .add_enabled(
+                    can_sub,
+                    egui::Button::new(
+                        RichText::new("Đăng ký lịch")
+                            .size(13.0)
+                            .color(Color32::WHITE),
+                    )
+                    .fill(if can_sub { tokens.accent } else { tokens.muted })
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(16))
+                    .min_size(vec2(120.0, 30.0)),
+                )
+                .clicked()
+            {
+                match vietcal_core::meeting::validate_meeting_url(&state.url) {
+                    Ok(valid_url) => {
+                        state.busy = true;
+                        state.status = None;
+                        state.error = None;
+                        source.create_subscription(
+                            vietcal_client::CalendarSubscriptionInput {
+                                name: state.name.trim().to_string(),
+                                url: valid_url,
+                                color: Some(state.color.clone()),
+                                refresh_interval_minutes: Some(60),
+                            },
+                            ctx,
+                        );
+                    }
+                    Err(_) => {
+                        state.error = Some(
+                            "Đường dẫn feed phải bắt đầu bằng http:// hoặc https://.".to_string(),
+                        );
+                    }
+                }
+            }
+
+            if let Some(st) = &state.status {
+                ui.add_space(6.0);
+                ui.label(RichText::new(st).size(12.5).color(tokens.accent));
+            }
+            if let Some(err) = &state.error {
+                ui.add_space(6.0);
+                ui.label(RichText::new(err).size(12.5).color(tokens.now));
+            }
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("Lịch đã đăng ký ({})", subs.len()))
+                    .size(13.0)
+                    .color(tokens.ink),
+            );
+            ui.add_space(4.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("subs_list_scroll")
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    if subs.is_empty() {
+                        ui.label(
+                            RichText::new("Chưa có lịch đăng ký nào.")
+                                .size(12.0)
+                                .color(tokens.muted),
+                        );
+                    }
+                    for sub in &subs {
+                        Frame::new()
+                            .fill(tokens.field)
+                            .stroke(Stroke::new(
+                                1.0,
+                                if sub.last_status == "error" {
+                                    tokens.now
+                                } else {
+                                    tokens.line
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(10, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(450.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{} (chỉ đọc)", sub.name))
+                                            .size(13.0)
+                                            .color(tokens.ink),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Hủy").clicked() {
+                                                delete_id = Some(sub.calendar_id.clone());
+                                            }
+                                            if ui.small_button("Làm mới").clicked() {
+                                                refresh_id = Some(sub.calendar_id.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.label(RichText::new(&sub.url).size(11.0).color(tokens.muted));
+                                if sub.last_status == "error" {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Lỗi làm mới (giữ bản cũ): {}",
+                                            sub.last_error.as_deref().unwrap_or("Không rõ lỗi")
+                                        ))
+                                        .size(11.5)
+                                        .color(tokens.now),
+                                    );
+                                } else {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "Trạng thái: Đã đồng bộ · tự làm mới mỗi {} phút",
+                                            sub.refresh_interval_minutes
+                                        ))
+                                        .size(11.5)
+                                        .color(tokens.accent),
+                                    );
+                                }
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Đóng").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        });
+
+    if let Some(id) = refresh_id {
+        state.busy = true;
+        source.refresh_subscription(&id, ctx);
+    }
+    if let Some(id) = delete_id {
+        state.busy = true;
+        source.delete_subscription(&id, ctx);
+    }
+    if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        state.open = false;
+    }
+}

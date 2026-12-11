@@ -11,6 +11,7 @@ mod routes;
 mod schedules;
 #[cfg(test)]
 mod sso_tests;
+mod subscriptions;
 
 use sqlx::postgres::PgPoolOptions;
 use std::env;
@@ -35,12 +36,13 @@ async fn main() -> anyhow::Result<()> {
     eprintln!("Listening on {}", listener.local_addr()?);
     let (stop, stopping) = watch::channel(());
     let mailer = tokio::spawn(mail.run(pool.clone(), stopping.clone()));
-    let alarms = tokio::spawn(alarms::run(pool.clone(), stopping));
+    let alarms = tokio::spawn(alarms::run(pool.clone(), stopping.clone()));
+    let subs = tokio::spawn(subscriptions::run(pool.clone(), stopping));
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await;
     let _ = stop.send(());
-    let _ = tokio::join!(mailer, alarms);
+    let _ = tokio::join!(mailer, alarms, subs);
     pool.close().await;
     Ok(result?)
 }

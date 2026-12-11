@@ -381,6 +381,7 @@ async fn canchi_short_month_and_birthdays_overlay() {
             )),
             description: None,
             location: None,
+            meeting_url: None,
         })
         .await
         .unwrap();

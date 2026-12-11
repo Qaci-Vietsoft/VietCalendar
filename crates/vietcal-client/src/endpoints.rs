@@ -214,4 +214,37 @@ impl Client {
         Self::send(request.json(input)).await?;
         Ok(())
     }
+
+    pub async fn subscriptions(&self) -> Result<Vec<CalendarSubscription>, Error> {
+        let request = self.request(Method::GET, &["subscriptions"]);
+        Self::json(request).await
+    }
+
+    pub async fn create_subscription(
+        &self,
+        input: &CalendarSubscriptionInput,
+    ) -> Result<CalendarSubscription, Error> {
+        let request = self.request(Method::POST, &["subscriptions"]);
+        Self::json(request.json(input)).await
+    }
+
+    pub async fn refresh_subscription(&self, id: &str) -> Result<CalendarSubscription, Error> {
+        let request = self.request(Method::POST, &["subscriptions", id, "refresh"]);
+        Self::json(request).await
+    }
+
+    pub async fn delete_subscription(&self, id: &str) -> Result<(), Error> {
+        let request = self.request(Method::DELETE, &["subscriptions", id]);
+        Self::send(request).await?;
+        Ok(())
+    }
+
+    pub async fn import_timetable(
+        &self,
+        calendar_id: &str,
+        input: &TimetableImportInput,
+    ) -> Result<TimetableImportResult, Error> {
+        let request = self.request(Method::POST, &["calendars", calendar_id, "timetable"]);
+        Self::json(request.json(input)).await
+    }
 }
