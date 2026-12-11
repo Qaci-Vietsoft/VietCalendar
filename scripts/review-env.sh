@@ -165,7 +165,7 @@ cmd_build() {
   local pr
   for pr in "${prs[@]}"; do
     echo "==> Fetching PR #${pr}..."
-    git fetch origin "pull/${pr}/head:refs/remotes/origin/pr/${pr}"
+    git fetch origin "+pull/${pr}/head:refs/remotes/origin/pr/${pr}"
 
     echo "==> Merging PR #${pr} into '${REVIEW_BRANCH}'..."
     if ! git merge --no-edit --no-ff "refs/remotes/origin/pr/${pr}" -m "Merge PR #${pr} into ${REVIEW_BRANCH}"; then
