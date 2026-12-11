@@ -262,7 +262,14 @@ pub fn show_time_grid(
                 );
                 let resp = ui.interact(
                     chip_rect,
-                    ui.scope_id().with(("allday", &occ.instance_key, i)),
+                    ui.scope_id().with((
+                        "allday",
+                        &occ.calendar_id,
+                        &occ.event_id,
+                        &occ.instance_key,
+                        days[i],
+                        row,
+                    )),
                     egui::Sense::click(),
                 );
                 resp.widget_info(|| {
@@ -426,7 +433,13 @@ pub fn show_time_grid(
 
                 let resp = ui.interact(
                     chip_rect,
-                    ui.scope_id().with(&pe.occ.instance_key),
+                    ui.scope_id().with((
+                        "timed",
+                        &pe.occ.calendar_id,
+                        &pe.occ.event_id,
+                        &pe.occ.instance_key,
+                        day,
+                    )),
                     egui::Sense::click_and_drag(),
                 );
                 resp.widget_info(|| {
@@ -531,8 +544,14 @@ pub fn show_time_grid(
                     );
                     let resp = ui.interact(
                         chip_rect,
-                        ui.scope_id()
-                            .with(("ov_ev", &ov.person.id, &pe.occ.instance_key, day)),
+                        ui.scope_id().with((
+                            "ov_ev",
+                            &ov.person.id,
+                            &pe.occ.calendar_id,
+                            &pe.occ.event_id,
+                            &pe.occ.instance_key,
+                            day,
+                        )),
                         egui::Sense::click(),
                     );
                     resp.widget_info(|| {

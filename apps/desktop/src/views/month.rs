@@ -213,8 +213,14 @@ pub fn show_month_view(
             }
             let item_resp = ui.interact(
                 item_rect,
-                ui.scope_id()
-                    .with(("month_occ", day, &occ.instance_key, slot)),
+                ui.scope_id().with((
+                    "month_occ",
+                    day,
+                    &occ.calendar_id,
+                    &occ.event_id,
+                    &occ.instance_key,
+                    slot,
+                )),
                 egui::Sense::click(),
             );
             if item_resp.clicked() {
