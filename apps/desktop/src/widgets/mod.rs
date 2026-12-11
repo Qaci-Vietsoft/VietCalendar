@@ -928,7 +928,7 @@ pub fn show_sidebar(
             // Search dropdown for Tìm người
             let pq = state.people_query.trim().to_string();
             if !pq.is_empty() {
-                let matches: Vec<&User> = state
+                let mut matches: Vec<&User> = state
                     .directory_people
                     .iter()
                     .filter(|u| {
@@ -936,8 +936,12 @@ pub fn show_sidebar(
                             && !state.followed_people.iter().any(|f| f.id == u.id)
                             && matches_vi(&pq, &[&u.name, &u.email])
                     })
-                    .take(6)
                     .collect();
+                matches.sort_by(|a, b| {
+                    crate::people::compare_vietnamese_name(&a.name, &b.name)
+                        .then_with(|| a.id.cmp(&b.id))
+                });
+                matches.truncate(6);
                 if !matches.is_empty() {
                     ui.add_space(4.0);
                     Frame::new()

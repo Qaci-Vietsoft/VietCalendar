@@ -157,10 +157,36 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
             q!(db, "UPDATE app_user SET settings=$2 WHERE id=$1", uid, input);
             Ok(input.clone())
         }
-        "/directory/people" => Ok(json!(q!(db, format!(r#"SELECT {USER} FROM app_user WHERE org_id=$1 AND
-            (strpos(lower(name),lower($2))>0 OR strpos(lower(email),lower($2))>0 OR EXISTS(SELECT FROM department d
-            WHERE d.id=department_id AND strpos(lower(d.name),lower($2))>0)) ORDER BY name,id"#), org, search)
-            .rows.into_iter().map(|r| clean(r, &["departmentId"])).collect::<Vec<_>>())),
+        "/directory/people" => {
+            let mut rows = q!(
+                db,
+                r#"SELECT u.id,u.name,u.email,u.department_id AS "departmentId",
+                CASE WHEN u.admin THEN 'admin' ELSE 'member' END AS "orgRole",
+                COALESCE(d.name, '') AS "_deptName"
+                FROM app_user u
+                LEFT JOIN department d ON d.id=u.department_id
+                WHERE u.org_id=$1"#,
+                org
+            )
+            .rows
+            .into_iter()
+            .filter(|r| {
+                vietcal_core::vietnamese::matches_vi(
+                    search,
+                    &[text(&r["name"]), text(&r["email"]), text(&r["_deptName"])],
+                )
+            })
+            .map(|r| clean(strip(r, &["_deptName"]), &["departmentId"]))
+            .collect::<Vec<_>>();
+            rows.sort_by(|a, b| {
+                vietcal_core::vietnamese::compare_vietnamese_name(
+                    text(&a["name"]),
+                    text(&b["name"]),
+                )
+                .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
+            });
+            Ok(json!(rows))
+        }
         "/directory/groups" => Ok(json!(q!(db, r#"SELECT g.id,g.name,ARRAY(SELECT u.id FROM group_member m JOIN app_user u ON u.id=m.user_id
             WHERE m.group_id=g.id AND u.org_id=g.org_id ORDER BY u.id) AS "memberIds" FROM org_group g
             WHERE g.org_id=$1 AND strpos(lower(g.name),lower($2))>0 ORDER BY g.name,g.id"#, org, search).rows)),
@@ -349,22 +375,35 @@ async fn contacts(
     search: &str,
 ) -> Result<Value> {
     match m {
-        "GET" => Ok(json!(
-            q!(
+        "GET" => {
+            let mut rows = q!(
                 db,
-                format!(
-                    "SELECT {CONTACT_FIELDS} FROM contact WHERE owner_id=$1 AND (strpos(lower(name),lower($2))>0 OR strpos(email,lower($2))>0) ORDER BY name,email"
-                ),
-                user,
-                search
+                format!("SELECT {CONTACT_FIELDS} FROM contact WHERE owner_id=$1"),
+                user
             )
             .rows
             .into_iter()
+            .filter(|r| {
+                vietcal_core::vietnamese::matches_vi(search, &[text(&r["name"]), text(&r["email"])])
+            })
             .map(|r| clean(r, &CONTACT_OPTIONAL))
-            .collect::<Vec<_>>()
-        )),
+            .collect::<Vec<_>>();
+            rows.sort_by(|a, b| {
+                vietcal_core::vietnamese::compare_vietnamese_name(
+                    text(&a["name"]),
+                    text(&b["name"]),
+                )
+                .then_with(|| text(&a["email"]).cmp(text(&b["email"])))
+            });
+            Ok(json!(rows))
+        }
         "DELETE" => changed(
-            q!(db, "DELETE FROM contact WHERE id=$1 AND owner_id=$2", id, user),
+            q!(
+                db,
+                "DELETE FROM contact WHERE id=$1 AND owner_id=$2",
+                id,
+                user
+            ),
             "Contact unavailable",
         ),
         _ => {
@@ -518,6 +557,12 @@ async fn almanac(db: &mut Db, query: &Value, settings: &Value) -> Result<Value> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        db,
+        http::{ApiState, router},
+    };
+    use tokio::net::TcpListener;
+    use vietcal_client::{Client, ContactInput, Register};
 
     #[test]
     fn parse_contact_birthday_validates_solar_and_lunar() {
@@ -591,5 +636,179 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn contacts_and_directory_sort_vietnamese_names_and_search_accent_insensitive() {
+        let Ok(database) = std::env::var("VIETCAL_TEST_DATABASE_URL") else {
+            return;
+        };
+        let pool = sqlx::PgPool::connect(&database).await.unwrap();
+        db::migrate(&pool, false).await.unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api_url = format!("http://{}", listener.local_addr().unwrap());
+        let state = ApiState {
+            pool: pool.clone(),
+            feco: None,
+            local_auth: true,
+            secure: false,
+        };
+        let app = router(state).unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let marker = &db::token()[..16];
+        let org_id = format!("test-org-{marker}");
+        sqlx::query("INSERT INTO organization(id,name) VALUES($1,$2)")
+            .bind(&org_id)
+            .bind(format!("Test Org {marker}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let client = Client::new(&api_url).unwrap();
+        let owner_email = format!("owner-{marker}@example.com");
+        let auth = client
+            .register(&Register {
+                email: owner_email.clone(),
+                password: "password123".into(),
+                name: "Vũ An".into(),
+            })
+            .await
+            .unwrap();
+        let authed = client.with_session(auth.access_token);
+
+        // Move owner and extra users into an isolated org so directory results are deterministic
+        sqlx::query("UPDATE app_user SET org_id=$1 WHERE id=$2")
+            .bind(&org_id)
+            .bind(&auth.user.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let test_people = [
+            ("Nguyễn Minh Bình", format!("binh-{marker}@example.com")),
+            ("Phạm Thành Đạt", format!("dat-{marker}@example.com")),
+            ("Trần Văn An", format!("an-{marker}@example.com")),
+            ("Lê Quốc Dũng", format!("dung-{marker}@example.com")),
+            ("Vũ Ân", format!("an2-{marker}@example.com")),
+        ];
+
+        for (name, email) in &test_people {
+            authed
+                .create_contact(&ContactInput {
+                    name: (*name).into(),
+                    email: email.clone(),
+                    birthday_month: None,
+                    birthday_day: None,
+                    birthday_year: None,
+                    birthday_calendar: None,
+                    birthday_leap_month: None,
+                })
+                .await
+                .unwrap();
+
+            sqlx::query(
+                "INSERT INTO app_user(org_id,email,password_hash,name) VALUES($1,$2,'x',$3)",
+            )
+            .bind(&org_id)
+            .bind(email)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // Also add Vũ An as a contact
+        authed
+            .create_contact(&ContactInput {
+                name: "Vũ An".into(),
+                email: format!("vuan-{marker}@example.com"),
+                birthday_month: None,
+                birthday_day: None,
+                birthday_year: None,
+                birthday_calendar: None,
+                birthday_leap_month: None,
+            })
+            .await
+            .unwrap();
+
+        let expected = vec![
+            "Trần Văn An",
+            "Vũ An",
+            "Vũ Ân",
+            "Nguyễn Minh Bình",
+            "Lê Quốc Dũng",
+            "Phạm Thành Đạt",
+        ];
+
+        let contacts = authed.contacts(None).await.unwrap();
+        let contact_names: Vec<&str> = contacts.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(contact_names, expected);
+
+        let directory = authed.people(None).await.unwrap();
+        let dir_names: Vec<&str> = directory.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(dir_names, expected);
+
+        // Accent-insensitive search: "dat" -> "Phạm Thành Đạt"
+        let dat_contacts = authed.contacts(Some("dat")).await.unwrap();
+        assert_eq!(
+            dat_contacts
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Phạm Thành Đạt"]
+        );
+
+        let dat_dir = authed.people(Some("dat")).await.unwrap();
+        assert_eq!(
+            dat_dir.iter().map(|u| u.name.as_str()).collect::<Vec<_>>(),
+            vec!["Phạm Thành Đạt"]
+        );
+
+        // Accent-insensitive search: "Vu An" -> matches Vũ An and Vũ Ân in Vietnamese order
+        let an_contacts = authed.contacts(Some("Vu An")).await.unwrap();
+        assert_eq!(
+            an_contacts
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Vũ An", "Vũ Ân"]
+        );
+
+        // Cleanup
+        sqlx::query(
+            "DELETE FROM session WHERE user_id IN (SELECT id FROM app_user WHERE org_id=$1)",
+        )
+        .bind(&org_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "DELETE FROM contact WHERE owner_id IN (SELECT id FROM app_user WHERE org_id=$1)",
+        )
+        .bind(&org_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "DELETE FROM calendar WHERE owner_id IN (SELECT id FROM app_user WHERE org_id=$1)",
+        )
+        .bind(&org_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM app_user WHERE org_id=$1")
+            .bind(&org_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM organization WHERE id=$1")
+            .bind(&org_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        server.abort();
     }
 }

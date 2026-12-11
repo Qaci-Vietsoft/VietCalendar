@@ -1324,6 +1324,7 @@ impl eframe::App for VietCalendarApp {
             if people_query_changed {
                 self.people_debounce_until =
                     Some(std::time::Instant::now() + std::time::Duration::from_millis(180));
+                ctx.request_repaint_after(std::time::Duration::from_millis(190));
             }
             if people_changed {
                 save_followed_people(&own_user_id, &self.followed_people);

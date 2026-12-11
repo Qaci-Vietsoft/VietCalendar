@@ -7,6 +7,7 @@ pub mod quick_create;
 pub mod rrule;
 pub mod time;
 pub mod value;
+pub mod vietnamese;
 
 #[cfg(test)]
 mod fixtures;

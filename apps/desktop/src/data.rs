@@ -1078,7 +1078,15 @@ impl CalendarSource for VietCalClientSource {
                     }
                 }
                 ClientMsg::Directory(res) => {
-                    if let Ok(snap) = *res {
+                    if let Ok(mut snap) = *res {
+                        snap.people.sort_by(|a, b| {
+                            vietcal_core::vietnamese::compare_vietnamese_name(&a.name, &b.name)
+                                .then_with(|| a.id.cmp(&b.id))
+                        });
+                        snap.contacts.sort_by(|a, b| {
+                            vietcal_core::vietnamese::compare_vietnamese_name(&a.name, &b.name)
+                                .then_with(|| a.email.cmp(&b.email))
+                        });
                         self.people = snap.people;
                         self.groups = snap.groups;
                         self.departments = snap.departments;
@@ -1087,7 +1095,11 @@ impl CalendarSource for VietCalClientSource {
                     }
                 }
                 ClientMsg::SearchedPeople(res) => {
-                    if let Ok(list) = res {
+                    if let Ok(mut list) = res {
+                        list.sort_by(|a, b| {
+                            vietcal_core::vietnamese::compare_vietnamese_name(&a.name, &b.name)
+                                .then_with(|| a.id.cmp(&b.id))
+                        });
                         self.searched_people = Some(list);
                     }
                 }
@@ -1998,7 +2010,7 @@ impl InMemoryFixtureSource {
             demo.description = Some("Trình diễn tính năng của sprint 24.".into());
         }
 
-        let people = vec![
+        let mut people = vec![
             User {
                 id: "u-ha".into(),
                 name: "Trần Thu Hà".into(),
@@ -2028,6 +2040,10 @@ impl InMemoryFixtureSource {
                 department_id: Some("dept-kt".into()),
             },
         ];
+        people.sort_by(|a, b| {
+            vietcal_core::vietnamese::compare_vietnamese_name(&a.name, &b.name)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         let groups = vec![Group {
             id: "grp-sp".into(),
             name: "Nhóm Sản phẩm".into(),
