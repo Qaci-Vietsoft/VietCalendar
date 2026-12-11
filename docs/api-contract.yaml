@@ -2254,6 +2254,11 @@ components:
           - outOfOffice
         busy:
           type: boolean
+        reminders:
+          type: array
+          description: Reminder settings for occurrences owned by the requesting user.
+          items:
+            $ref: '#/components/schemas/Reminder'
       additionalProperties: false
       required:
       - eventId

@@ -113,6 +113,51 @@ pub fn wipe_account_cache(base_dir: Option<&Path>, subject: &str) {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Account-local snapshots managed by the notification worker.
+pub(crate) struct ReminderStore {
+    conn: Connection,
+}
+
+impl ReminderStore {
+    pub fn open_for_subject(subject: &str) -> Result<Self, rusqlite::Error> {
+        let dir = account_cache_dir(None, subject);
+        let _ = std::fs::create_dir_all(&dir);
+        Self::new(Connection::open(dir.join("reminders.db"))?)
+    }
+
+    pub(crate) fn new(conn: Connection) -> Result<Self, rusqlite::Error> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS reminder_occurrences (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                json TEXT NOT NULL
+            )",
+        )?;
+        Ok(Self { conn })
+    }
+
+    pub fn replace(&self, items: &[ApiOccurrence]) -> Result<(), rusqlite::Error> {
+        let json = serde_json::to_string(items)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO reminder_occurrences (singleton, json) VALUES (1, ?1)",
+            [json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load(&self) -> Vec<ApiOccurrence> {
+        self.conn
+            .query_row(
+                "SELECT json FROM reminder_occurrences WHERE singleton = 1",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default()
+    }
+}
+
 pub struct OfflineStore {
     conn: Connection,
     db_path: PathBuf,

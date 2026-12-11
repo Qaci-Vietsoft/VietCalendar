@@ -149,7 +149,6 @@ pub struct VietCalendarApp {
     pub alarm_manager: AlarmManager,
     people_debounce_until: Option<std::time::Instant>,
     last_overlay_key: String,
-    is_live_mode: bool,
 
     // D4 offline history & deep links
     pub history_dialog: HistoryDialogState,
@@ -269,7 +268,6 @@ impl VietCalendarApp {
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
-            is_live_mode: false,
             history_dialog: HistoryDialogState::default(),
             pending_deep_link: None,
         }
@@ -354,7 +352,6 @@ impl VietCalendarApp {
             alarm_manager: AlarmManager::os_default(),
             people_debounce_until: None,
             last_overlay_key: String::new(),
-            is_live_mode: true,
             history_dialog: HistoryDialogState::default(),
             pending_deep_link: startup_deep_link(),
         }
@@ -777,6 +774,12 @@ impl VietCalendarApp {
                     self.followed_people = load_followed_people(&session.user.id);
                     self.last_overlay_key.clear();
                     if let Some(rt) = &self.rt {
+                        self.alarm_manager.start_live(
+                            rt.handle(),
+                            session.client.clone(),
+                            session.user.id.clone(),
+                            ctx.clone(),
+                        );
                         self.source = Box::new(VietCalClientSource::new(
                             session.client.clone(),
                             session.user.id.clone(),
@@ -785,6 +788,7 @@ impl VietCalendarApp {
                         ));
                     }
                     self.calendars = self.source.list_calendars();
+                    self.alarm_manager.update_calendars(&self.calendars);
                     eprintln!("[vietcalendar] auth=signed_in user={}", session.user.email);
                     eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
                     self.session = Some(session);
@@ -800,6 +804,7 @@ impl VietCalendarApp {
     }
 
     fn sign_out(&mut self) {
+        self.alarm_manager.stop_live();
         if let Some(session) = &self.session {
             wipe_account_cache(None, &session.user.id);
         }
@@ -1019,6 +1024,35 @@ fn user_initials(name: &str) -> String {
 }
 
 impl eframe::App for VietCalendarApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.is_signed_in() {
+            return;
+        }
+        // The scheduler runs independently of eframe; UI updates handle activation.
+        self.alarm_manager.update_enabled();
+        for click in self.alarm_manager.poll_clicks() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Some(occ) = self
+                .source
+                .all_occurrences()
+                .iter()
+                .find(|o| o.event_id == click.event_id && o.instance_key == click.instance_key)
+                .cloned()
+                .or_else(|| self.alarm_manager.find_occurrence(&click))
+            {
+                let target_date = match &occ.when {
+                    When::AllDay { start_date, .. } => *start_date,
+                    When::Timed { start, .. } => start.date(),
+                };
+                self.anchor_date = target_date;
+                self.mini_month_date = target_date;
+                let center = ctx.content_rect().center();
+                self.open_event_popover(occ, Rect::from_center_size(center, vec2(40.0, 24.0)), ctx);
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.fonts_configured {
@@ -1041,6 +1075,7 @@ impl eframe::App for VietCalendarApp {
 
         if self.source.poll() {
             self.calendars = self.source.list_calendars();
+            self.alarm_manager.update_calendars(&self.calendars);
             eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
             self.last_overlay_key.clear();
         }
@@ -1096,40 +1131,6 @@ impl eframe::App for VietCalendarApp {
             self.mini_month_date = target_date;
             let center = ctx.content_rect().center();
             self.open_event_popover(occ, Rect::from_center_size(center, vec2(40.0, 24.0)), &ctx);
-        }
-
-        // Local alarm scheduler & notification click-to-focus
-        if self.is_live_mode {
-            self.alarm_manager.check_and_fire(
-                self.source.all_occurrences(),
-                self.source.events_cache(),
-                Local::now().naive_local(),
-                Some(&ctx),
-            );
-        }
-        for click in self.alarm_manager.poll_clicks() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            if let Some(occ) = self
-                .source
-                .all_occurrences()
-                .iter()
-                .find(|o| o.event_id == click.event_id)
-                .cloned()
-            {
-                let target_date = match &occ.when {
-                    When::AllDay { start_date, .. } => *start_date,
-                    When::Timed { start, .. } => start.date(),
-                };
-                self.anchor_date = target_date;
-                self.mini_month_date = target_date;
-                let center = ctx.content_rect().center();
-                self.open_event_popover(
-                    occ,
-                    Rect::from_center_size(center, vec2(40.0, 24.0)),
-                    &ctx,
-                );
-            }
         }
 
         // Debounced directory search for Tìm người

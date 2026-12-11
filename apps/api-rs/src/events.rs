@@ -727,12 +727,18 @@ pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value
                 if busy_only {
                     if busy(e) { intervals.push((a.max(start),b.min(end))); }
                 } else if search.is_empty() || ["title","description","location"].iter().any(|k| fold_search(text(&e[k])).contains(&search)) {
-                    response_bytes += text(&e["title"]).len() + 512;
+                    let reminders = if !projected && cal["ownerId"] == user {
+                        e["reminders"].as_array()
+                    } else {
+                        None
+                    };
+                    response_bytes += text(&e["title"]).len() + 512
+                        + reminders.map_or(0, |items| items.len() * 96);
                     if response_bytes > 8 * 1024 * 1024 {
                         return Err(error(422, "Occurrence response limit exceeded"));
                     }
                     out.push((a, key.to_owned(), clean(json!({"answer":row["answer"],"eventId":row["id"],"instanceKey":key,
-                        "calendarId":id,"title":e["title"],"kind":e["kind"],"busy":e["busy"],"when":e["when"]}), &["answer"])));
+                        "calendarId":id,"title":e["title"],"kind":e["kind"],"busy":e["busy"],"when":e["when"],"reminders":reminders}), &["answer","reminders"])));
                 }
                 Ok(())
             }).await?;

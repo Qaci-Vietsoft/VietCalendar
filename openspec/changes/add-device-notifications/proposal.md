@@ -1,15 +1,14 @@
-# Change: Add native OS desktop notifications, production email reminders, and F-Eco notification integration
+# Change: Add native OS desktop notifications, production email reminders
 
 ## Why
 
-Currently VietCalendar only shows in-app notices while a window is open and sends email to local Mailpit without TLS or authentication. Wave 1 requires reliable device notifications (firing on time even when minimized or offline), real email reminders, and integration with F-Eco notifications.
+Currently VietCalendar only shows in-app notices while a window is open and sends email to local Mailpit without TLS or authentication. Wave 1 requires reliable device notifications (firing on time even when minimized or offline) and real email reminders.
 
 ## What Changes
 
 - Add native OS desktop notifications directly in the Rust `egui` client (`apps/desktop`), backed by a background `tokio` upcoming-alarm scheduler reading from the local SQLite cache so reminders fire on time even when offline or minimized.
 - Upgrade `apps/api-rs/src/mail.rs` to support production SMTP with STARTTLS/TLS, username/password authentication, configurable `SMTP_FROM`, exponential backoff, and bounded retries (fixing infinite retry on permanent SMTP errors).
-- Add a server-side notification dispatcher interface to forward eligible calendar alerts (invites, reminders) to F-Eco's notification channel when configured.
-- Add user notification preferences (desktop OS alert toggle, email reminder toggle, test notification button) in Settings.
+- Add user notification preferences (desktop OS alert toggle, test notification button, and per-event selection of the email channel) in Settings.
 
 ## Capabilities
 
@@ -18,8 +17,8 @@ Currently VietCalendar only shows in-app notices while a window is open and send
 ## Impact
 
 - `apps/desktop`: Rust native OS notification adapter, local `tokio` alarm scheduler reading from SQLite cache, click-to-focus event deep link.
-- `apps/api-rs`: `mail.rs` TLS/Auth SMTP transport & retry cap; `alarms.rs` F-Eco notification hook; settings schema in `docs/api-contract.yaml`.
-- `apps/desktop`: Settings notification controls and permission request prompt.
+- `apps/api-rs`: `mail.rs` TLS/Auth SMTP transport & retry cap; occurrence reminder metadata in `docs/api-contract.yaml`.
+- `apps/desktop`: Settings notification controls and native OS notification permissions.
 
 ## Traceability
 
@@ -30,4 +29,4 @@ Currently VietCalendar only shows in-app notices while a window is open and send
 
 ## Non-Goals
 
-No changes to stranger invitation approval and no bundled mail delivery infrastructure.
+F-Eco notification delivery, stranger invitation approval, and bundled mail delivery infrastructure are out of scope.

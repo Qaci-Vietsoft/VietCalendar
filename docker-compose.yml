@@ -40,6 +40,7 @@ services:
       # Base URL for invitation and reservation API links.
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       SEED_DEMO: ${SEED_DEMO:-1}
+      SMTP_SECURITY: plain
       SMTP_HOST: mailpit
       SMTP_PORT: '1025'
       FECO_ISSUER_URL: ${FECO_ISSUER_URL:-}

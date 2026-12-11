@@ -96,6 +96,12 @@ Mật khẩu chung cho cả 3 tài khoản demo: `VietCalendarDemo` (tự độn
 | Mailpit (xem email) | `http://localhost:8025`                              |
 | PostgreSQL          | `127.0.0.1:5432` (user/db: `vietcalendar`)           |
 
+### SMTP cho môi trường thật
+
+Cấu hình các biến môi trường cho tiến trình API. `SMTP_SECURITY=starttls` (mặc định, cổng 587) yêu cầu nâng cấp TLS trước khi đăng nhập. Chọn `SMTP_SECURITY=tls` để dùng TLS ngay khi kết nối (cổng 465). Đặt `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` và địa chỉ gửi đã được nhà cung cấp xác thực trong `SMTP_FROM`. Có thể đặt `SMTP_PORT` khi nhà cung cấp dùng cổng khác. Cấp mật khẩu qua cấu hình bí mật của môi trường chạy.
+
+Máy chủ thử lại lỗi tạm thời với thời gian chờ tăng dần, tối đa `SMTP_MAX_ATTEMPTS` lần (mặc định 6). Lỗi vĩnh viễn và thư hết số lần thử được giữ trong outbox cùng mã lỗi. Docker Compose cục bộ dùng `SMTP_SECURITY=plain` với Mailpit.
+
 ## Chạy trong F-Eco / F-Launcher
 
 Tích hợp VietCalendar vào hệ sinh thái F-Eco / F-Launcher nằm trong repo F-Eco tại thư mục `integrations/vietcalendar` (hiện ở nhánh `integrate/vietcalendar`) kèm hướng dẫn `THU-NGHIEM.md` riêng. Việc build VietCalendar từ đó cần **quyền đọc (read access)** tới repo private này (`XyzHuy/vietcalendar`).

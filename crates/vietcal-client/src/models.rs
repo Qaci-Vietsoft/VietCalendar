@@ -246,6 +246,8 @@ pub struct Occurrence {
     pub when: When,
     pub kind: EventKind,
     pub busy: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reminders: Vec<Reminder>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

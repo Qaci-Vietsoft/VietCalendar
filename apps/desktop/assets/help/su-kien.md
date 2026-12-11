@@ -48,3 +48,9 @@ Nếu không sửa được, ứng dụng báo **Bạn chỉ có quyền xem l�
 > Mẹo: khi tạo nhanh, bấm **Thêm tùy chọn** để mở đầy đủ cửa sổ sự kiện mà không mất nội dung đã gõ.
 
 Tiếp theo: [Mời khách và trả lời](/help/moi-khach)
+
+## Nhắc nhở sự kiện
+
+Trong trình sửa sự kiện, thêm **Nhắc nhở** và chọn thời gian báo trước. Chọn **Trong ứng dụng** để nhận thông báo của hệ điều hành hoặc **Email** để nhận thư từ máy chủ.
+
+Vào **Cài đặt** để bật **Thông báo máy tính** và bấm **Thử thông báo**. Nếu hệ điều hành hỏi, hãy cho phép gửi thông báo. Để VietCalendar tiếp tục chạy khi thu nhỏ cửa sổ. Khi mất mạng, ứng dụng vẫn báo các sự kiện đã đồng bộ. Bấm thông báo để mở đúng lần diễn ra của sự kiện.
