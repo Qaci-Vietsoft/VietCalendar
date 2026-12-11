@@ -1,0 +1,10 @@
+# Merge order for open PRs targeting `main` in the local `review` branch.
+# Lines starting with `#` and blank lines are ignored.
+# Any open PR targeting `main` not listed here is appended in ascending PR number order.
+10
+8
+5
+6
+7
+9
+11

@@ -17,3 +17,8 @@ Repo này làm theo quy trình ở `docs/quy-trinh/` (đọc `README.md` trong �
 - Sau khi PR merge: archive change và commit.
 - Dữ liệu người dùng ở lại trên máy; không thêm lời gọi AI đám mây nếu dữ liệu chưa qua Shield AI. Không đưa khóa bí mật vào repo.
 - Cuối phiên, nhắc người dùng ghi sheet Daily, Tracking change và Kiểm thử (tên change, bước, số việc xong trên tổng số, kết quả test từng scenario).
+
+## Quy ước commit và PR (Conventional Commits)
+- Mọi commit mới và tiêu đề PR dùng chuẩn [Conventional Commits](https://www.conventionalcommits.org/) bằng **tiếng Anh**: `feat(scope): ...`, `fix(...)`, `chore(...)`, `docs(...)`, `refactor(...)`, `test(...)`, `ci(...)` (xem chi tiết tại `CONTRIBUTING.md`).
+- Khi merge PR vào `main`, dùng **squash merge** với tiêu đề PR làm commit message.
+- Không viết lại lịch sử `main` đã có.
