@@ -11,7 +11,7 @@ mod tests;
 pub use accounts::ConnectStep;
 pub use events::{EventMutation, ReminderDue, Revision, almanac};
 pub use providers::{ConnectRequest, Secret};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -209,7 +209,8 @@ impl Store {
         std::fs::create_dir_all(&root).map_err(|_| StoreError::Storage)?;
         let mut db = Connection::open(root.join("local-accounts.db"))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
-        let tx = db.transaction()?;
+        // Reserve the write lock before reading the schema because another store may still write.
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("schema.sql"))?;
         accounts::migrate(&tx)?;
         tx.execute("INSERT OR IGNORE INTO account(id,provider,label,identity) VALUES (?1,'device','Thiết bị','device')", [DEVICE_ACCOUNT.to_string()])?;
