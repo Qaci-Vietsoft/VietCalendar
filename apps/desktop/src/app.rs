@@ -45,6 +45,9 @@ use std::sync::{Arc, mpsc};
 use tokio::runtime::Runtime;
 use vietcal_client::{Event as ApiEvent, EventInput, Scope, Timed as ApiTimed, When as ApiWhen};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthUiState {
     Fixture,
@@ -860,10 +863,13 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang kiểm tra phiên đăng nhập...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(
-                                        RichText::new(status)
-                                            .font(font_medium(ds::TEXT_SMALL))
-                                            .color(tokens.muted_fg),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(status)
+                                                .font(font_medium(ds::TEXT_SMALL))
+                                                .color(tokens.muted_fg),
+                                        )
+                                        .wrap(),
                                     );
                                 });
                                 return;
@@ -877,10 +883,13 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang xác thực...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(
-                                        RichText::new(status)
-                                            .font(font_medium(ds::TEXT_SMALL))
-                                            .color(tokens.muted_fg),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(status)
+                                                .font(font_medium(ds::TEXT_SMALL))
+                                                .color(tokens.muted_fg),
+                                        )
+                                        .wrap(),
                                     );
                                 });
                                 ui.add_space(8.0);
