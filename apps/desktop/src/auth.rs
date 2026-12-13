@@ -139,7 +139,11 @@ pub fn resolve_server_url_with(
     if is_feco_local_dev_server(feco_server_url) {
         return "http://127.0.0.1:3191".to_string();
     }
-    "http://127.0.0.1:3000".to_string()
+    option_env!("VIETCALENDAR_SERVER_URL")
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or("http://127.0.0.1:3000")
+        .to_string()
 }
 
 fn is_feco_local_dev_server(feco_server_url: Option<&str>) -> bool {

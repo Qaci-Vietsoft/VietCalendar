@@ -21,7 +21,9 @@ use vietcal_core::{holidays, lunar, time};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let mail = mail::Mailer::from_env()?;
+    let mail = (env::var("SMTP_DISABLED").as_deref() != Ok("1"))
+        .then(mail::Mailer::from_env)
+        .transpose()?;
     let database = env::var("DATABASE_URL").unwrap_or_else(|_| {
         "postgresql://vietcalendar:vietcalendar@127.0.0.1:5432/vietcalendar".into()
     });
@@ -36,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     eprintln!("Listening on {}", listener.local_addr()?);
     let (stop, stopping) = watch::channel(());
-    let mailer = tokio::spawn(mail.run(pool.clone(), stopping.clone()));
+    let mailer = mail.map(|mail| tokio::spawn(mail.run(pool.clone(), stopping.clone())));
     let alarms = tokio::spawn(alarms::run(pool.clone(), stopping.clone()));
     let subs = tokio::spawn(subscriptions::run(pool.clone(), stopping.clone()));
     let holidays = tokio::spawn(holiday_source::run(stopping));
@@ -44,7 +46,16 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown())
         .await;
     let _ = stop.send(());
-    let _ = tokio::join!(mailer, alarms, subs, holidays);
+    let _ = tokio::join!(
+        async {
+            if let Some(mailer) = mailer {
+                let _ = mailer.await;
+            }
+        },
+        alarms,
+        subs,
+        holidays
+    );
     pool.close().await;
     Ok(result?)
 }

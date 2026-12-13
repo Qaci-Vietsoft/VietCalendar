@@ -90,6 +90,17 @@ impl Config {
         mut form: Vec<(&str, &str)>,
     ) -> Result<Token, StoreError> {
         form.push(("client_id", &self.client_id));
+        let google_secret = (self.provider == Provider::Google)
+            .then(|| {
+                configured(
+                    "VIETCAL_GOOGLE_CLIENT_SECRET",
+                    option_env!("VIETCAL_GOOGLE_CLIENT_SECRET"),
+                )
+            })
+            .and_then(Result::ok);
+        if let Some(secret) = &google_secret {
+            form.push(("client_secret", secret));
+        }
         if self.provider == Provider::Microsoft {
             form.push(("scope", self.scope));
         }

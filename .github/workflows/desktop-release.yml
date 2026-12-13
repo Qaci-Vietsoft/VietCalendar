@@ -1,0 +1,104 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-release.yml'
+      - 'apps/desktop/scripts/installer.iss'
+      - 'apps/desktop/scripts/Info.plist'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x64
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: ubuntu-22.04
+            platform: linux-x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.95'
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95 --profile minimal
+      - name: Build desktop
+        run: cargo build --locked --release -p vietcalendar-desktop
+        env:
+          VIETCAL_GOOGLE_CLIENT_ID: ${{ github.ref_type == 'tag' && secrets.VIETCAL_GOOGLE_CLIENT_ID || '' }}
+          VIETCAL_GOOGLE_CLIENT_SECRET: ${{ github.ref_type == 'tag' && secrets.VIETCAL_GOOGLE_CLIENT_SECRET || '' }}
+          VIETCAL_MS_CLIENT_ID: ${{ github.ref_type == 'tag' && secrets.VIETCAL_MS_CLIENT_ID || '' }}
+          VIETCALENDAR_SERVER_URL: ${{ github.ref_type == 'tag' && vars.VIETCALENDAR_SERVER_URL || '' }}
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid -p vietcalendar-desktop).Split('@')[-1]
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyVersion=$version" apps/desktop/scripts/installer.iss
+          exit $LASTEXITCODE
+      - name: Build macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          app="stage/VietCalendar.app/Contents"
+          mkdir -p "$app/MacOS" "$app/Resources" dist
+          install -m 755 target/release/vietcalendar-desktop "$app/MacOS/"
+          cp apps/desktop/scripts/Info.plist "$app/"
+          version="$(cargo pkgid -p vietcalendar-desktop)"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${version##*@}" "$app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${version##*@}" "$app/Info.plist"
+          cp apps/desktop/LICENSE apps/desktop/assets/fonts/OFL-be-vietnam-pro.txt "$app/Resources/"
+          codesign --force --sign - stage/VietCalendar.app
+          ln -s /Applications stage/Applications
+          hdiutil create -volname VietCalendar -srcfolder stage -format UDZO dist/VietCalendar-macos-arm64.dmg
+      - name: Build Linux package
+        if: runner.os == 'Linux'
+        run: |
+          version="$(cargo pkgid -p vietcalendar-desktop)"
+          mkdir -p stage/DEBIAN stage/usr/bin stage/usr/share/doc/vietcalendar dist
+          install -m 755 target/release/vietcalendar-desktop stage/usr/bin/
+          cp apps/desktop/LICENSE apps/desktop/assets/fonts/OFL-be-vietnam-pro.txt stage/usr/share/doc/vietcalendar/
+          {
+            echo 'Package: vietcalendar'
+            echo "Version: ${version##*@}"
+            echo 'Architecture: amd64'
+            echo 'Maintainer: Qaci Vietsoft'
+            echo 'Depends: libc6, libgcc-s1, libxkbcommon0, libx11-6, libxcursor1, libxi6, libxrandr2, libgl1, libwayland-client0'
+            echo 'Description: VietCalendar desktop calendar'
+          } > stage/DEBIAN/control
+          dpkg-deb --root-owner-group --build stage dist/VietCalendar-linux-x64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
+          fi
