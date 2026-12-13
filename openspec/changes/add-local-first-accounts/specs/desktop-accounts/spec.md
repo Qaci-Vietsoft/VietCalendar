@@ -28,27 +28,72 @@ The device calendar SHALL support lunar dates, reminders, ICS file and timetable
 - **WHEN** a user imports a timetable and an ICS event with a reminder
 - **THEN** the entries appear alongside lunar dates and the reminder fires locally with device notifications enabled.
 
-### Requirement: Account management
+### Requirement: Calendar list and filter
 **Đợt:** MVP
 
-The desktop SHALL expose Add account and Account settings under File and group calendars by account in the sidebar.
+The desktop SHALL show a sidebar with "Lịch của tôi" (the device calendar and added calendars) and "Lịch người khác", each row a colour marker and a checkbox that shows or hides that calendar on the grid, and SHALL keep management actions out of the row until it is hovered.
 
-#### Scenario: Remove one account
+#### Scenario: Filter the grid
 
-- **GIVEN** two linked accounts and a device group
-- **WHEN** the user removes one linked account
-- **THEN** the desktop removes that account's credentials and cached calendars and retains the other groups and their events.
+- **GIVEN** the device calendar and two added calendars
+- **WHEN** the user clears one checkbox
+- **THEN** that calendar's events leave the grid and the others keep their colours.
+
+#### Scenario: Toggle a group
+
+- **GIVEN** several calendars in a group
+- **WHEN** the user toggles the group
+- **THEN** all calendars in that group are shown or hidden together.
+
+### Requirement: Add a calendar
+**Đợt:** MVP
+
+The desktop SHALL provide one add button that offers Google, Apple iCloud, Outlook and Khác and SHALL complete each in a single connect step.
+
+#### Scenario: Remove one calendar
+
+- **GIVEN** the device calendar and two added calendars
+- **WHEN** the user chooses Gỡ in a calendar's hover menu and confirms
+- **THEN** that calendar's credentials and cached events are removed and the other calendars keep their events.
+
+#### Scenario: Failed connection
+
+- **GIVEN** an invalid address or credentials
+- **WHEN** the user submits the connect step
+- **THEN** the dialog stays open with a plain-language error and nothing is added.
+
+### Requirement: Other people's calendars
+**Đợt:** MVP
+
+The desktop SHALL list under "Lịch người khác" the calendars of people who shared with the user and, when signed in to F-Eco, organization members, and SHALL let the user add them with a checkbox row.
+
+#### Scenario: Not signed in
+
+- **GIVEN** no F-Eco sign-in
+- **WHEN** the user opens the add control of that section
+- **THEN** the desktop explains that finding people in the organization needs F-Eco and does not block the device calendar.
+
+### Requirement: Optional F-Eco sign-in
+**Đợt:** MVP
+
+The desktop SHALL offer F-Eco sign-in as one unobtrusive entry that explains it connects VietMail, VietMeet and the organization, and SHALL NOT present an account-management page.
+
+#### Scenario: Sign in later
+
+- **GIVEN** a user working with the device calendar
+- **WHEN** the user signs in to F-Eco
+- **THEN** organization people, invitations, sharing and rooms become available and the device calendar is unchanged.
 
 ### Requirement: Collaboration access
 **Đợt:** MVP
 
-The desktop SHALL enable server collaboration only for the selected authenticated server account with the relevant permission.
+The desktop SHALL enable server collaboration only for a signed-in F-Eco user with the relevant permission.
 
-#### Scenario: Switch context
+#### Scenario: Signed out
 
-- **GIVEN** a device calendar and an authorized F-Eco calendar
-- **WHEN** the user switches from device to F-Eco
-- **THEN** invitations, sharing, directory, rooms and booking pages become available according to permissions.
+- **GIVEN** no F-Eco sign-in
+- **WHEN** the user creates an event
+- **THEN** invitations, rooms and booking pages are not offered and the event saves to the device calendar.
 
 ### Requirement: Google secret iCal
 **Đợt:** MVP

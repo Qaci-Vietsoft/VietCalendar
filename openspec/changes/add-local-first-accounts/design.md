@@ -42,6 +42,18 @@ Serialize concurrent refreshes for each source. Transient failures retry with ba
 honor Retry-After. Removing a linked account removes its credentials and cached calendars.
 Keychain failures affect only the linked source.
 
+## Interface
+
+Mockups live in `docs/mockups/accounts/` (index, empty, add, google, person, menu, feco).
+
+- The header shows the storage badge (Lưu trên thiết bị). There is no File-menu account page and no settings or sync dashboard.
+- Sidebar, top to bottom: **Tạo sự kiện**; **Lịch của tôi** with a + button; **Lịch người khác** with a + button; the F-Eco entry pinned to the bottom. Each calendar row is a colour dot checkbox and a name. A … button appears on hover and opens a menu with colour, rename, refresh (one-way sync) and remove.
+- A checkbox shows or hides that calendar on the grid; clicking a group title toggles the whole group. Events keep their calendar colour.
+- The + of Lịch của tôi opens a chooser (Google, Apple iCloud, Outlook, Khác) followed by one connect step: a secret iCal address, Apple ID with app-specific password, a published .ics address, or an .ics/CalDAV address. A failed connect keeps the dialog open with a plain error. Sync state is not shown unless a calendar needs attention, which appears as a small warning on its row.
+- Lịch người khác lists organization members and people who shared a calendar. Its + opens a search box. Searching the organization needs F-Eco; people who already shared appear without it, and the section is hidden when the user has none and is not signed in.
+- F-Eco sign-in is the bottom sidebar entry that opens one small dialog. Signed in, it shows the user's initials and name. Mời họp, rooms and booking pages appear only when signed in.
+- Linked calendars stay read-only and refresh every 15 minutes and on Refresh.
+
 ## Rust contract
 
 - `Store::open(root)`, `DEVICE_ACCOUNT` and `DEVICE_CALENDAR` open the device workspace.

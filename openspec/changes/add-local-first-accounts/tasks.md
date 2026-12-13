@@ -13,12 +13,12 @@
 
 ## Frontend
 
-- [x] F1. Open the device calendar before authentication and retain launcher handover.
-- [x] F2. Add File menu, account groups and source-aware event editor.
-- [x] F3. Build Google secret iCal, iCloud, generic CalDAV and published-feed setup forms.
-- [x] F4. Build account settings, calendar selection, refresh and removal.
-- [x] F5. Expose read-only links, last refresh and recoverable source errors.
-- [x] F6. Gate collaboration on optional F-Eco sign-in and verify local imports/reminders on desktop.
+- [ ] F1. Open the device calendar before authentication and retain launcher handover.
+- [ ] F2. Replace account groups and the File-menu pages with the Lịch của tôi / Lịch người khác sidebar, colour checkboxes, group toggle and hover menu.
+- [ ] F3. Build the + chooser and single-step connect dialogs (Google, iCloud, Outlook, Khác).
+- [ ] F4. Add other people's calendars with search and the not-signed-in hint.
+- [ ] F5. Add the unobtrusive F-Eco entry and gate collaboration on sign-in.
+- [ ] F6. Remove the account settings and sync screens; verify imports and reminders on desktop.
 
 ## Beta
 
