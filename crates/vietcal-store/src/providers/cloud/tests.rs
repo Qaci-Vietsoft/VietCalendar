@@ -86,6 +86,188 @@ async fn linked(store: &Store) -> (AccountId, CalendarId, String) {
     (account, calendar, id)
 }
 
+async fn edit_and_delete_pulled_event(
+    provider: Provider,
+    discovery: Value,
+    pull: Value,
+    updated: Value,
+    event_path: &str,
+    title_field: &str,
+    if_match: [&str; 2],
+) {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let account = AccountId(Uuid::new_v4());
+    let (base, requests) = mock(vec![
+        ("200 OK", discovery.to_string()),
+        ("200 OK", pull.to_string()),
+        ("200 OK", updated.to_string()),
+        ("204 No Content", String::new()),
+    ])
+    .await;
+    let session = Session {
+        base,
+        token: "fake".into(),
+        provider,
+    };
+    let calendars = session.discover(&store.0.http).await.unwrap();
+    assert!(calendars[0].writable);
+    let locator = calendars[0].locator.clone();
+    {
+        let db = store.db().unwrap();
+        db.execute(
+            "INSERT INTO account(id,provider,label,identity) VALUES (?1,?2,'Test','test')",
+            params![account.to_string(), provider.key()],
+        )
+        .unwrap();
+        sync::install_calendars(&db, account, calendars).unwrap();
+    }
+    let calendar = store
+        .calendars(account)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|calendar| calendar.writable)
+        .unwrap()
+        .id;
+    let adapter = Adapter::Cloud(session);
+    let mut pulled = adapter.pull(&store.0.http, &locator, None).await.unwrap();
+    sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
+    let id = &store.occurrences(calendar, range()).await.unwrap()[0]
+        .0
+        .event_id;
+
+    // The desktop uses the live revision, including events with no edit history.
+    assert!(store.history(calendar, id).await.unwrap().is_empty());
+    let (current, revision, _) = store.event(calendar, id).await.unwrap();
+    assert_eq!(current.title, "Original");
+    store
+        .mutate(
+            calendar,
+            crate::EventMutation::Update {
+                event_id: id.clone(),
+                expected_revision: revision.number,
+                input: event("Edited"),
+                scope: Scope::All,
+                instance_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.event(calendar, id).await.unwrap().2,
+        EventSync::Pending
+    );
+    store.push_outbox(account, &adapter).await.unwrap();
+    let (current, revision, state) = store.event(calendar, id).await.unwrap();
+    assert_eq!(current.title, "Edited");
+    assert_eq!(state, EventSync::Synced);
+
+    store
+        .mutate(
+            calendar,
+            crate::EventMutation::Delete {
+                event_id: id.clone(),
+                expected_revision: revision.number,
+                scope: Scope::All,
+                instance_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        store
+            .occurrences(calendar, range())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.accounts().await.unwrap()[1].unsynced, 1);
+    store.push_outbox(account, &adapter).await.unwrap();
+    assert!(store.event(calendar, id).await.is_err());
+    assert_eq!(store.accounts().await.unwrap()[1].unsynced, 0);
+
+    let requests = requests.await.unwrap();
+    assert!(requests[2].starts_with(&format!("PATCH {event_path} ")));
+    assert!(requests[2].contains(&format!("if-match: {}", if_match[0])));
+    assert!(requests[2].contains(&format!(r#""{title_field}":"Edited""#)));
+    assert!(requests[3].starts_with(&format!("DELETE {event_path} ")));
+    assert!(requests[3].contains(&format!("if-match: {}", if_match[1])));
+}
+
+#[tokio::test]
+async fn google_edits_and_deletes_pulled_event_with_etags() {
+    edit_and_delete_pulled_event(
+        Provider::Google,
+        json!({"items":[{"id":"work","accessRole":"writer"}]}),
+        json!({"items":[google_item(r#""old""#, "Original")],"nextSyncToken":"next"}),
+        google_item(r#""updated""#, "Edited"),
+        "/calendars/work/events/existing",
+        "summary",
+        [r#""old""#, r#""updated""#],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn microsoft_edits_and_deletes_pulled_event_with_etags() {
+    let original = json!({
+        "id":"existing", "@odata.etag":r#"W/"old""#, "subject":"Original",
+        "start":{"dateTime":"2026-12-13T02:00:00","timeZone":"UTC"},
+        "end":{"dateTime":"2026-12-13T03:00:00","timeZone":"UTC"}
+    });
+    edit_and_delete_pulled_event(
+        Provider::Microsoft,
+        json!({"value":[{"id":"work","canEdit":true},{"id":"shared","canEdit":false}]}),
+        json!({"value":[original]}),
+        json!({"id":"existing","changeKey":"updated","subject":"Edited"}),
+        "/me/calendars/work/events/existing",
+        "subject",
+        [r#"W/"old""#, r#"W/"updated""#],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn google_insufficient_scope_keeps_edit_pending_for_reauth() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let (account, calendar, id) = linked(&store).await;
+    store
+        .update_event(calendar, &id, event("Pending edit"), Scope::All, None)
+        .await
+        .unwrap();
+    let (base, requests) = mock(vec![
+        (
+            "403 Forbidden",
+            json!({"error":{"errors":[{"reason":"insufficientPermissions"}]}}).to_string(),
+        ),
+        (
+            "200 OK",
+            google_item(r#""updated""#, "Pending edit").to_string(),
+        ),
+    ])
+    .await;
+    let adapter = Adapter::Cloud(Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Google,
+    });
+    assert_eq!(
+        store.push_outbox(account, &adapter).await,
+        Err(StoreError::ReauthRequired)
+    );
+    let (current, _, state) = store.event(calendar, &id).await.unwrap();
+    assert_eq!(current.title, "Pending edit");
+    assert_eq!(state, EventSync::Pending);
+    store.push_outbox(account, &adapter).await.unwrap();
+    assert_eq!(
+        store.event(calendar, &id).await.unwrap().2,
+        EventSync::Synced
+    );
+    assert_eq!(requests.await.unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn conflict_failure_survives_reopen_and_pull_then_retries() {
     let profile = Profile::new();

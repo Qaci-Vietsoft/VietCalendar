@@ -3,7 +3,7 @@
 
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon};
-use crate::local::{AccountGroup, AccountRequest};
+use crate::local::{AccountGroup, AccountRequest, ProviderKind, sync_status_text};
 use crate::theme::{ThemeTokens, ds};
 use crate::widgets::vs::{
     VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_menu_frame, vs_message,
@@ -929,6 +929,7 @@ fn show_menu(
     };
     let mut done = false;
     let mut open_checklist: Option<String> = None;
+    let mut reconnect = None;
     let mut confirm_remove: Option<String> = None;
     let resp = egui::Area::new(egui::Id::NULL.with("account_menu"))
         .order(egui::Order::Foreground)
@@ -952,10 +953,23 @@ fn show_menu(
                 };
                 match &target {
                     MenuTarget::Account(key) => {
-                        let is_feco = groups
-                            .iter()
-                            .find(|g| &g.key == key)
-                            .is_some_and(|g| g.account.is_none());
+                        let group = groups.iter().find(|g| &g.key == key);
+                        let is_feco = group.is_some_and(|g| g.account.is_none());
+                        if let Some(group) = group
+                            && group.state == vietcal_store::SyncState::ReauthRequired
+                        {
+                            let screen = match group.kind {
+                                ProviderKind::Google => Some(AccountScreen::Google),
+                                ProviderKind::Microsoft => Some(AccountScreen::Microsoft),
+                                _ => None,
+                            };
+                            if let Some(screen) = screen {
+                                ui.label(sync_status_text(group));
+                                if item(ui, "Đăng nhập lại…", false) {
+                                    reconnect = Some(screen);
+                                }
+                            }
+                        }
                         if !is_feco && item(ui, "Đồng bộ lại", false) {
                             *action = AccountDialogAction::Refresh(key.clone());
                             done = true;
@@ -1033,6 +1047,10 @@ fn show_menu(
     }
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         done = true;
+    }
+    if let Some(screen) = reconnect {
+        state.open(screen);
+        return;
     }
     if let Some(key) = open_checklist
         && let Some(group) = groups.iter().find(|g| g.key == key)

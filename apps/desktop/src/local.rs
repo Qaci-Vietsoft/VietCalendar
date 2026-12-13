@@ -1,4 +1,4 @@
-//! Device-first calendar source: the device calendar and every linked read-only account live in the
+//! Device-first calendar source: the device calendar and linked accounts live in the
 //! local `vietcal-store`, so the workspace opens without any server or sign-in.
 
 use crate::data::{
@@ -108,6 +108,12 @@ pub fn sync_status_text(group: &AccountGroup) -> String {
         },
         SyncState::Syncing => "Đang đồng bộ…".to_string(),
         SyncState::Offline => "Không có kết nối · Hiển thị dữ liệu đã lưu".to_string(),
+        SyncState::ReauthRequired
+            if group.unsynced > 0
+                && matches!(group.kind, ProviderKind::Google | ProviderKind::Microsoft) =>
+        {
+            "Cần đăng nhập lại để cho phép sửa".to_string()
+        }
         SyncState::ReauthRequired => "Cần đăng nhập lại".to_string(),
         SyncState::KeychainLocked => "Kho khóa của hệ điều hành đang bị khóa".to_string(),
         SyncState::Error => "Đồng bộ lỗi · Hiển thị dữ liệu đã lưu".to_string(),
@@ -731,11 +737,8 @@ impl CalendarSource for DeviceSource {
         let store = self.store.clone();
         let id = event_id.to_string();
         self.spawn(async move {
-            match store.history(calendar, &id).await {
-                Ok(revs) => match revs.into_iter().next() {
-                    Some(rev) => Msg::Fetched(Box::new(rev.event)),
-                    None => Msg::Failed("Không tìm thấy sự kiện.".to_string()),
-                },
+            match store.event(calendar, &id).await {
+                Ok((event, _, _)) => Msg::Fetched(Box::new(event)),
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
         });
@@ -780,12 +783,9 @@ impl CalendarSource for DeviceSource {
         let id = event_id.to_string();
         let instance_key = instance_key.map(str::to_string);
         self.spawn(async move {
-            let latest = match store.history(calendar, &id).await {
-                Ok(revs) => revs.into_iter().next(),
+            let (_, latest, _) = match store.event(calendar, &id).await {
+                Ok(current) => current,
                 Err(err) => return Msg::Failed(store_error_text(err)),
-            };
-            let Some(latest) = latest else {
-                return Msg::Failed("Không tìm thấy sự kiện.".to_string());
             };
             match store
                 .mutate(
@@ -825,12 +825,9 @@ impl CalendarSource for DeviceSource {
         let id = event_id.to_string();
         let instance_key = instance_key.map(str::to_string);
         self.spawn(async move {
-            let latest = match store.history(calendar, &id).await {
-                Ok(revs) => revs.into_iter().next(),
+            let (_, latest, _) = match store.event(calendar, &id).await {
+                Ok(current) => current,
                 Err(err) => return Msg::Failed(store_error_text(err)),
-            };
-            let Some(latest) = latest else {
-                return Msg::Failed("Không tìm thấy sự kiện.".to_string());
             };
             match store
                 .mutate(
