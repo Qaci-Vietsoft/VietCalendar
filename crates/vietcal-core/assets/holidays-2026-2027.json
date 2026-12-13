@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "bundleVersion": 2026121301,
+  "publishedAt": "2026-12-13T00:00:00Z",
+  "validYears": [2026, 2027],
+  "entries": [
+    {
+      "date": "2026-01-01",
+      "kind": "holiday",
+      "nameVi": "Tết Dương lịch",
+      "nameEn": "New Year's Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2026-02-16",
+      "kind": "holiday",
+      "nameVi": "Nghỉ Tết Nguyên đán Bính Ngọ (29 Tết)",
+      "nameEn": "Lunar New Year Holiday (29th of 12th Lunar Month)",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-02-17",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year (1st Day)",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-02-18",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year (2nd Day)",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-02-19",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year (3rd Day)",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-02-20",
+      "kind": "holiday",
+      "nameVi": "Nghỉ Tết Nguyên đán Bính Ngọ (Mùng 4)",
+      "nameEn": "Lunar New Year Holiday (4th Day)",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-04-26",
+      "kind": "holiday",
+      "nameVi": "Giỗ Tổ Hùng Vương",
+      "nameEn": "Hung Kings' Commemoration Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2026-04-27",
+      "kind": "compensatory_off",
+      "nameVi": "Nghỉ bù Giỗ Tổ Hùng Vương",
+      "nameEn": "Hung Kings' Commemoration Day (Compensatory Off)",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2026-04-30",
+      "kind": "holiday",
+      "nameVi": "Ngày Giải phóng miền Nam",
+      "nameEn": "Reunification Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2026-05-01",
+      "kind": "holiday",
+      "nameVi": "Ngày Quốc tế Lao động",
+      "nameEn": "International Workers' Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2026-09-01",
+      "kind": "holiday",
+      "nameVi": "Nghỉ lễ Quốc khánh",
+      "nameEn": "National Day Holiday",
+      "decreeRef": "TB-BLDTBXH-2026"
+    },
+    {
+      "date": "2026-09-02",
+      "kind": "holiday",
+      "nameVi": "Quốc khánh",
+      "nameEn": "National Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-01-01",
+      "kind": "holiday",
+      "nameVi": "Tết Dương lịch",
+      "nameEn": "New Year's Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-01-30",
+      "kind": "makeup_workday",
+      "nameVi": "Làm bù nghỉ Tết Nguyên đán Đinh Mùi",
+      "nameEn": "Make-up Working Day for Lunar New Year 2027",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-05",
+      "kind": "holiday",
+      "nameVi": "Nghỉ Tết Nguyên đán Đinh Mùi (29 Tết)",
+      "nameEn": "Lunar New Year 2027 Holiday (29th of 12th Lunar Month)",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-06",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year 2027 (1st Day)",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-07",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year 2027 (2nd Day)",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-08",
+      "kind": "holiday",
+      "nameVi": "Tết Nguyên đán",
+      "nameEn": "Lunar New Year 2027 (3rd Day)",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-09",
+      "kind": "holiday",
+      "nameVi": "Nghỉ Tết Nguyên đán Đinh Mùi (Mùng 4)",
+      "nameEn": "Lunar New Year 2027 Holiday (4th Day)",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-10",
+      "kind": "compensatory_off",
+      "nameVi": "Nghỉ bù Tết Nguyên đán Đinh Mùi (Mùng 5)",
+      "nameEn": "Lunar New Year 2027 Compensatory Off",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-02-11",
+      "kind": "compensatory_off",
+      "nameVi": "Nghỉ bù Tết Nguyên đán Đinh Mùi (Mùng 6)",
+      "nameEn": "Lunar New Year 2027 Compensatory Off",
+      "decreeRef": "TB-BNV-2027"
+    },
+    {
+      "date": "2027-04-16",
+      "kind": "holiday",
+      "nameVi": "Giỗ Tổ Hùng Vương",
+      "nameEn": "Hung Kings' Commemoration Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-04-30",
+      "kind": "holiday",
+      "nameVi": "Ngày Giải phóng miền Nam",
+      "nameEn": "Reunification Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-05-01",
+      "kind": "holiday",
+      "nameVi": "Ngày Quốc tế Lao động",
+      "nameEn": "International Workers' Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-05-03",
+      "kind": "compensatory_off",
+      "nameVi": "Nghỉ bù Ngày Quốc tế Lao động",
+      "nameEn": "International Workers' Day (Compensatory Off)",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-09-02",
+      "kind": "holiday",
+      "nameVi": "Quốc khánh",
+      "nameEn": "National Day",
+      "decreeRef": "BLLD-2019"
+    },
+    {
+      "date": "2027-09-03",
+      "kind": "holiday",
+      "nameVi": "Nghỉ lễ Quốc khánh",
+      "nameEn": "National Day Holiday",
+      "decreeRef": "TB-BNV-2027"
+    }
+  ]
+}

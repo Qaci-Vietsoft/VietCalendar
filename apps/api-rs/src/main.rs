@@ -3,6 +3,7 @@ mod availability;
 mod db;
 mod events;
 mod feco;
+mod holiday_source;
 mod http;
 mod ics;
 mod invitations;
@@ -37,12 +38,13 @@ async fn main() -> anyhow::Result<()> {
     let (stop, stopping) = watch::channel(());
     let mailer = tokio::spawn(mail.run(pool.clone(), stopping.clone()));
     let alarms = tokio::spawn(alarms::run(pool.clone(), stopping.clone()));
-    let subs = tokio::spawn(subscriptions::run(pool.clone(), stopping));
+    let subs = tokio::spawn(subscriptions::run(pool.clone(), stopping.clone()));
+    let holidays = tokio::spawn(holiday_source::run(stopping));
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await;
     let _ = stop.send(());
-    let _ = tokio::join!(mailer, alarms, subs);
+    let _ = tokio::join!(mailer, alarms, subs, holidays);
     pool.close().await;
     Ok(result?)
 }

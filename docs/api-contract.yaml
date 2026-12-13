@@ -656,6 +656,23 @@ paths:
         required: false
         schema:
           type: string
+  /holidays/status:
+    get:
+      operationId: getHolidaysStatus
+      tags:
+      - almanac
+      summary: Read signed holiday bundle verification status
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HolidayStatus'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
   /almanac:
     get:
       operationId: getAlmanac
@@ -2436,6 +2453,11 @@ components:
           type: array
           items:
             type: string
+        adjustmentSource:
+          type: string
+          enum:
+          - official_signed
+          - org_override
       additionalProperties: false
       required:
       - date
@@ -2447,6 +2469,37 @@ components:
       - canChiMonth
       - canChiDay
       - labels
+    HolidayStatus:
+      type: object
+      properties:
+        schemaVersion:
+          type: integer
+        bundleVersion:
+          type: integer
+        publishedAt:
+          type: string
+          format: date-time
+        validYears:
+          type: array
+          items:
+            type: integer
+        entryCount:
+          type: integer
+        source:
+          type: string
+        lastRefreshAt:
+          type: string
+          format: date-time
+        lastError:
+          type: string
+      additionalProperties: false
+      required:
+      - schemaVersion
+      - bundleVersion
+      - publishedAt
+      - validYears
+      - entryCount
+      - source
     AdjustmentInput:
       type: object
       properties:
