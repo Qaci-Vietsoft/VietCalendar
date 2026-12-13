@@ -2490,10 +2490,8 @@ components:
         lastRefreshAt:
           type: string
           format: date-time
-          nullable: true
         lastError:
           type: string
-          nullable: true
       additionalProperties: false
       required:
       - schemaVersion

@@ -49,16 +49,21 @@ impl HolidaySource {
     pub fn status_json(&self) -> Value {
         let guard = self.state.read().expect("holiday state lock");
         let b = &guard.bundle.bundle;
-        json!({
+        let mut obj = json!({
             "schemaVersion": b.schema_version,
             "bundleVersion": b.bundle_version,
             "publishedAt": b.published_at,
             "validYears": b.valid_years,
             "entryCount": b.entries.len(),
             "source": guard.source,
-            "lastRefreshAt": guard.last_refresh_at,
-            "lastError": guard.last_error,
-        })
+        });
+        if let Some(ts) = &guard.last_refresh_at {
+            obj["lastRefreshAt"] = json!(ts);
+        }
+        if let Some(err) = &guard.last_error {
+            obj["lastError"] = json!(err);
+        }
+        obj
     }
 
     pub fn refresh_from_bytes(
