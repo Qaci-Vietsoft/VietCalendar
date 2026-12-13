@@ -1836,6 +1836,81 @@ paths:
         required: true
         schema:
           type: string
+  /invitations/pending:
+    get:
+      operationId: getPendingInvitations
+      tags:
+      - invites
+      summary: List invitations from unknown senders awaiting approval
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PendingInvitation'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+  /invitations/{id}/approve:
+    post:
+      operationId: approveInvitation
+      tags:
+      - invites
+      summary: Approve a pending invitation from an unknown sender
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalResult'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveInvitationInput'
+  /invitations/{id}/reject:
+    post:
+      operationId: rejectInvitation
+      tags:
+      - invites
+      summary: Reject a pending invitation from an unknown sender
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalResult'
+        default:
+          $ref: '#/components/responses/Error'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '404':
+          $ref: '#/components/responses/Error404'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
   /invites/{token}:
     get:
       operationId: getInvitesToken
@@ -2523,6 +2598,55 @@ components:
       - email
       - answer
       - note
+    PendingInvitation:
+      type: object
+      properties:
+        eventId:
+          type: string
+        title:
+          type: string
+        when:
+          $ref: '#/components/schemas/When'
+        location:
+          type: string
+        organizerEmail:
+          type: string
+          format: email
+        organizerName:
+          type: string
+        approvalStatus:
+          type: string
+          enum:
+          - pending
+      additionalProperties: false
+      required:
+      - eventId
+      - title
+      - when
+      - organizerEmail
+      - approvalStatus
+    ApproveInvitationInput:
+      type: object
+      properties:
+        trustSender:
+          type: boolean
+      additionalProperties: false
+    ApprovalResult:
+      type: object
+      properties:
+        eventId:
+          type: string
+        approvalStatus:
+          type: string
+          enum:
+          - approved
+          - rejected
+        trustedSender:
+          type: boolean
+      additionalProperties: false
+      required:
+      - eventId
+      - approvalStatus
     AvailabilityInput:
       type: object
       properties:

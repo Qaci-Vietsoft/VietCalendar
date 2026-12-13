@@ -23,6 +23,35 @@ pub struct Attendee {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingInvitation {
+    pub event_id: String,
+    pub title: String,
+    pub when: When,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    pub organizer_email: String,
+    #[serde(default)]
+    pub organizer_name: String,
+    pub approval_status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApproveInvitationInput {
+    pub trust_sender: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalResult {
+    pub event_id: String,
+    pub approval_status: String,
+    #[serde(default)]
+    pub trusted_sender: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AvailabilityInput {
     pub user_ids: Vec<String>,
     pub resource_ids: Vec<String>,

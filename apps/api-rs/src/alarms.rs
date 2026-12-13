@@ -20,8 +20,11 @@ async fn tick(pool: &PgPool, now: i64) -> Result<()> {
     let db = &mut *conn;
     let rows = q!(db, "SELECT e.id,e.body,e.stop_key,e.sequence,c.owner_id,u.email,u.settings->>'timezone' AS zone
         FROM event e JOIN calendar c ON c.id=e.calendar_id JOIN app_user u ON u.id=c.owner_id
-        WHERE e.body->'reminders' <> '[]'::jsonb OR EXISTS (
+        WHERE (e.body->'reminders' <> '[]'::jsonb OR EXISTS (
           SELECT FROM event_exception x WHERE x.event_id=e.id AND x.replacement->'reminders' <> '[]'::jsonb
+        ))
+        AND NOT EXISTS (
+          SELECT FROM attendee a WHERE a.event_id=e.id AND a.user_id=c.owner_id AND a.approval_status IN ('pending', 'rejected')
         )").rows;
     drop(conn);
     for row in rows {

@@ -7,11 +7,12 @@ use crate::icons::{Icon, icon_button};
 use crate::theme::{ThemeTokens, ds};
 use crate::views::format_dd_mm_yyyy;
 use crate::widgets::vs::{
-    VsButtonVariant, VsTone, vs_button, vs_chip, vs_dialog_frame, vs_menu_frame, vs_message,
+    VsButtonVariant, VsTone, vs_badge, vs_button, vs_chip, vs_dialog_frame, vs_menu_frame,
+    vs_message,
 };
 use egui::{Align2, Color32, CornerRadius, Frame, Key, Margin, Pos2, Rect, RichText, Stroke, vec2};
 use std::path::PathBuf;
-use vietcal_client::{BirthdayCalendar, Contact, ContactInput, Reply};
+use vietcal_client::{BirthdayCalendar, Contact, ContactInput, PendingInvitation, Reply};
 
 #[derive(Debug, Clone, Default)]
 pub struct IcsDialogState {
@@ -271,7 +272,17 @@ pub fn show_ics_dialog(
 pub enum BellPanelAction {
     None,
     OpenEvent(Occurrence),
-    Rsvp { event_id: String, reply: Reply },
+    Rsvp {
+        event_id: String,
+        reply: Reply,
+    },
+    ApprovePending {
+        event_id: String,
+        trust_sender: bool,
+    },
+    RejectPending {
+        event_id: String,
+    },
     Close,
 }
 
@@ -280,6 +291,7 @@ pub fn show_bell_panel(
     tokens: &ThemeTokens,
     anchor: Rect,
     invitations: &[Occurrence],
+    pending: &[PendingInvitation],
 ) -> BellPanelAction {
     let mut action = BellPanelAction::None;
     let screen = ctx.content_rect();
@@ -320,13 +332,94 @@ pub fn show_bell_panel(
                     });
                     ui.add_space(8.0);
 
-                    if invitations.is_empty() {
+                    if !pending.is_empty() {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Chờ duyệt (người gửi lạ)")
+                                    .font(font_bold(12.5))
+                                    .color(tokens.wait_fg),
+                            );
+                            vs_badge(ui, tokens, &format!("{} chờ", pending.len()), VsTone::Warn);
+                        });
+                        ui.add_space(6.0);
+                        for p in pending {
+                            Frame::new()
+                                .fill(tokens.wait_bg)
+                                .stroke(Stroke::new(1.0, tokens.warn_line))
+                                .corner_radius(ds::RADIUS_SM)
+                                .inner_margin(Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.set_width(w - 56.0);
+                                    ui.label(
+                                        RichText::new(&p.title)
+                                            .font(font_bold(13.5))
+                                            .color(tokens.heading),
+                                    );
+                                    let sender = if p.organizer_name.is_empty() {
+                                        p.organizer_email.clone()
+                                    } else {
+                                        format!("{} ({})", p.organizer_name, p.organizer_email)
+                                    };
+                                    ui.label(
+                                        RichText::new(format!("Từ: {sender}"))
+                                            .size(12.0)
+                                            .color(tokens.wait_fg),
+                                    );
+                                    let trust_id =
+                                        ui.scope_id().with(("trust_sender_chk", &p.event_id));
+                                    let mut trust = ui
+                                        .ctx()
+                                        .data_mut(|d| *d.get_temp_mut_or_default::<bool>(trust_id));
+                                    if ui
+                                        .checkbox(&mut trust, "Luôn tin cậy người gửi này")
+                                        .changed()
+                                    {
+                                        ui.ctx().data_mut(|d| d.insert_temp(trust_id, trust));
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        if vs_button(
+                                            ui,
+                                            tokens,
+                                            "Duyệt",
+                                            VsButtonVariant::Primary,
+                                            72.0,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            action = BellPanelAction::ApprovePending {
+                                                event_id: p.event_id.clone(),
+                                                trust_sender: trust,
+                                            };
+                                        }
+                                        if vs_button(
+                                            ui,
+                                            tokens,
+                                            "Từ chối",
+                                            VsButtonVariant::Danger,
+                                            72.0,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            action = BellPanelAction::RejectPending {
+                                                event_id: p.event_id.clone(),
+                                            };
+                                        }
+                                    });
+                                });
+                            ui.add_space(8.0);
+                        }
+                    }
+
+                    if invitations.is_empty() && pending.is_empty() {
                         ui.label(
                             RichText::new("Không có lời mời nào.")
                                 .size(13.0)
                                 .color(tokens.muted_fg),
                         );
-                    } else {
+                    } else if !invitations.is_empty() {
                         for inv in invitations {
                             Frame::new()
                                 .fill(tokens.bg)
