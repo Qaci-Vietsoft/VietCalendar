@@ -1,45 +1,66 @@
-# Desktop data and account boundary
+# Desktop local-first calendars
 
 ## Startup and ownership
-Open the device store synchronously under the existing app-data resolver (respect FECO_APP_DATA_DIR). In a transaction create the singleton device account and its personal calendar if absent. Render the calendar before attempting network IO. An incoming launcher handover goes to the existing F-SDK exchange asynchronously; manual F-Eco sign-in uses the existing system-browser flow. Signing out returns focus to the device group.
 
-Move the reusable SQLite repository from apps/desktop/src/cache.rs into a shared crate (proposed vietcal-store). Keep vietcal-core domain operations and vietcal-client HTTP DTOs. Desktop owns egui presentation, import file picking, notification permission and delivery. Apply local imports as a transaction and schedule reminders from committed occurrences. Refresh feeds directly from the device. api-rs continues to authorize each existing collaboration request using the selected server account. No new HTTP routes or anonymous server principal.
+Open the shared SQLite store under the existing app-data resolver, which respects
+`FECO_APP_DATA_DIR`. Create the singleton device account and personal calendar in one
+transaction. Render the device calendar before attempting F-Eco exchange or feed refresh.
+Preserve the existing F-SDK launcher handover, browser sign-in, session permissions, and
+per-user F-Eco cache. The desktop uses the existing authenticated HTTP client for F-Eco.
+Signing out returns focus to the device calendar. Device events and linked feed data never
+upload through the F-Eco session. This change introduces no HTTP routes or anonymous
+server principal.
 
-## Persistence
-Use a small account registry and one source-scoped cache per account under the same root. Account UUID identifies provider, display name, credential reference and verified remote identity (issuer + subject for F-Eco). Each calendar belongs to one account, has a stable local ID, remote locator, access flags and sync cursor. Events have local UUID, remote ID/href, recurrence ID, remote version, tombstone and local revision. Scope lookups, reminders, queue entries and external identifiers by account and calendar. Never match by email alone.
+The account registry and calendar data live in `local-accounts.db`. Calendar ownership,
+external identifiers, and cache replacement are scoped by account and calendar. The legacy
+cache is available from `vietcal-store::legacy` with its existing schema and account paths.
 
-On upgrade, reopen the old per-subject database only after verifying its server identity. Migrate schema transactionally, preserving queue order, revision history and mappings. Keep ambiguous legacy stores unmounted until identity is established. Signing in never uploads device events. Removing a linked account clears only that account's credentials and cache; block removal while changes are pending unless the user explicitly confirms discarding them.
+## Device calendar
 
-## Provider adapters
-* Google: configurable desktop OAuth client ID, system browser, S256 PKCE, random state, ephemeral loopback listener on 127.0.0.1. Reject state mismatch, cancellation and expired attempts. Request Calendar list read and event edit scopes, discover calendars and honor accessRole. Without a client ID, prompt for the secret iCal address and subscribe read-only.
-* iCloud: Apple Account address and app-specific password over TLS. Discover principal, calendar-home-set and calendar collections via CalDAV. Other CalDAV uses the supplied HTTPS server and credentials, then the same discovery and permission checks.
-* Outlook: published ICS URL only. Generic ICS subscriptions replace a staged snapshot after a complete successful fetch/parse; local file import copies into a writable calendar. Preserve UIDs, recurrence exceptions, timezone and all-day dates.
-* F-Eco: authenticated vietcal-client adapter. Gate invites, sharing, people, rooms and booking pages on this account and its server permissions. Offline server actions show connection status.
+Write event and bounded history entries in the same transaction. Use `vietcal-core` for
+recurrence expansion, iCalendar parsing, timetable parsing, and lunar dates. An import
+writes its accepted entries in one transaction. Return dated occurrences and due in-app
+reminders to the desktop, which handles notification permission and delivery.
 
-## Synchronization and recovery
-Read from SQLite. Commit event, bounded revision and durable outbox record atomically for a writable remote calendar; device writes omit the outbox. Serialize work per source on startup, reconnect, manual refresh and every 15 minutes while running. Coalesce overlapping triggers. Replay in order with a stable operation ID. For uncertain creates reconcile via client-generated Google ID, CalDAV resource href, or server lookup before retry; unresolved outcomes need user review. Use conditional writes (Google/CalDAV ETag, server version). Pull all delta pages before advancing the committed cursor. Expired cursors trigger a staged full rescan preserving dirty rows. Honor Retry-After and use capped exponential backoff. Retain last good data and last successful timestamp after failure.
+## External sources
 
-On conditional failure or remote deletion retain both the local draft and remote snapshot, pause that event, offer use-server or save-local-as-new. Resolve in a transaction. Reauthentication resumes the same identity's queue; different identity creates a separate account. A locked OS keychain pauses the adapter. Store OAuth refresh tokens, persistent session credentials, app passwords and private feed URLs only in the OS keychain. Keep access tokens in memory; redact URLs, authorization headers and callback parameters in logs. Do not persist secrets in UI preferences or error strings.
+- Google uses the secret iCal address. Outlook uses a published calendar URL.
+- iCloud uses HTTPS CalDAV with an Apple Account and app-specific password, or an
+  HTTPS public iCalendar feed. Generic CalDAV discovers its principal, calendar home, and
+  event collections. Users can select which discovered collections to show and refresh.
+- All external calendars are read-only. A refresh stages and validates all data before
+  committing. A full snapshot replaces the cache; supported CalDAV sync reports apply changes
+  and deletions atomically with their cursor. A failed pull keeps the previous data and last
+  successful refresh time.
+- Feed URLs, CalDAV server entry URLs and passwords are stored in the OS keychain.
+  The registry stores opaque account IDs and source fingerprints. Provider errors omit
+  request URLs and credentials.
 
-## Rust contract (proposed)
-The shared crate provides a concrete Store handle. UI calls async methods on a worker runtime and receives account-scoped change notifications to request repaint. IDs below are opaque newtypes; Range is start-inclusive/end-exclusive. EventInput, Scope and Occurrence reuse vietcal-client types.
+Start one refresh scheduler on the desktop worker runtime. It runs at startup, at the
+15-minute interval, and when the UI requests a refresh or detects connectivity returning.
+Serialize concurrent refreshes for each source. Transient failures retry with backoff and
+honor Retry-After. Removing a linked account removes its credentials and cached calendars.
+Keychain failures affect only the linked source.
 
-```rust
-impl Store {
-    async fn open(root: PathBuf) -> Result<Store, StoreError>;
-    async fn accounts(&self) -> Result<Vec<AccountView>, StoreError>;
-    async fn calendars(&self, account: AccountId) -> Result<Vec<CalendarView>, StoreError>;
-    async fn occurrences(&self, calendar: CalendarId, range: Range) -> Result<Vec<Occurrence>, StoreError>;
-    async fn mutate(&self, calendar: CalendarId, op: EventMutation) -> Result<Revision, StoreError>;
-    async fn connect(&self, request: ConnectRequest) -> Result<ConnectStep, StoreError>;
-    async fn refresh(&self, account: AccountId) -> Result<(), StoreError>;
-    async fn resolve(&self, conflict: ConflictId, choice: Resolution) -> Result<(), StoreError>;
-    async fn remove(&self, account: AccountId, discard_pending: bool) -> Result<(), StoreError>;
-    fn subscribe(&self) -> Receiver<StoreChange>;
-}
-```
+## Rust contract
 
-AccountView exposes ID, label, provider, sync state, pending count, last success and collaboration capabilities. CalendarView includes owner ID and read/write access. EventMutation carries Create(EventInput), Update or Delete with event ID, expected local revision, recurrence scope and optional instance key. ConnectRequest selects Launcher, FEco, Google, ICloud, Feed or CalDav; credentials are transient secret wrappers. ConnectStep returns BrowserPending, NeedSecretFeed or Connected. Completion/cancel/timeout is signaled through StoreChange with attempt ID. StoreChange also signals changed account/calendar/range, sync state or conflict. Mutation completion means locally committed; refresh completion means its sync run finished. StoreError distinguishes ReadOnly, StaleRevision, PendingChanges, Offline, ReauthRequired, KeychainLocked, InvalidSource and Storage. UI must requery after missed notifications.
+- `Store::open(root)`, `DEVICE_ACCOUNT` and `DEVICE_CALENDAR` open the device workspace.
+- `accounts()`, `calendars(account)`, `occurrences(calendar, range)` and
+  `event(calendar, id, instance_key)` read cached state.
+  `CalendarView.writable` and `CalendarView.selected` drive editing and visibility.
+- `mutate(calendar, EventMutation)`, `history(calendar, id)` and
+  `restore(calendar, id, from, expected_revision)` manage device events.
+- `import_ics`, `import_timetable`, `almanac` and `reminders` provide device planning tools.
+- `connect(ConnectRequest)` accepts `GoogleFeed`, `OutlookFeed`, `Feed`, `ICloud`
+  or `CalDav` and returns the account ID. Wrap secret fields in `Secret::new`.
+- `select_calendars(account, ids)` sets the selection for a CalDAV account.
+  `refresh(account)`, `start_sync()`, `reconnect()`, and `remove(account)` manage links.
+  Subscribe to `StoreChange` and requery after notifications or a lagged receiver.
+- F-Eco uses the existing desktop `auth` and `data` modules. F-Eco server permissions still
+  gate collaboration.
 
-## Owner decisions
-Supply Google desktop client registration and consent-screen ownership; until configured, ship the read-only fallback. Confirm the proposed 15-minute refresh default and conflict-copy wording. Outlook MVP requires a published calendar URL.
+## Beta
+
+Google browser OAuth with PKCE, external calendar writes, durable external outbox
+replay, and external conflict recovery are deferred to Beta. Provider permissions must
+be enforced before enabling any external writes.

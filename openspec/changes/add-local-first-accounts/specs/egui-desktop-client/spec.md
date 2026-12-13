@@ -18,12 +18,12 @@ The native Rust egui/eframe app SHALL support Windows, macOS and Linux, preserve
 ### Requirement: Desktop offline mutations and local version history
 **Đợt:** MVP
 
-When running in the native desktop client without network connectivity, users SHALL be able to view cached ranges (with local recurrence expansion), commit device edits directly, queue linked event create/edit/delete mutations locally in `FECO_APP_DATA_DIR`, replay queued mutations upon reconnect with conflict detection, and inspect or restore prior local revisions of an event.
+When running in the native desktop client without network connectivity, users SHALL be able to view cached ranges (with local recurrence expansion), commit device edits directly, retain the existing offline edit and replay behavior for authorized F-Eco calendars, and inspect or restore prior local revisions of an event.
 
 #### Scenario: Create and edit offline then reconnect
 
-- **WHEN** a desktop user creates or edits a writable linked event while offline and later regains connectivity
-- **THEN** the local cache reflects the change immediately, records a local version snapshot, and replays the queued mutation to its writable linked source on reconnect.
+- **WHEN** a desktop user creates or edits an authorized F-Eco event while offline and later regains connectivity
+- **THEN** the local cache reflects the change immediately, records a local version snapshot, and replays the queued mutation to the authenticated F-Eco server on reconnect.
 
 #### Scenario: Restore a prior local version
 

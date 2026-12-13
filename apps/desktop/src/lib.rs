@@ -1,6 +1,6 @@
 pub mod app;
 pub mod auth;
-pub mod cache;
+pub use vietcal_store::legacy as cache;
 pub mod data;
 pub mod fonts;
 pub mod icons;

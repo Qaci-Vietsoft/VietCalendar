@@ -1,28 +1,26 @@
 # Implementation backlog
 
-Each checkbox is budgeted at one working day or less after specification approval.
-
 ## Backend
 
-- [ ] B1. Migrate the account registry and legacy cache with rollback coverage.
-- [ ] B2. Implement local event CRUD, recurrence reads and revision transactions.
-- [ ] B3. Connect local ICS and timetable import, lunar lookup and reminder queries.
-- [ ] B4. Implement account-scoped keychain lifecycle and removal.
-- [ ] B5. Implement Google OAuth, discovery and permission mapping.
-- [ ] B6. Implement Google incremental pull and conditional push.
-- [ ] B7. Implement CalDAV discovery, authentication and calendar selection.
-- [ ] B8. Implement CalDAV pull, conditional writes and deletion handling.
-- [ ] B9. Implement read-only ICS refresh and snapshot replacement.
-- [ ] B10. Implement outbox replay, scheduling, backoff and cursor recovery.
-- [ ] B11. Implement conflict preservation and resolution tests.
-- [ ] B12. Bind the F-Eco adapter and validate account isolation on upgrade.
+- [x] B1. Open the device account and calendar transactionally, and share the existing F-Eco cache without changing its schema or account paths.
+- [x] B2. Implement device CRUD, recurrence expansion and bounded revision transactions.
+- [x] B3. Connect offline ICS and timetable imports, lunar lookup and reminder queries.
+- [x] B4. Store linked-source credentials in the OS keychain and remove linked accounts independently.
+- [x] B5. Connect read-only Google secret iCal, published Outlook and generic HTTPS feeds.
+- [x] B6. Discover read-only iCloud and generic CalDAV calendars with selection.
+- [x] B7. Apply staged read-only snapshots and schedule startup, manual and periodic refresh.
+- [x] B8. Preserve the existing authenticated F-Eco API and cache for optional sign-in.
 
 ## Frontend
 
 - [ ] F1. Open the device calendar before authentication and retain launcher handover.
 - [ ] F2. Add File menu, account groups and source-aware event editor.
-- [ ] F3. Build provider chooser and Google browser/fallback states.
-- [ ] F4. Build iCloud, generic CalDAV and published-feed setup forms.
-- [ ] F5. Build account settings, reconnect and guarded removal.
-- [ ] F6. Expose sync state, offline queue and conflict choices.
-- [ ] F7. Gate collaboration controls and verify local imports/reminders on desktop.
+- [ ] F3. Build Google secret iCal, iCloud, generic CalDAV and published-feed setup forms.
+- [ ] F4. Build account settings, calendar selection, refresh and removal.
+- [ ] F5. Expose read-only links, last refresh and recoverable source errors.
+- [ ] F6. Gate collaboration on optional F-Eco sign-in and verify local imports/reminders on desktop.
+
+## Beta
+
+- [ ] Add Google OAuth with desktop PKCE and account discovery.
+- [ ] Enable provider-permitted external calendar writes, replay and conflict recovery.
