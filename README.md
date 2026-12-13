@@ -180,3 +180,5 @@ cargo run --release -p vietcalendar-desktop
 Demo accounts (password `VietCalendarDemo`): `admin@vietcalendar.local`, `linh@vietcalendar.local`, `minh@vietcalendar.local`. Mailpit is at `http://localhost:8025`.
 
 For F-Eco / F-Launcher integration, see `integrations/vietcalendar` (currently on branch `integrate/vietcalendar`) and its `THU-NGHIEM.md` in the F-Eco repository; building VietCalendar there requires read access to this private repo. Architecture, tests, CI matrix, repository layout, and roadmap limits are detailed in the Vietnamese sections above and in [docs/roadmap.md](docs/roadmap.md).
+
+For the MVP test deployment setup, see [deploy/test/README.md](deploy/test/README.md).
