@@ -272,6 +272,22 @@ pub struct ImportResult {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IcsInviteImportInput {
+    pub ics: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IcsInviteImportResult {
+    pub method: String,
+    pub imported: i64,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Invitation {
     pub organizer: String,
     #[serde(skip_serializing_if = "Option::is_none")]

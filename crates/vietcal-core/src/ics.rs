@@ -5,7 +5,7 @@ use crate::{
         value::{flag, int, iso, items, text},
     },
 };
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, Offset, TimeZone};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
@@ -54,6 +54,61 @@ pub fn utc_stamp(ms: i64) -> String {
     time::local(ms, chrono_tz::UTC)
         .format("%Y%m%dT%H%M%SZ")
         .to_string()
+}
+
+pub fn normalize_tzid(zone: &str) -> &str {
+    match zone.trim() {
+        "SE Asia Standard Time" | "Bangkok Standard Time" => "Asia/Ho_Chi_Minh",
+        "UTC" | "Coordinated Universal Time" | "GMT" => "UTC",
+        "Pacific Standard Time" => "America/Los_Angeles",
+        "Mountain Standard Time" => "America/Denver",
+        "Central Standard Time" => "America/Chicago",
+        "Eastern Standard Time" => "America/New_York",
+        "GMT Standard Time" | "Greenwich Standard Time" => "Europe/London",
+        "W. Europe Standard Time" | "Central Europe Standard Time" => "Europe/Berlin",
+        "Romance Standard Time" => "Europe/Paris",
+        "Tokyo Standard Time" => "Asia/Tokyo",
+        "Singapore Standard Time" => "Asia/Singapore",
+        "China Standard Time" => "Asia/Shanghai",
+        "Korea Standard Time" => "Asia/Seoul",
+        "India Standard Time" => "Asia/Kolkata",
+        "AUS Eastern Standard Time" => "Australia/Sydney",
+        other => other,
+    }
+}
+
+/// Emit an RFC 5545 `VTIMEZONE` component for a non-UTC IANA timezone so Gmail/Google Calendar
+/// resolves `TZID=...` properties reliably.
+pub fn vtimezone_block(zone: &str) -> Option<Vec<String>> {
+    let zone = normalize_tzid(zone);
+    if zone == "UTC" {
+        return None;
+    }
+    let tz: chrono_tz::Tz = zone.parse().ok()?;
+    let probe = NaiveDate::from_ymd_opt(2026, 1, 15)?.and_hms_opt(12, 0, 0)?;
+    let offset_secs = tz.offset_from_utc_datetime(&probe).fix().local_minus_utc();
+    let sign = if offset_secs >= 0 { '+' } else { '-' };
+    let abs = offset_secs.abs();
+    let hours = abs / 3600;
+    let mins = (abs % 3600) / 60;
+    let offset_str = format!("{sign}{hours:02}{mins:02}");
+    let tzname = if mins == 0 {
+        format!("{sign}{hours:02}")
+    } else {
+        offset_str.clone()
+    };
+    Some(vec![
+        "BEGIN:VTIMEZONE".into(),
+        format!("TZID:{zone}"),
+        format!("X-LIC-LOCATION:{zone}"),
+        "BEGIN:STANDARD".into(),
+        format!("TZOFFSETFROM:{offset_str}"),
+        format!("TZOFFSETTO:{offset_str}"),
+        format!("TZNAME:{tzname}"),
+        "DTSTART:19700101T000000".into(),
+        "END:STANDARD".into(),
+        "END:VTIMEZONE".into(),
+    ])
 }
 
 pub fn time_prop(name: &str, value: &str, zone: &str) -> Result<String> {
@@ -292,6 +347,10 @@ fn parse_line(line: &str) -> Result<Prop> {
 }
 
 fn parse(source: &str) -> Result<Vec<Component>> {
+    Ok(parse_with_method(source)?.1)
+}
+
+fn parse_with_method(source: &str) -> Result<(Option<String>, Vec<Component>)> {
     let mut lines: Vec<String> = Vec::new();
     for line in source.lines() {
         if let Some(rest) = line.strip_prefix([' ', '\t'])
@@ -314,6 +373,7 @@ fn parse(source: &str) -> Result<Vec<Component>> {
     }
     let mut stack = Vec::new();
     let mut events = Vec::new();
+    let mut method = None;
     let mut current = None::<Component>;
     for line in lines {
         let p = parse_line(line)?;
@@ -342,7 +402,12 @@ fn parse(source: &str) -> Result<Vec<Component>> {
                 }
             }
             _ => {
-                if let Some(c) = &mut current {
+                if current.is_none()
+                    && stack.last().map(String::as_str) == Some("VCALENDAR")
+                    && p.name == "METHOD"
+                {
+                    method = Some(p.value.trim().to_uppercase());
+                } else if let Some(c) = &mut current {
                     match stack.last().map(String::as_str) {
                         Some("VEVENT") => c.props.push(p),
                         Some("VALARM") => c.alarms.last_mut().unwrap().push(p),
@@ -355,7 +420,7 @@ fn parse(source: &str) -> Result<Vec<Component>> {
     if let Some(last) = stack.last() {
         return Err(error(format!("Unterminated {last}")));
     }
-    Ok(events)
+    Ok((method, events))
 }
 
 enum IcalTime {
@@ -387,7 +452,10 @@ fn read_time<'a>(p: &'a Prop, zone: &'a str, value: &'a str) -> Result<(IcalTime
     let zone = if utc {
         "UTC"
     } else {
-        p.params.get("TZID").map(String::as_str).unwrap_or(zone)
+        p.params
+            .get("TZID")
+            .map(|z| normalize_tzid(z.as_str()))
+            .unwrap_or_else(|| normalize_tzid(zone))
     };
     Ok((IcalTime::Instant(time::wall(dt, time::zone(zone)?)), zone))
 }
@@ -666,4 +734,215 @@ pub fn parse_import(
         prepared.push((uid, body, exceptions));
     }
     Ok(prepared)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImipAttendee {
+    pub email: String,
+    pub answer: &'static str,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImipEvent {
+    pub uid: String,
+    pub organizer: Option<String>,
+    pub organizer_name: Option<String>,
+    pub attendees: Vec<ImipAttendee>,
+    pub body: Option<Value>,
+    pub exceptions: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImipMessage {
+    pub method: String,
+    pub events: Vec<ImipEvent>,
+}
+
+fn extract_mailto(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let addr = trimmed
+        .strip_prefix("mailto:")
+        .or_else(|| trimmed.strip_prefix("MAILTO:"))
+        .unwrap_or(trimmed);
+    let email = addr.trim().to_ascii_lowercase();
+    email.contains('@').then_some(email)
+}
+
+fn map_partstat(partstat: Option<&str>) -> &'static str {
+    match partstat.map(str::to_ascii_uppercase).as_deref() {
+        Some("ACCEPTED") => "yes",
+        Some("DECLINED") => "no",
+        Some("TENTATIVE") => "maybe",
+        _ => "pending",
+    }
+}
+
+/// Parse an iMIP `.ics` payload (`METHOD:REQUEST`, `METHOD:REPLY`, `METHOD:CANCEL`, or `PUBLISH`).
+pub fn parse_imip(
+    source: &str,
+    calendar: &str,
+    fallback: &str,
+    mut missing_uid: impl FnMut() -> String,
+) -> Result<ImipMessage> {
+    let (method, components) = parse_with_method(source)?;
+    let method = method.unwrap_or_else(|| "PUBLISH".to_owned());
+    if components.len() > 500 {
+        return Err(error("Calendar import is limited to 500 event components"));
+    }
+    let mut groups = BTreeMap::<String, Group>::new();
+    for c in components {
+        let uid = c
+            .value("UID")
+            .map(str::to_owned)
+            .unwrap_or_else(&mut missing_uid);
+        let group = groups.entry(uid.clone()).or_default();
+        if c.get("RECURRENCE-ID").is_some() {
+            group.overrides.push(c);
+        } else if group.master.replace(c).is_some() {
+            return Err(error(format!("Duplicate UID {uid}")));
+        }
+    }
+    let mut events = Vec::with_capacity(groups.len());
+    let mut budget = time::ExpansionBudget::default();
+    for (uid, group) in groups {
+        let Some(master) = group.master else {
+            continue;
+        };
+        let organizer_prop = master.get("ORGANIZER");
+        let organizer = organizer_prop.and_then(|p| extract_mailto(&p.value));
+        let organizer_name = organizer_prop.and_then(|p| p.params.get("CN").cloned());
+        let comment = master.value("COMMENT").map(unescape);
+        let attendees = master
+            .props
+            .iter()
+            .filter(|p| p.name == "ATTENDEE")
+            .filter_map(|p| {
+                let email = extract_mailto(&p.value)?;
+                let answer = map_partstat(p.params.get("PARTSTAT").map(String::as_str));
+                Some(ImipAttendee {
+                    email,
+                    answer,
+                    comment: comment.clone(),
+                })
+            })
+            .collect();
+        let (body, exceptions) = if master.get("DTSTART").is_some() {
+            let (b, ex) = build_group(&master, group.overrides, calendar, fallback, &mut budget)
+                .map_err(|e| error(format!("{uid}: {e}")))?;
+            (Some(b), ex)
+        } else {
+            (None, BTreeMap::new())
+        };
+        events.push(ImipEvent {
+            uid,
+            organizer,
+            organizer_name,
+            attendees,
+            body,
+            exceptions,
+        });
+    }
+    Ok(ImipMessage { method, events })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_windows_tzid_and_emits_vtimezone() {
+        assert_eq!(normalize_tzid("SE Asia Standard Time"), "Asia/Ho_Chi_Minh");
+        assert_eq!(normalize_tzid("Eastern Standard Time"), "America/New_York");
+        let vtz = vtimezone_block("Asia/Ho_Chi_Minh").unwrap().join("\r\n");
+        assert!(vtz.contains("BEGIN:VTIMEZONE"));
+        assert!(vtz.contains("TZID:Asia/Ho_Chi_Minh"));
+        assert!(vtz.contains("TZOFFSETTO:+0700"));
+        assert!(vtimezone_block("UTC").is_none());
+
+        let outlook_ics = "\
+BEGIN:VCALENDAR\r\n\
+VERSION:2.0\r\n\
+PRODID:-//Microsoft Corporation//Outlook 16.0 MIMEDIR//EN\r\n\
+BEGIN:VEVENT\r\n\
+UID:outlook-win-tz-1\r\n\
+DTSTART;TZID=SE Asia Standard Time:20261215T090000\r\n\
+DTEND;TZID=SE Asia Standard Time:20261215T100000\r\n\
+RRULE:FREQ=WEEKLY;COUNT=3\r\n\
+EXDATE;TZID=SE Asia Standard Time:20261222T090000\r\n\
+SUMMARY:Weekly Sync\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+        let imported =
+            parse_import(outlook_ics, "cal-1", "Asia/Ho_Chi_Minh", || "u1".into()).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].1["when"]["timezone"], "Asia/Ho_Chi_Minh");
+        assert_eq!(imported[0].1["repeat"]["rrule"], "FREQ=WEEKLY;COUNT=3");
+        assert_eq!(imported[0].2.len(), 1);
+    }
+
+    #[test]
+    fn parses_gmail_imip_request_and_reply_fixtures() {
+        let gmail_request = "\
+BEGIN:VCALENDAR\r\n\
+PRODID:-//Google Inc//Google Calendar 70.9054//EN\r\n\
+VERSION:2.0\r\n\
+CALSCALE:GREGORIAN\r\n\
+METHOD:REQUEST\r\n\
+BEGIN:VTIMEZONE\r\n\
+TZID:Asia/Ho_Chi_Minh\r\n\
+BEGIN:STANDARD\r\n\
+TZOFFSETFROM:+0700\r\n\
+TZOFFSETTO:+0700\r\n\
+TZNAME:+07\r\n\
+DTSTART:19700101T000000\r\n\
+END:STANDARD\r\n\
+END:VTIMEZONE\r\n\
+BEGIN:VEVENT\r\n\
+DTSTART;TZID=Asia/Ho_Chi_Minh:20261218T140000\r\n\
+DTEND;TZID=Asia/Ho_Chi_Minh:20261218T150000\r\n\
+DTSTAMP:20261213T040000Z\r\n\
+ORGANIZER;CN=Alice Gmail:mailto:alice@gmail.com\r\n\
+UID:gmail-req-123@google.com\r\n\
+ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=linh@vietcalendar.local:mailto:linh@vietcalendar.local\r\n\
+SUMMARY:Google Calendar Invite\r\n\
+LOCATION:Google Meet\r\n\
+STATUS:CONFIRMED\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let req = parse_imip(gmail_request, "cal-linh", "Asia/Ho_Chi_Minh", || "u".into()).unwrap();
+        assert_eq!(req.method, "REQUEST");
+        assert_eq!(req.events.len(), 1);
+        assert_eq!(req.events[0].organizer.as_deref(), Some("alice@gmail.com"));
+        assert_eq!(req.events[0].organizer_name.as_deref(), Some("Alice Gmail"));
+        assert_eq!(req.events[0].attendees[0].answer, "pending");
+        assert_eq!(
+            req.events[0].body.as_ref().unwrap()["title"],
+            "Google Calendar Invite"
+        );
+
+        let gmail_reply = "\
+BEGIN:VCALENDAR\r\n\
+PRODID:-//Google Inc//Google Calendar 70.9054//EN\r\n\
+VERSION:2.0\r\n\
+METHOD:REPLY\r\n\
+BEGIN:VEVENT\r\n\
+UID:vc-event-uid-999\r\n\
+ORGANIZER:mailto:linh@vietcalendar.local\r\n\
+ATTENDEE;PARTSTAT=ACCEPTED;CN=Guest Gmail:mailto:guest@gmail.com\r\n\
+COMMENT:See you there\r\n\
+END:VEVENT\r\n\
+END:VCALENDAR\r\n";
+
+        let reply = parse_imip(gmail_reply, "cal-linh", "Asia/Ho_Chi_Minh", || "u".into()).unwrap();
+        assert_eq!(reply.method, "REPLY");
+        assert_eq!(reply.events[0].uid, "vc-event-uid-999");
+        assert_eq!(reply.events[0].attendees[0].email, "guest@gmail.com");
+        assert_eq!(reply.events[0].attendees[0].answer, "yes");
+        assert_eq!(
+            reply.events[0].attendees[0].comment.as_deref(),
+            Some("See you there")
+        );
+    }
 }

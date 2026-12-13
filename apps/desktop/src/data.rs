@@ -1913,11 +1913,25 @@ impl CalendarSource for VietCalClientSource {
         let calendar_id = calendar_id.to_string();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let is_imip = source.contains("METHOD:REQUEST")
+            || source.contains("METHOD:REPLY")
+            || source.contains("METHOD:CANCEL");
         self.rt.spawn(async move {
-            let res = client
-                .import_ics(&calendar_id, &source)
-                .await
-                .map_err(format_client_error);
+            let res = if is_imip {
+                client
+                    .import_invite_ics(&source, Some(&calendar_id))
+                    .await
+                    .map(|r| ImportResult {
+                        created: r.imported + r.updated,
+                        skipped: 0,
+                    })
+                    .map_err(format_client_error)
+            } else {
+                client
+                    .import_ics(&calendar_id, &source)
+                    .await
+                    .map_err(format_client_error)
+            };
             let _ = tx.send(ClientMsg::IcsImport(res));
             ctx.request_repaint();
         });

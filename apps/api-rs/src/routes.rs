@@ -128,7 +128,7 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
             return schedules::public(db, id, path.ends_with("/slots").then_some(*query)).await;
         }
         "/bookings/{token}" => return schedules::manage(db, m, id, input).await,
-        _ if path.starts_with("/invites/") => {
+        _ if path.starts_with("/invites/{token}") => {
             return invitations::invitation(
                 db,
                 path,
@@ -254,6 +254,7 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
             invitations::approve(db, id, uid, flag(&input["trustSender"])).await
         }
         "/invitations/{id}/reject" => invitations::reject(db, id, uid).await,
+        "/invites/import-ics" => invitations::import_ics(db, uid, input).await,
         "/events" | "/events/{id}" => events::route(db, uid, org, m, id, input, query).await,
         "/occurrences" => events::occurrences(db, uid, query).await,
         "/almanac" => almanac(db, query, &user["settings"]).await,
