@@ -45,22 +45,79 @@ The desktop SHALL show a sidebar with "Lịch của tôi" (the device calendar a
 - **WHEN** the user toggles the group
 - **THEN** all calendars in that group are shown or hidden together.
 
+### Requirement: Account groups
+**Đợt:** MVP
+
+The desktop SHALL group linked calendars in "Lịch của tôi" under one collapsible header per account, with a menu offering sync now, choose calendars and remove account, and SHALL mark read-only calendars with a lock.
+
+#### Scenario: Many calendars in one account
+
+- **GIVEN** a Google account with five calendars
+- **WHEN** the user collapses its header
+- **THEN** its calendars are hidden from the list but their visibility choices are kept.
+
+#### Scenario: Choose calendars
+
+- **GIVEN** a linked account
+- **WHEN** the user chooses Chọn lịch and clears one calendar
+- **THEN** that calendar stops syncing and leaves the grid, and the others are unchanged.
+
+#### Scenario: Remove an account
+
+- **GIVEN** the device calendar and two linked accounts
+- **WHEN** the user removes one account and confirms
+- **THEN** its credentials, calendars, cached events and unsent edits are removed and the others keep their events.
+
 ### Requirement: Add a calendar
 **Đợt:** MVP
 
-The desktop SHALL provide one add button that offers Google, Apple iCloud, Outlook and Khác and SHALL complete each in a single connect step.
-
-#### Scenario: Remove one calendar
-
-- **GIVEN** the device calendar and two added calendars
-- **WHEN** the user chooses Gỡ in a calendar's hover menu and confirms
-- **THEN** that calendar's credentials and cached events are removed and the other calendars keep their events.
+The desktop SHALL provide one add button that offers Google, Microsoft, Apple iCloud and Khác and SHALL complete each in one short step followed by a calendar checklist where applicable.
 
 #### Scenario: Failed connection
 
-- **GIVEN** an invalid address or credentials
+- **GIVEN** an invalid link or credentials
 - **WHEN** the user submits the connect step
 - **THEN** the dialog stays open with a plain-language error and nothing is added.
+
+### Requirement: Choose the event calendar
+**Đợt:** MVP
+
+The event dialog SHALL offer a calendar dropdown grouped by account, default to the last used writable calendar and SHALL NOT allow a read-only calendar to be selected.
+
+#### Scenario: Read-only calendar
+
+- **GIVEN** a holiday calendar without write access
+- **WHEN** the user opens the dropdown
+- **THEN** the calendar is shown dimmed with a lock and cannot be chosen.
+
+### Requirement: Two-way sync
+**Đợt:** MVP
+
+The desktop SHALL write events created, edited or deleted on a writable linked calendar back to the provider, SHALL show the change at once, and SHALL NOT silently drop a pending edit.
+
+#### Scenario: Create on Google
+
+- **GIVEN** a writable Google calendar and a connection
+- **WHEN** the user creates an event in it
+- **THEN** the event appears immediately and then exists in Google with the same fields.
+
+#### Scenario: Offline edit
+
+- **GIVEN** no connection
+- **WHEN** the user edits a linked event
+- **THEN** the edit is kept with a "chưa đồng bộ" mark and is sent once when the connection returns.
+
+#### Scenario: Conflict
+
+- **GIVEN** an event changed at the provider after the app last fetched it
+- **WHEN** the app sends the user's edit and the provider rejects the version tag
+- **THEN** the app re-fetches the event, reapplies the user's edit and retries once, and if that fails keeps the edit marked "chưa đồng bộ" with a retry action.
+
+#### Scenario: Read-only link
+
+- **GIVEN** a calendar subscribed from an .ics link
+- **WHEN** the user opens it
+- **THEN** it shows a lock and offers no create, edit or delete.
 
 ### Requirement: Other people's calendars
 **Đợt:** MVP
@@ -98,13 +155,13 @@ The desktop SHALL enable server collaboration only for a signed-in F-Eco user wi
 ### Requirement: Browser sign-in for Google and Microsoft
 **Đợt:** MVP
 
-The desktop SHALL connect Google and Microsoft calendars with one sign-in button that uses the system browser, PKCE and a loopback redirect, SHALL request only read-only calendar scopes, and SHALL store refresh tokens in the OS keychain.
+The desktop SHALL connect Google and Microsoft calendars with one sign-in button that uses the system browser, PKCE and a loopback redirect, SHALL request the calendar read-write scope, and SHALL store refresh tokens in the OS keychain.
 
 #### Scenario: Connect Google
 
 - **GIVEN** a configured Google client ID
 - **WHEN** the user taps Đăng nhập bằng Google and approves access in the browser
-- **THEN** the app lists the account's calendars all checked, and after Xong their events appear read-only without typing any address.
+- **THEN** the app lists the account's calendars all checked, and after Xong their events appear and can be edited where the calendar is writable, without typing any address.
 
 #### Scenario: Canceled or mismatched sign-in
 
@@ -127,7 +184,7 @@ The desktop SHALL read Apple calendars from the system calendars on macOS after 
 
 - **GIVEN** macOS with iCloud calendars
 - **WHEN** the user chooses Apple and allows calendar access
-- **THEN** the system calendars are listed for selection and shown read-only.
+- **THEN** the system calendars are listed for selection and shown, with read-only calendars locked.
 
 #### Scenario: Invalid credentials
 
@@ -138,7 +195,7 @@ The desktop SHALL read Apple calendars from the system calendars on macOS after 
 ### Requirement: Link calendars
 **Đợt:** MVP
 
-The desktop SHALL subscribe to a pasted .ics link as a read-only calendar, independent of F-Eco sign-in.
+The desktop SHALL subscribe to a pasted .ics link as a read-only locked calendar, independent of F-Eco sign-in.
 
 #### Scenario: Refresh failure
 
@@ -146,10 +203,10 @@ The desktop SHALL subscribe to a pasted .ics link as a read-only calendar, indep
 - **WHEN** a refresh receives invalid ICS
 - **THEN** the prior events and last successful refresh time remain visible with a refresh error.
 
-### Requirement: Read-only refresh
+### Requirement: Refresh
 **Đợt:** MVP
 
-The desktop SHALL refresh linked external calendars on demand and every 15 minutes while running, and SHALL keep their most recent successful data available offline.
+The desktop SHALL refresh linked external calendars on demand and every 15 minutes while running after sending any pending edits, and SHALL keep their most recent successful data available offline.
 
 #### Scenario: Periodic and manual refresh
 

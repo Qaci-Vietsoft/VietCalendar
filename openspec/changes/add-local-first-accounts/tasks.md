@@ -13,18 +13,26 @@
 
 ## Frontend
 
+Owner of `apps/desktop/**`; no edits to `crates/vietcal-store`.
+
 - [ ] F1. Open the device calendar before authentication and retain launcher handover.
-- [ ] F2. Replace account groups and the File-menu pages with the Lịch của tôi / Lịch người khác sidebar, colour checkboxes, group toggle and hover menu.
-- [ ] F3. Build the + chooser, browser sign-in with calendar checklist for Google and Microsoft, the Apple flows per platform, and the Khác link field.
-- [ ] F4. Add other people's calendars with search and the not-signed-in hint.
-- [ ] F5. Add the unobtrusive F-Eco entry and gate collaboration on sign-in.
-- [ ] F6. Remove the account settings and sync screens; verify imports and reminders on desktop.
+- [ ] F2. Build the sidebar: Lịch của tôi with account header rows (collapse, … menu: sync now, choose calendars, remove), calendar checkbox rows with colour and lock, Lịch người khác, hover menus.
+- [ ] F3. Build the + chooser, sign-in buttons, calendar checklist, Apple flows per platform and the Khác field.
+- [ ] F4. Build the event dialog calendar dropdown grouped by account (last used default, read-only disabled) and route create/edit/delete to the chosen calendar.
+- [ ] F5. Show "chưa đồng bộ" marks, the retry toast and the account re-sign-in prompt.
+- [ ] F6. Add other people's calendars, the F-Eco entry and collaboration gating; remove the old account and sync screens; verify imports and reminders on desktop.
 
-## Backend (follow-up for the redesign)
+## Backend (two-way accounts)
 
-- [ ] B9. Add Google and Microsoft OAuth (PKCE, loopback, read-only scopes), calendar listing, keychain refresh tokens and one-way pull; needs the owner's app registrations.
-- [ ] B10. Read macOS system calendars through EventKit.
+Owner of `crates/vietcal-store/**`; see the contract in design.md.
+
+- [ ] B9. Add the contract types and `Store` API (accounts, calendars with writable/visible/color, create/update/delete event on a calendar, `sync_now`, `retry_failed`, `remove_account`, last used calendar).
+- [ ] B10. Add the durable outbox with stable operation IDs, per-account serialization, ordered replay, backoff and the 412 re-fetch-and-retry conflict rule.
+- [ ] B11. Add Google OAuth (PKCE, loopback), calendar list, events pull with sync tokens and write-back with etag.
+- [ ] B12. Add Microsoft OAuth, calendar list, Graph delta pull and write-back with changeKey.
+- [ ] B13. Add Apple CalDAV read-write for Windows and Linux and EventKit read-write for macOS.
+- [ ] B14. Keep `.ics` links read-only and keychain storage and removal for every provider.
 
 ## Beta
 
-- [ ] Enable provider-permitted external calendar writes, replay and conflict recovery.
+- [ ] Add richer conflict resolution (side-by-side choice) if last-writer-wins proves too coarse.

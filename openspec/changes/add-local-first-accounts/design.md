@@ -22,75 +22,86 @@ recurrence expansion, iCalendar parsing, timetable parsing, and lunar dates. An 
 writes its accepted entries in one transaction. Return dated occurrences and due in-app
 reminders to the desktop, which handles notification permission and delivery.
 
-## External sources
+## External sources and two-way sync
 
-- Google uses the secret iCal address. Outlook uses a published calendar URL.
-- iCloud uses HTTPS CalDAV with an Apple Account and app-specific password, or an
-  HTTPS public iCalendar feed. Generic CalDAV discovers its principal, calendar home, and
-  event collections. Users can select which discovered collections to show and refresh.
-- All external calendars are read-only. A refresh stages and validates all data before
-  committing. A full snapshot replaces the cache; supported CalDAV sync reports apply changes
-  and deletions atomically with their cursor. A failed pull keeps the previous data and last
-  successful refresh time.
-- Feed URLs, CalDAV server entry URLs and passwords are stored in the OS keychain.
-  The registry stores opaque account IDs and source fingerprints. Provider errors omit
-  request URLs and credentials.
-
-Start one refresh scheduler on the desktop worker runtime. It runs at startup, at the
-15-minute interval, and when the UI requests a refresh or detects connectivity returning.
-Serialize concurrent refreshes for each source. Transient failures retry with backoff and
-honor Retry-After. Removing a linked account removes its credentials and cached calendars.
-Keychain failures affect only the linked source.
+- Google and Microsoft connect by OAuth (below). Apple uses CalDAV with an Apple Account and app-specific password on Windows and Linux, and EventKit on macOS. "Khác" is a pasted `.ics` link.
+- Google, Microsoft and Apple calendars are two-way where the provider grants write access to that calendar: events created, edited or deleted in VietCalendar are written back. Shared or subscribed calendars without write access (holidays, shared-with-me) and every `.ics` link are read-only and marked with a lock.
+- A local write commits to SQLite first and appears at once, together with a durable outbox record, then a worker sends it. Reads also come from SQLite.
+- Conflicts are last-writer-wins on the provider's version tag: Google `etag` (`If-Match`), Microsoft `changeKey` / Graph `If-Match`, CalDAV `ETag` (`If-Match`). On 412 or a stale tag the worker re-fetches the remote event, reapplies the user's pending edit on top and retries once. If the remote event was deleted, a pending edit recreates it. The user's edit is never dropped silently: while an event is not confirmed it shows a small "chưa đồng bộ" mark, and a failed send keeps it and offers "Thử lại".
+- Offline writes queue durably in the outbox and replay in order when the source is reachable, using a stable operation ID; an unknown outcome for a create is reconciled by a client-generated ID (Google `id`, Graph `transactionId`, CalDAV resource name) before retrying.
+- Pulls use sync tokens or deltas (Google `syncToken`, Graph delta, CalDAV sync-collection / ETag listing), are applied atomically with the cursor, and an expired cursor causes a full rescan that preserves unsent edits. A failed pull keeps previous data and the last successful time.
+- Refresh runs at startup, every 15 minutes, on "Đồng bộ lại" and when connectivity returns; work is serialized per account and honors Retry-After with capped backoff.
+- Secrets (refresh tokens, app passwords, `.ics` URLs) live only in the OS keychain; the registry stores opaque IDs. Provider errors omit URLs and credentials. Removing an account deletes its credentials, cache and outbox (confirm if unsent edits exist).
 
 ## Interface
 
-Mockups live in `docs/mockups/accounts/` (index, empty, add, google, google-pick, outlook, apple, apple-mac, other, person, menu, feco).
+Mockups live in `docs/mockups/accounts/`: index, accounts-collapsed, account-menu, event, unsynced, pick, add, google, google-pick, outlook, apple, apple-mac, other, person, menu, feco, empty.
 
-- The header shows the storage badge (Lưu trên thiết bị). There is no File-menu account page and no settings or sync dashboard.
-- Sidebar, top to bottom: **Tạo sự kiện**; **Lịch của tôi** with a + button; **Lịch người khác** with a + button; the F-Eco entry pinned to the bottom. Each calendar row is a colour dot checkbox and a name. A … button appears on hover and opens a menu with colour, rename, refresh (one-way sync) and remove.
-- A checkbox shows or hides that calendar on the grid; clicking a group title toggles the whole group. Events keep their calendar colour.
-- The + of Lịch của tôi opens a chooser (Google, Microsoft, Apple iCloud, Khác); each goes to one short step and nothing is pasted except where noted:
-  - Google and Microsoft: one button (Đăng nhập bằng Google / Microsoft) opens the system browser; back in the app the user sees a list of that account's calendars, all checked, and taps Xong.
-  - Apple, macOS: read the system calendars through EventKit after one operating-system permission prompt; the user checks which to show. No password.
-  - Apple, Windows and Linux: Apple offers no calendar OAuth, so one screen has a button that opens Apple's page for an app-specific password, an Apple Account field and a password field, then CalDAV discovery and the same checkbox list. This is the fewest steps Apple allows.
-  - Khác: one field, "Dán liên kết lịch (.ics)".
-  A failed connect keeps the dialog open with a plain error. Sync state is not shown unless a calendar needs attention, which appears as a small warning on its row.
-- Lịch người khác lists organization members and people who shared a calendar. Its + opens a search box. Searching the organization needs F-Eco; people who already shared appear without it, and the section is hidden when the user has none and is not signed in.
-- F-Eco sign-in is the bottom sidebar entry that opens one small dialog. Signed in, it shows the user's initials and name. Mời họp, rooms and booking pages appear only when signed in.
-- Linked calendars stay read-only and refresh every 15 minutes and on Refresh.
+- The header shows the storage badge (Lưu trên thiết bị). There is no account page or sync dashboard.
+- Sidebar: **Tạo sự kiện**; **Lịch của tôi** with a + button; **Lịch người khác** with a + button; the F-Eco entry at the bottom.
+- In Lịch của tôi, **Cá nhân** (device) comes first, then one **header row per account** (provider icon, email, collapse arrow, … menu) with that account's calendars indented below as colour-checkbox rows. A "Lịch .ics" group holds pasted links. Read-only calendars show a small lock. The … menu of an account has **Đồng bộ lại**, **Chọn lịch…** (reopens the calendar checklist, `pick`) and **Gỡ tài khoản**. A calendar row has its own hover … menu (colour, rename, refresh, remove from view).
+- A checkbox shows or hides a calendar on the grid and an account header's checkbox-less title toggles collapse; events keep their calendar colour.
+- A row whose events are waiting shows "chưa đồng bộ"; a toast offers "Thử lại ngay". Nothing else about sync is shown.
+- The event dialog has a **Lịch** dropdown grouped by account, defaulting to the last used writable calendar; read-only calendars are listed dimmed with a lock and cannot be selected.
+- + chooser: Google, Microsoft, Apple iCloud, Khác. Google/Microsoft: one sign-in button, then the calendar checklist. Apple macOS: EventKit permission prompt then checklist. Apple Windows/Linux: a button that opens Apple's app-password page, Apple Account and password fields, then the checklist. Khác: one field.
+- Lịch người khác and F-Eco entry are as before: people who shared appear without F-Eco, organization search and collaboration need F-Eco sign-in.
 
 ## OAuth sign-in for Google and Microsoft
 
-Both use the system browser with the authorization-code flow, PKCE (S256), a random state and an ephemeral loopback redirect on `127.0.0.1` (random port). Cancellation, timeout or a state mismatch adds nothing. Scopes are read-only: Google `https://www.googleapis.com/auth/calendar.readonly` (plus `openid email` to label the account); Microsoft `Calendars.Read offline_access openid email`. The app never requests write scopes.
+System browser, authorization-code flow, PKCE (S256), random state and an ephemeral loopback redirect on `127.0.0.1`. Cancellation, timeout or a state mismatch adds nothing. Scopes: Google `https://www.googleapis.com/auth/calendar` (read and write events; `calendar.events` plus `calendar.readonly` is an acceptable narrower pair) with `openid email`; Microsoft `Calendars.ReadWrite offline_access openid email`. Refresh tokens only in the OS keychain keyed by account ID; access tokens in memory. A rejected refresh token marks the account "cần đăng nhập lại", keeps cached events and keeps the outbox for after re-sign-in.
 
-Refresh tokens are stored only in the OS keychain, keyed by account ID; access tokens stay in memory. A revoked or expired refresh token marks the account "cần đăng nhập lại" and keeps cached events. Sync is one-way: the app lists the account's calendars, pulls events (Google Calendar API v3 events with sync tokens; Microsoft Graph calendarView delta) and never writes back. Removing the account deletes the token and cache.
+**App registrations (owner action).** See `docs/oauth-setup.md`. Google needs a Cloud project with Calendar API, a consent screen and a Desktop-app OAuth client; Microsoft needs an Entra app registration with public client redirect `http://localhost` and delegated `Calendars.ReadWrite`, no secret. Values come from build-time configuration `VIETCAL_GOOGLE_CLIENT_ID` and `VIETCAL_MS_CLIENT_ID` (Google's client secret, if issued, is non-confidential). Without a client ID that provider's button is hidden.
 
-**App registrations (owner action; this change creates none).** Google and Microsoft both require the product owner to register VietCalendar:
+## Backend and frontend contract
 
-- Google: a Google Cloud project with the Calendar API enabled, an OAuth consent screen (calendar.readonly is a sensitive scope and needs Google verification for public use) and an OAuth client of type Desktop app. The app needs the client ID; a client secret is issued but treated as non-confidential and may be embedded.
-- Microsoft: a Microsoft Entra app registration (multi-tenant and personal accounts) with a public client redirect `http://localhost` and delegated permission `Calendars.Read`. The app needs the Application (client) ID and the authority (`common`).
+Ownership, so both sides can work in parallel without touching the same files:
 
-Values are read from build-time configuration (for example `VIETCAL_GOOGLE_CLIENT_ID`, `VIETCAL_MS_CLIENT_ID`), never from user input and never committed with secrets. Until a client ID is configured, that provider's sign-in button is hidden and Khác remains available.
+- **Backend** owns `crates/vietcal-store/**` (store, providers `google`, `microsoft`, `caldav`, `eventkit`, `feed`, outbox and sync) and `crates/vietcal-core/**`. It exposes only the API below from `vietcal_store`.
+- **Frontend** owns `apps/desktop/**`, including the adapter `apps/desktop/src/local.rs`, and must not edit `crates/vietcal-store`.
+- Anything that must change in the contract is edited here first, then both sides adapt. F-Eco code (`auth.rs`, `data.rs`) stays with Frontend.
 
-## Rust contract
+```rust
+// ids are opaque newtypes
+pub struct AccountId(Uuid); pub struct CalendarId(Uuid); pub struct AttemptId(Uuid);
+pub enum Provider { Device, Google, Microsoft, Apple, Ics }
+pub enum SyncState { Local, Idle, Syncing, Offline, ReauthRequired, KeychainLocked, Error }
 
-- `Store::open(root)`, `DEVICE_ACCOUNT` and `DEVICE_CALENDAR` open the device workspace.
-- `accounts()`, `calendars(account)`, `occurrences(calendar, range)` and
-  `event(calendar, id, instance_key)` read cached state.
-  `CalendarView.writable` and `CalendarView.selected` drive editing and visibility.
-- `mutate(calendar, EventMutation)`, `history(calendar, id)` and
-  `restore(calendar, id, from, expected_revision)` manage device events.
-- `import_ics`, `import_timetable`, `almanac` and `reminders` provide device planning tools.
-- `connect(ConnectRequest)` accepts `GoogleFeed`, `OutlookFeed`, `Feed`, `ICloud`
-  or `CalDav` and returns the account ID. Wrap secret fields in `Secret::new`.
-- `select_calendars(account, ids)` sets the selection for a CalDAV account.
-  `refresh(account)`, `start_sync()`, `reconnect()`, and `remove(account)` manage links.
-  Subscribe to `StoreChange` and requery after notifications or a lagged receiver.
-- F-Eco uses the existing desktop `auth` and `data` modules. F-Eco server permissions still
-  gate collaboration.
+pub struct AccountView { id, provider: Provider, label: String /* email or link name */,
+                         sync: SyncState, last_success: Option<DateTime<Utc>>, unsynced: u32 }
+pub struct CalendarView { id, account: AccountId, name: String, color: String /* #rrggbb */,
+                          writable: bool, visible: bool /* shown on grid */, synced: bool /* chosen for sync */ }
+pub enum EventSync { Synced, Pending, Failed } // per event, returned with occurrences
 
-## Beta
+impl Store {
+  async fn open(root) -> Result<Store>;
+  fn subscribe(&self) -> broadcast::Receiver<StoreChange>; // Account | Calendar | Sync(account); requery on lag
+  // reading
+  async fn accounts(&self) -> Result<Vec<AccountView>>;
+  async fn calendars(&self, a: AccountId) -> Result<Vec<CalendarView>>;
+  async fn occurrences(&self, c: CalendarId, r: Range) -> Result<Vec<(Occurrence, EventSync)>>;
+  async fn event(&self, c: CalendarId, id: &str) -> Result<(Event, Revision, EventSync)>;
+  // connect (Google, Microsoft: OAuth; Apple: CalDAV or EventKit; Ics: link)
+  async fn begin_connect(&self, r: ConnectRequest) -> Result<ConnectStep>;   // BrowserOpened(AttemptId) | NeedsCalendarChoice(AccountId) | Connected(AccountId)
+  fn cancel_connect(&self, a: AttemptId);                                      // completion arrives as StoreChange
+  async fn discover(&self, a: AccountId) -> Result<Vec<CalendarView>>;        // what the checklist shows
+  async fn select_calendars(&self, a: AccountId, ids: &[CalendarId]) -> Result<()>; // which to sync
+  // calendar presentation
+  async fn set_visible(&self, c: CalendarId, v: bool); async fn set_color(&self, c: CalendarId, hex: &str);
+  async fn rename(&self, c: CalendarId, name: &str);
+  // events on any writable calendar (device or linked); read-only returns StoreError::ReadOnly
+  async fn create_event(&self, c: CalendarId, e: EventInput) -> Result<Revision>;
+  async fn update_event(&self, c: CalendarId, id: &str, e: EventInput, scope: Scope, instance: Option<&str>) -> Result<Revision>;
+  async fn delete_event(&self, c: CalendarId, id: &str, scope: Scope, instance: Option<&str>) -> Result<()>;
+  // sync and accounts
+  async fn sync_now(&self, a: AccountId) -> Result<()>;      // push outbox, then pull
+  async fn retry_failed(&self, a: AccountId) -> Result<()>;
+  async fn remove_account(&self, a: AccountId, discard_unsynced: bool) -> Result<()>; // PendingChanges if unsent and !discard
+  fn start_sync(&self) -> JoinHandle<()>;                      // 15-minute scheduler and reconnect
+  fn last_used_writable(&self) -> Option<CalendarId>; async fn set_last_used(&self, c: CalendarId);
+}
+pub enum ConnectRequest { Google, Microsoft, AppleSystem /* macOS */, AppleCalDav { apple_id: String, app_password: Secret }, Ics { url: Secret } }
+```
 
-External calendar writes, durable external outbox
-replay, and external conflict recovery are deferred to Beta. Provider permissions must
-be enforced before enabling any external writes.
+`create_event`/`update_event`/`delete_event` return once locally committed; the outbox sends later. Existing device calls (`mutate`, `history`, `restore`, `import_ics`, `import_timetable`, `reminders`, `almanac`) stay. `StoreError` adds `ReadOnly`, `PendingChanges`, `NotConfigured` (no client ID), `Cancelled`. Frontend shows `unsynced` counts, the "chưa đồng bộ" marks, and calls `sync_now`/`retry_failed`; it never talks to providers.
+
+F-Eco uses the existing desktop `auth` and `data` modules; F-Eco permissions still gate collaboration.
