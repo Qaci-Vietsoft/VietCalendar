@@ -1,5 +1,5 @@
 use crate::data::{Calendar, Occurrence, When};
-use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::lunar::{LunarDisplayMode, holiday_day_type, holiday_labels, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
 use crate::views::{month_grid_days, weekday_short_vi};
@@ -134,6 +134,16 @@ pub fn show_month_view(
                 tokens.faint,
             );
         }
+        let holidays = holiday_labels(day);
+        let tip = if holidays.is_empty() {
+            lunar.full_label_with_can_chi()
+        } else {
+            format!(
+                "{} · {}",
+                holidays.join(", "),
+                lunar.full_label_with_can_chi()
+            )
+        };
         let header_tip_rect = egui::Rect::from_min_max(
             cell_rect.min,
             pos2(cell_rect.right(), cell_rect.top() + 26.0),
@@ -143,7 +153,28 @@ pub fn show_month_view(
             ui.scope_id().with(("month_lunar_tip", day)),
             egui::Sense::hover(),
         )
-        .on_hover_text(lunar.full_label_with_can_chi());
+        .on_hover_text(tip);
+
+        let has_holiday = if let Some(first_holiday) = holidays.first() {
+            let color = match holiday_day_type(day) {
+                Some("workingDay") => tokens.wait_fg,
+                _ => tokens.danger_fg,
+            };
+            let label_clip = egui::Rect::from_min_max(
+                pos2(cell_rect.left() + 4.0, cell_rect.top() + 24.0),
+                pos2(cell_rect.right() - 4.0, cell_rect.top() + 40.0),
+            );
+            p.with_clip_rect(label_clip).text(
+                pos2(cell_rect.left() + 6.0, cell_rect.top() + 26.0),
+                Align2::LEFT_TOP,
+                *first_holiday,
+                FontId::proportional(10.0),
+                color,
+            );
+            true
+        } else {
+            false
+        };
 
         // Day events (all-day first, then timed) — own + detailed colleague events
         let mut day_occs: Vec<(&Occurrence, Option<egui::Color32>)> = occurrences
@@ -168,7 +199,7 @@ pub fn show_month_view(
         });
 
         let item_h = 20.0;
-        let start_y = cell_rect.top() + 28.0;
+        let start_y = cell_rect.top() + if has_holiday { 42.0 } else { 28.0 };
         let max_slots = ((cell_rect.height() - 32.0) / (item_h + 2.0))
             .floor()
             .max(1.0) as usize;

@@ -498,7 +498,7 @@ pub fn show_tour_overlay(
     let steps = [
         (
             "Tạo sự kiện",
-            "Bấm “Tạo” hoặc phím C để thêm sự kiện hoặc giờ tập trung.",
+            "Bấm “Tạo sự kiện” hoặc phím C để thêm sự kiện, giờ tập trung, vắng mặt hoặc lịch hẹn.",
         ),
         (
             "Bấm hoặc kéo trên lưới",
@@ -540,15 +540,21 @@ pub fn show_tour_overlay(
             screen.center().y - card_h * 0.5,
         ),
     };
+    let min_x = screen.left() + 8.0;
+    let max_x = (screen.right() - card_w - 8.0).max(min_x);
+    let min_y = screen.top() + 8.0;
+    let max_y = (screen.bottom() - card_h - 8.0).max(min_y);
     let pos = pos2(
-        raw_pos.x.clamp(
-            screen.left() + 8.0,
-            (screen.right() - card_w - 8.0).max(8.0),
-        ),
-        raw_pos.y.clamp(
-            screen.top() + 8.0,
-            (screen.bottom() - card_h - 8.0).max(8.0),
-        ),
+        if raw_pos.x.is_finite() {
+            raw_pos.x.clamp(min_x, max_x)
+        } else {
+            min_x
+        },
+        if raw_pos.y.is_finite() {
+            raw_pos.y.clamp(min_y, max_y)
+        } else {
+            min_y
+        },
     );
 
     let mut finished = false;

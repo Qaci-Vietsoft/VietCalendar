@@ -177,10 +177,14 @@ pub fn vs_message(
         })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(text)
-                        .font(font_medium(ds::TEXT_SMALL))
-                        .color(fg),
+                // Wrap inside the available width so long messages never widen the parent card.
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(text)
+                            .font(font_medium(ds::TEXT_SMALL))
+                            .color(fg),
+                    )
+                    .wrap(),
                 );
                 extra(ui);
             });

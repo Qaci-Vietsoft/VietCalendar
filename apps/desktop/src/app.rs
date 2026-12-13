@@ -49,6 +49,9 @@ use std::sync::{Arc, mpsc};
 use tokio::runtime::Runtime;
 use vietcal_client::{Event as ApiEvent, EventInput, Scope, Timed as ApiTimed, When as ApiWhen};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthUiState {
     Fixture,
@@ -139,12 +142,13 @@ pub struct VietCalendarApp {
     view_menu_open: bool,
     settings_menu_open: bool,
     help_menu_open: bool,
+    create_menu_open: bool,
     auto_scroll_to_now: bool,
     people_query: String,
     my_calendars_open: bool,
     other_calendars_open: bool,
     pub show_birthdays: bool,
-    status_hint: Option<String>,
+    pub status_hint: Option<String>,
     fonts_configured: bool,
 
     // D2 authoring, drag, undo & help state
@@ -275,6 +279,7 @@ impl VietCalendarApp {
             view_menu_open: false,
             settings_menu_open: false,
             help_menu_open: false,
+            create_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
@@ -423,6 +428,7 @@ impl VietCalendarApp {
             view_menu_open: false,
             settings_menu_open: false,
             help_menu_open: false,
+            create_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
@@ -592,6 +598,10 @@ impl VietCalendarApp {
         self.quick_create.is_some()
     }
 
+    pub fn quick_create_kind(&self) -> Option<vietcal_client::EventKind> {
+        self.quick_create.as_ref().map(|qc| qc.kind)
+    }
+
     pub fn has_event_popover(&self) -> bool {
         self.event_popover.is_some()
     }
@@ -625,14 +635,34 @@ impl VietCalendarApp {
         end_min: i32,
         anchor_rect: Rect,
     ) {
+        self.open_quick_create_with_kind(
+            day,
+            start_min,
+            end_min,
+            anchor_rect,
+            vietcal_client::EventKind::Event,
+        );
+    }
+
+    fn open_quick_create_with_kind(
+        &mut self,
+        day: NaiveDate,
+        start_min: i32,
+        end_min: i32,
+        anchor_rect: Rect,
+        kind: vietcal_client::EventKind,
+    ) {
+        self.create_menu_open = false;
         self.event_popover = None;
-        self.quick_create = Some(QuickCreateState::new(
+        let mut qc = QuickCreateState::new(
             day,
             start_min,
             end_min,
             anchor_rect,
             self.default_writable_calendar_id(),
-        ));
+        );
+        qc.kind = kind;
+        self.quick_create = Some(qc);
     }
 
     fn open_event_popover(&mut self, occ: Occurrence, anchor_rect: Rect, ctx: &egui::Context) {
@@ -1184,10 +1214,13 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang kiểm tra phiên đăng nhập...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(
-                                        RichText::new(status)
-                                            .font(font_medium(ds::TEXT_SMALL))
-                                            .color(tokens.muted_fg),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(status)
+                                                .font(font_medium(ds::TEXT_SMALL))
+                                                .color(tokens.muted_fg),
+                                        )
+                                        .wrap(),
                                     );
                                 });
                                 return;
@@ -1201,10 +1234,13 @@ impl VietCalendarApp {
                                     .unwrap_or("Đang xác thực...");
                                 ui.horizontal(|ui| {
                                     ui.spinner();
-                                    ui.label(
-                                        RichText::new(status)
-                                            .font(font_medium(ds::TEXT_SMALL))
-                                            .color(tokens.muted_fg),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(status)
+                                                .font(font_medium(ds::TEXT_SMALL))
+                                                .color(tokens.muted_fg),
+                                        )
+                                        .wrap(),
                                     );
                                 });
                                 ui.add_space(8.0);
@@ -1555,7 +1591,8 @@ impl eframe::App for VietCalendarApp {
                             .list_invitations()
                             .iter()
                             .filter(|o| o.answer == AttendeeAnswer::Pending)
-                            .count(),
+                            .count()
+                            + self.source.list_pending_invitations().len(),
                         desktop_notifications_enabled: &mut self.alarm_manager.enabled,
                         status_hint: &mut self.status_hint,
                     },
@@ -1679,6 +1716,7 @@ impl eframe::App for VietCalendarApp {
                             show_birthdays: &mut self.show_birthdays,
                             calendars: &mut self.calendars,
                             status_hint: &mut self.status_hint,
+                            create_menu_open: &mut self.create_menu_open,
                             account_groups: &self.account_groups,
                             collapsed_groups: &mut self.collapsed_groups,
                             device_active: self.device_active,
@@ -1712,13 +1750,21 @@ impl eframe::App for VietCalendarApp {
                         self.contacts_dialog.status = None;
                         self.contacts_dialog.error = None;
                     }
-                    if side.create_clicked {
-                        self.open_quick_create_at(
+                    if self.create_menu_open {
+                        self.quick_create = None;
+                    }
+                    if let Some(kind) = side.create_kind {
+                        self.open_quick_create_with_kind(
                             self.anchor_date,
                             9 * 60,
                             10 * 60,
                             side.create_btn_rect,
+                            kind,
                         );
+                    }
+                    if side.create_appointment {
+                        self.status_hint =
+                            Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
                     }
                 });
             for screen in sidebar_actions {
@@ -1765,6 +1811,24 @@ impl eframe::App for VietCalendarApp {
                     });
                     if sync_clicked {
                         self.source.sync_pending(&ctx);
+                    }
+                    ui.add_space(8.0);
+                }
+
+                // Pending unknown-sender invitations banner (VietSoft Message: Warn)
+                let pending_invite_count = self.source.list_pending_invitations().len();
+                if pending_invite_count > 0 {
+                    let msg = format!(
+                        "Có {pending_invite_count} lời mời từ người gửi lạ đang chờ duyệt (chưa thêm vào lịch)"
+                    );
+                    let mut open_bell = false;
+                    vs_message(ui, &tokens, VsTone::Warn, &msg, |ui| {
+                        if ui.button("Xem & duyệt").clicked() {
+                            open_bell = true;
+                        }
+                    });
+                    if open_bell {
+                        self.bell_menu_open = true;
                     }
                     ui.add_space(8.0);
                 }
@@ -2227,7 +2291,8 @@ impl eframe::App for VietCalendarApp {
         // Bell invitations & notifications panel
         if self.bell_menu_open {
             let invs = self.source.list_invitations();
-            match show_bell_panel(&ctx, &tokens, self.bell_btn_rect, &invs) {
+            let pending = self.source.list_pending_invitations().to_vec();
+            match show_bell_panel(&ctx, &tokens, self.bell_btn_rect, &invs, &pending) {
                 BellPanelAction::None => {}
                 BellPanelAction::OpenEvent(occ) => {
                     self.bell_menu_open = false;
@@ -2253,6 +2318,16 @@ impl eframe::App for VietCalendarApp {
                         },
                         &ctx,
                     );
+                }
+                BellPanelAction::ApprovePending {
+                    event_id,
+                    trust_sender,
+                } => {
+                    self.source
+                        .approve_pending_invitation(&event_id, trust_sender, &ctx);
+                }
+                BellPanelAction::RejectPending { event_id } => {
+                    self.source.reject_pending_invitation(&event_id, &ctx);
                 }
                 BellPanelAction::Close => {
                     self.bell_menu_open = false;

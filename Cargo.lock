@@ -5726,6 +5726,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "ed25519-dalek",
+ "hex",
  "regex",
  "serde",
  "serde_json",
@@ -5759,6 +5761,7 @@ dependencies = [
  "axum",
  "chrono",
  "chrono-tz",
+ "ed25519-dalek",
  "hex",
  "icu_locale_core",
  "jsonschema",

@@ -29,4 +29,5 @@ url = "2"
 uuid = "1"
 
 [dev-dependencies]
+ed25519-dalek = "2"
 vietcal-client = { path = "../../crates/vietcal-client" }

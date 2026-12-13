@@ -182,7 +182,7 @@ async fn write(
     let invited = m == "GET"
         && q!(
             db,
-            "SELECT 1::text AS found FROM attendee a WHERE a.event_id=$1 AND a.user_id=$2",
+            "SELECT 1::text AS found FROM attendee a WHERE a.event_id=$1 AND a.user_id=$2 AND a.approval_status IN ('trusted', 'approved')",
             id,
             user
         )
@@ -727,7 +727,7 @@ pub async fn occurrences(db: &mut Db, user: &str, query: &Value) -> Result<Value
         let resource = resource.as_ref().map(|r| text(&r["id"]));
         let mut intervals = Vec::new();
         for row in q!(db, "SELECT e.id,e.body,e.stop_key,e.calendar_id,a.answer FROM event e LEFT JOIN attendee a ON a.event_id=e.id
-            AND a.user_id=$2 WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)
+            AND a.user_id=$2 AND a.approval_status IN ('trusted', 'approved') WHERE calendar_id=$1 OR ($3 AND a.email IS NOT NULL)
             OR e.id IN (SELECT r.event_id FROM reservation r JOIN resource s ON s.id=r.resource_id WHERE s.calendar_id=$1)",
             id,user,flag(&cal["primary"]) && cal["ownerId"] == user).rows {
             let projected = resource.is_some() && row["calendar_id"] != id;

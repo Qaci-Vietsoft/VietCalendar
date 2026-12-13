@@ -24,8 +24,13 @@ pub async fn day_type(
         .into_iter()
         .map(|r| (text(&r["date"]).to_owned(), text(&r["kind"]).to_owned()))
         .collect();
+    let bundle = crate::holiday_source::shared().bundle_snapshot();
     Ok(move |date: NaiveDate| {
-        holidays::day_type(date, changes.get(&date.to_string()).map(String::as_str))
+        holidays::day_type_with_bundle(
+            date,
+            changes.get(&date.to_string()).map(String::as_str),
+            &bundle,
+        )
     })
 }
 
@@ -39,7 +44,7 @@ pub async fn busy_of(
 ) -> Result<Vec<Interval>> {
     let mut intervals = Vec::new();
     for row in q!(db, "SELECT e.id,e.body,e.stop_key FROM event e JOIN calendar c ON c.id=e.calendar_id WHERE
-        (c.owner_id=$1 OR EXISTS(SELECT FROM attendee WHERE event_id=e.id AND user_id=$1 AND answer='yes')) AND e.id IS DISTINCT FROM $2",
+        (c.owner_id=$1 OR EXISTS(SELECT FROM attendee WHERE event_id=e.id AND user_id=$1 AND answer='yes' AND approval_status IN ('trusted', 'approved'))) AND e.id IS DISTINCT FROM $2",
         id,skip).rows {
         expand(db, &row, start..end, budget, |e,_| {
             let (a,b) = time::bounds(&e["when"])?;

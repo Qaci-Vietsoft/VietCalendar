@@ -10,8 +10,8 @@ use tokio::runtime::Handle;
 use vietcal_client::{
     AllDay as ApiAllDay, Attendee, AvailabilityInput, BirthdayCalendar, Busy, CalendarSubscription,
     CalendarSubscriptionInput, Contact, ContactInput, Department, Event as ApiEvent, EventInput,
-    EventKind as ApiEventKind, Group, ImportResult, Invitation, Range, Repeat, Resource, Response,
-    Scope, SolarRule, Timed as ApiTimed, TimetableEntry, TimetableImportInput,
+    EventKind as ApiEventKind, Group, ImportResult, Invitation, PendingInvitation, Range, Repeat,
+    Resource, Response, Scope, SolarRule, Timed as ApiTimed, TimetableEntry, TimetableImportInput,
     TimetableImportResult, User, When as ApiWhen,
 };
 
@@ -412,6 +412,18 @@ pub trait CalendarSource {
     fn list_invitations(&self) -> Vec<Occurrence> {
         Vec::new()
     }
+    fn fetch_pending_invitations(&mut self, _ctx: &egui::Context) {}
+    fn list_pending_invitations(&self) -> &[PendingInvitation] {
+        &[]
+    }
+    fn approve_pending_invitation(
+        &mut self,
+        _event_id: &str,
+        _trust_sender: bool,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn reject_pending_invitation(&mut self, _event_id: &str, _ctx: &egui::Context) {}
 
     // D3: Tìm người overlays
     fn fetch_overlays(
@@ -547,6 +559,12 @@ enum ClientMsg {
         result: Box<Result<Invitation, String>>,
     },
     RsvpFeedback(Result<String, String>),
+    PendingInvitations(Result<Vec<PendingInvitation>, String>),
+    PendingDecision {
+        event_id: String,
+        approved: bool,
+        result: Result<String, String>,
+    },
     Overlays(Vec<PersonOverlay>),
     Availability {
         tag: String,
@@ -593,6 +611,7 @@ pub struct VietCalClientSource {
     attendees_cache: HashMap<String, Vec<Attendee>>,
     rsvp_cache: HashMap<String, Invitation>,
     rsvp_feedback: VecDeque<Result<String, String>>,
+    pending_invitations: Vec<PendingInvitation>,
     overlays: Vec<PersonOverlay>,
     availability_results: HashMap<String, Result<Vec<Busy>, String>>,
     suggestions_result: Option<Result<Vec<Range>, String>>,
@@ -673,6 +692,7 @@ impl VietCalClientSource {
             attendees_cache: HashMap::new(),
             rsvp_cache: HashMap::new(),
             rsvp_feedback: VecDeque::new(),
+            pending_invitations: Vec::new(),
             overlays: Vec::new(),
             availability_results: HashMap::new(),
             suggestions_result: None,
@@ -740,6 +760,7 @@ impl VietCalClientSource {
         let user_id = self.current_user_id.clone();
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        self.fetch_pending_invitations(&ctx);
         self.rt.spawn(async move {
             let res = client
                 .calendars()
@@ -1194,6 +1215,25 @@ impl CalendarSource for VietCalClientSource {
                     }
                     self.rsvp_feedback.push_back(res);
                 }
+                ClientMsg::PendingInvitations(res) => {
+                    if let Ok(list) = res {
+                        self.pending_invitations = list;
+                    }
+                }
+                ClientMsg::PendingDecision {
+                    event_id,
+                    approved,
+                    result,
+                } => {
+                    if result.is_ok() {
+                        self.pending_invitations.retain(|p| p.event_id != event_id);
+                        if approved {
+                            self.loaded_range = None;
+                            self.in_flight_range = None;
+                        }
+                    }
+                    self.rsvp_feedback.push_back(result);
+                }
                 ClientMsg::Overlays(overlays) => {
                     self.overlays = overlays;
                 }
@@ -1279,6 +1319,7 @@ impl CalendarSource for VietCalClientSource {
         if self.calendars.is_empty() {
             self.fetch_calendars(ctx);
         }
+        self.fetch_pending_invitations(ctx);
     }
 
     fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
@@ -1633,6 +1674,78 @@ impl CalendarSource for VietCalClientSource {
             .filter(|o| o.is_invited)
             .cloned()
             .collect()
+    }
+
+    fn fetch_pending_invitations(&mut self, ctx: &egui::Context) {
+        if self.simulated_offline || self.is_offline {
+            return;
+        }
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .pending_invitations()
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::PendingInvitations(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn list_pending_invitations(&self) -> &[PendingInvitation] {
+        &self.pending_invitations
+    }
+
+    fn approve_pending_invitation(
+        &mut self,
+        event_id: &str,
+        trust_sender: bool,
+        ctx: &egui::Context,
+    ) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .approve_invitation(&event_id, trust_sender)
+                .await
+                .map(|_| {
+                    if trust_sender {
+                        "Đã duyệt lời mời và tin cậy người gửi".to_string()
+                    } else {
+                        "Đã duyệt lời mời vào lịch".to_string()
+                    }
+                })
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::PendingDecision {
+                event_id,
+                approved: true,
+                result: res,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn reject_pending_invitation(&mut self, event_id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let event_id = event_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = client
+                .reject_invitation(&event_id)
+                .await
+                .map(|_| "Đã từ chối lời mời".to_string())
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::PendingDecision {
+                event_id,
+                approved: false,
+                result: res,
+            });
+            ctx.request_repaint();
+        });
     }
 
     fn fetch_overlays(
@@ -2111,6 +2224,7 @@ pub struct InMemoryFixtureSource {
     attendees: HashMap<String, Vec<Attendee>>,
     rsvps: HashMap<String, Invitation>,
     rsvp_feedback: VecDeque<Result<String, String>>,
+    pending_invitations: Vec<PendingInvitation>,
     overlays: Vec<PersonOverlay>,
     availability_results: HashMap<String, Result<Vec<Busy>, String>>,
     suggestions_result: Option<Result<Vec<Range>, String>>,
@@ -2360,6 +2474,7 @@ impl InMemoryFixtureSource {
             attendees,
             rsvps,
             rsvp_feedback: VecDeque::new(),
+            pending_invitations: Vec::new(),
             overlays: Vec::new(),
             availability_results: HashMap::new(),
             suggestions_result: None,
@@ -2371,6 +2486,10 @@ impl InMemoryFixtureSource {
             timetable_import_result: None,
             store: OfflineStore::open_in_memory().ok(),
         }
+    }
+
+    pub fn push_pending_invitation(&mut self, inv: PendingInvitation) {
+        self.pending_invitations.push(inv);
     }
 
     fn timed(
@@ -3045,6 +3164,64 @@ impl CalendarSource for InMemoryFixtureSource {
             .filter(|o| o.is_invited)
             .cloned()
             .collect()
+    }
+    fn list_pending_invitations(&self) -> &[PendingInvitation] {
+        &self.pending_invitations
+    }
+    fn approve_pending_invitation(
+        &mut self,
+        event_id: &str,
+        trust_sender: bool,
+        _ctx: &egui::Context,
+    ) {
+        if let Some(pos) = self
+            .pending_invitations
+            .iter()
+            .position(|p| p.event_id == event_id)
+        {
+            let inv = self.pending_invitations.remove(pos);
+            let when = match inv.when {
+                ApiWhen::AllDay(d) => When::AllDay {
+                    start_date: NaiveDate::parse_from_str(&d.start_date, "%Y-%m-%d")
+                        .unwrap_or_else(|_| Local::now().date_naive()),
+                    end_date_exclusive: NaiveDate::parse_from_str(&d.end_date, "%Y-%m-%d")
+                        .unwrap_or_else(|_| Local::now().date_naive()),
+                },
+                ApiWhen::Timed(t) => When::Timed {
+                    start: parse_api_datetime(&t.start)
+                        .unwrap_or_else(|| Local::now().naive_local()),
+                    end: parse_api_datetime(&t.end).unwrap_or_else(|| Local::now().naive_local()),
+                },
+            };
+            let calendar_id = self
+                .calendars
+                .first()
+                .map(|c| c.id.clone())
+                .unwrap_or_else(|| "work".into());
+            self.occurrences.push(Occurrence {
+                event_id: inv.event_id,
+                instance_key: "fixture".into(),
+                calendar_id,
+                title: inv.title,
+                kind: EventKind::Event,
+                busy: true,
+                when,
+                answer: AttendeeAnswer::Pending,
+                is_invited: true,
+                location: inv.location,
+            });
+            let msg = if trust_sender {
+                "Đã duyệt lời mời và tin cậy người gửi"
+            } else {
+                "Đã duyệt lời mời vào lịch"
+            };
+            self.rsvp_feedback.push_back(Ok(msg.to_string()));
+        }
+    }
+    fn reject_pending_invitation(&mut self, event_id: &str, _ctx: &egui::Context) {
+        self.pending_invitations.retain(|p| p.event_id != event_id);
+        self.rsvp_feedback
+            .push_back(Ok("Đã từ chối lời mời".to_string()));
     }
     fn fetch_overlays(
         &mut self,
