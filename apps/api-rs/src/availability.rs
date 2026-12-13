@@ -24,8 +24,13 @@ pub async fn day_type(
         .into_iter()
         .map(|r| (text(&r["date"]).to_owned(), text(&r["kind"]).to_owned()))
         .collect();
+    let bundle = crate::holiday_source::shared().bundle_snapshot();
     Ok(move |date: NaiveDate| {
-        holidays::day_type(date, changes.get(&date.to_string()).map(String::as_str))
+        holidays::day_type_with_bundle(
+            date,
+            changes.get(&date.to_string()).map(String::as_str),
+            &bundle,
+        )
     })
 }
 

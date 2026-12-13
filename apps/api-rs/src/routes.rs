@@ -252,6 +252,7 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
         "/events" | "/events/{id}" => events::route(db, uid, org, m, id, input, query).await,
         "/occurrences" => events::occurrences(db, uid, query).await,
         "/almanac" => almanac(db, query, &user["settings"]).await,
+        "/holidays/status" => Ok(crate::holiday_source::shared().status_json()),
         "/adjustments" | "/adjustments/{id}" => adjustments(db, m, id, input, user["orgRole"] == "admin").await,
         _ => Err(error(404, "Not found")),
     }
@@ -582,14 +583,20 @@ async fn almanac(db: &mut Db, query: &Value, settings: &Value) -> Result<Value> 
     .into_iter()
     .map(|r| (text(&r["date"]).to_owned(), r["label"].clone()))
     .collect();
+    let bundle = crate::holiday_source::shared().bundle_snapshot();
     let mut days = Vec::new();
     while day < last {
-        days.push(holidays::almanac(
+        let (mut info, source) = holidays::almanac_with_bundle(
             day,
             flag(&settings["showSolarTerms"]),
             flag(&settings["showAuspicious"]),
             changes.get(&day.to_string()).and_then(Value::as_str),
-        )?);
+            &bundle,
+        )?;
+        if let Some(src) = source {
+            info["adjustmentSource"] = json!(src);
+        }
+        days.push(info);
         day = day.succ_opt().unwrap();
     }
     Ok(json!(days))

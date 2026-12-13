@@ -105,6 +105,11 @@ impl Client {
         Self::json(request).await
     }
 
+    pub async fn holidays_status(&self) -> Result<HolidayStatus, Error> {
+        let request = self.request(Method::GET, &["holidays", "status"]);
+        Self::json(request).await
+    }
+
     pub async fn adjustments(&self) -> Result<Vec<Adjustment>, Error> {
         let request = self.request(Method::GET, &["adjustments"]);
         Self::json(request).await

@@ -132,6 +132,23 @@ pub struct Day {
     pub auspicious_day: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auspicious_hours: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjustment_source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HolidayStatus {
+    pub schema_version: u32,
+    pub bundle_version: u64,
+    pub published_at: String,
+    pub valid_years: Vec<i32>,
+    pub entry_count: usize,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_refresh_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

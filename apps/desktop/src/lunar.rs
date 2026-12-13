@@ -104,6 +104,19 @@ pub fn solar_to_lunar(date: NaiveDate) -> LunarDate {
     }
 }
 
+/// Return Vietnamese holiday / make-up day labels from the verified signed bundle.
+pub fn holiday_labels(date: NaiveDate) -> Vec<&'static str> {
+    let Ok(l) = vietcal_core::lunar::solar_to_lunar(date) else {
+        return Vec::new();
+    };
+    vietcal_core::holidays::labels(date, &l)
+}
+
+/// Return `"dayOff"`, `"workingDay"`, or `None` from the verified signed bundle.
+pub fn holiday_day_type(date: NaiveDate) -> Option<&'static str> {
+    vietcal_core::holidays::embedded_bundle().day_type(date)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +167,20 @@ mod tests {
         assert!(!dec9.short_label().contains("ÂL"));
         assert!(!dec9.full_label().contains("ÂL"));
         assert!(dec9.full_label_with_can_chi().contains("năm Bính Ngọ"));
+    }
+
+    #[test]
+    fn offline_signed_bundle_surfaces_tet_2027_and_makeup_day() {
+        let tet_2027 = d(2027, 2, 6);
+        assert!(holiday_labels(tet_2027).contains(&"Tết Nguyên đán"));
+        assert_eq!(holiday_day_type(tet_2027), Some("dayOff"));
+
+        let makeup_2027 = d(2027, 1, 30);
+        assert!(
+            holiday_labels(makeup_2027)
+                .iter()
+                .any(|l| l.contains("Làm bù"))
+        );
+        assert_eq!(holiday_day_type(makeup_2027), Some("workingDay"));
     }
 }
