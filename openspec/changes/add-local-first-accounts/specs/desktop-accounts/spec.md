@@ -95,42 +95,54 @@ The desktop SHALL enable server collaboration only for a signed-in F-Eco user wi
 - **WHEN** the user creates an event
 - **THEN** invitations, rooms and booking pages are not offered and the event saves to the device calendar.
 
-### Requirement: Google secret iCal
+### Requirement: Browser sign-in for Google and Microsoft
 **Đợt:** MVP
 
-The desktop SHALL subscribe to Google Calendar using its secret iCal URL and expose the calendar as read-only.
+The desktop SHALL connect Google and Microsoft calendars with one sign-in button that uses the system browser, PKCE and a loopback redirect, SHALL request only read-only calendar scopes, and SHALL store refresh tokens in the OS keychain.
 
-#### Scenario: Add a Google calendar
+#### Scenario: Connect Google
 
-- **GIVEN** a valid secret iCal URL from Google Calendar
-- **WHEN** the user links the calendar
-- **THEN** its events appear without F-Eco sign-in and the calendar's create, edit and delete controls are disabled.
+- **GIVEN** a configured Google client ID
+- **WHEN** the user taps Đăng nhập bằng Google and approves access in the browser
+- **THEN** the app lists the account's calendars all checked, and after Xong their events appear read-only without typing any address.
 
-### Requirement: CalDAV connections
+#### Scenario: Canceled or mismatched sign-in
+
+- **GIVEN** an active sign-in attempt
+- **WHEN** the user cancels, the attempt times out or the callback state differs
+- **THEN** no account is added and the device calendar is unchanged.
+
+#### Scenario: Revoked access
+
+- **GIVEN** a linked Google or Microsoft calendar
+- **WHEN** the refresh token is rejected
+- **THEN** the cached events stay visible and the calendar row asks the user to sign in again.
+
+### Requirement: Apple calendars
 **Đợt:** MVP
 
-The desktop SHALL discover read-only iCloud calendars using an Apple Account and app-specific password, and SHALL support other CalDAV servers over HTTPS.
+The desktop SHALL read Apple calendars from the system calendars on macOS after one permission prompt, and on Windows and Linux SHALL connect iCloud over CalDAV with an Apple Account and app-specific password, offering a button that opens Apple's page for creating one.
+
+#### Scenario: macOS
+
+- **GIVEN** macOS with iCloud calendars
+- **WHEN** the user chooses Apple and allows calendar access
+- **THEN** the system calendars are listed for selection and shown read-only.
 
 #### Scenario: Invalid credentials
 
-- **GIVEN** an iCloud or generic CalDAV setup
-- **WHEN** authentication fails
-- **THEN** the UI offers credential correction and preserves existing cached calendars.
+- **GIVEN** Windows or Linux and a wrong app-specific password
+- **WHEN** the user submits
+- **THEN** the dialog stays open with a plain error and nothing is added.
 
-#### Scenario: Discover iCloud calendars
-
-- **GIVEN** an Apple Account and valid app-specific password
-- **WHEN** discovery succeeds
-- **THEN** the user can select the calendars to view, and the selected calendars are read-only.
-
-### Requirement: Published and generic ICS feed subscriptions
+### Requirement: Link calendars
 **Đợt:** MVP
 
-The desktop SHALL subscribe to published Outlook, public iCloud and generic HTTPS iCalendar feeds, independent of F-Eco sign-in.
+The desktop SHALL subscribe to a pasted .ics link as a read-only calendar, independent of F-Eco sign-in.
 
 #### Scenario: Refresh failure
 
-- **GIVEN** a subscribed URL with a previously cached snapshot
+- **GIVEN** a subscribed link with a previously cached snapshot
 - **WHEN** a refresh receives invalid ICS
 - **THEN** the prior events and last successful refresh time remain visible with a refresh error.
 

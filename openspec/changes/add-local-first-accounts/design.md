@@ -44,15 +44,33 @@ Keychain failures affect only the linked source.
 
 ## Interface
 
-Mockups live in `docs/mockups/accounts/` (index, empty, add, google, person, menu, feco).
+Mockups live in `docs/mockups/accounts/` (index, empty, add, google, google-pick, outlook, apple, apple-mac, other, person, menu, feco).
 
 - The header shows the storage badge (Lưu trên thiết bị). There is no File-menu account page and no settings or sync dashboard.
 - Sidebar, top to bottom: **Tạo sự kiện**; **Lịch của tôi** with a + button; **Lịch người khác** with a + button; the F-Eco entry pinned to the bottom. Each calendar row is a colour dot checkbox and a name. A … button appears on hover and opens a menu with colour, rename, refresh (one-way sync) and remove.
 - A checkbox shows or hides that calendar on the grid; clicking a group title toggles the whole group. Events keep their calendar colour.
-- The + of Lịch của tôi opens a chooser (Google, Apple iCloud, Outlook, Khác) followed by one connect step: a secret iCal address, Apple ID with app-specific password, a published .ics address, or an .ics/CalDAV address. A failed connect keeps the dialog open with a plain error. Sync state is not shown unless a calendar needs attention, which appears as a small warning on its row.
+- The + of Lịch của tôi opens a chooser (Google, Microsoft, Apple iCloud, Khác); each goes to one short step and nothing is pasted except where noted:
+  - Google and Microsoft: one button (Đăng nhập bằng Google / Microsoft) opens the system browser; back in the app the user sees a list of that account's calendars, all checked, and taps Xong.
+  - Apple, macOS: read the system calendars through EventKit after one operating-system permission prompt; the user checks which to show. No password.
+  - Apple, Windows and Linux: Apple offers no calendar OAuth, so one screen has a button that opens Apple's page for an app-specific password, an Apple Account field and a password field, then CalDAV discovery and the same checkbox list. This is the fewest steps Apple allows.
+  - Khác: one field, "Dán liên kết lịch (.ics)".
+  A failed connect keeps the dialog open with a plain error. Sync state is not shown unless a calendar needs attention, which appears as a small warning on its row.
 - Lịch người khác lists organization members and people who shared a calendar. Its + opens a search box. Searching the organization needs F-Eco; people who already shared appear without it, and the section is hidden when the user has none and is not signed in.
 - F-Eco sign-in is the bottom sidebar entry that opens one small dialog. Signed in, it shows the user's initials and name. Mời họp, rooms and booking pages appear only when signed in.
 - Linked calendars stay read-only and refresh every 15 minutes and on Refresh.
+
+## OAuth sign-in for Google and Microsoft
+
+Both use the system browser with the authorization-code flow, PKCE (S256), a random state and an ephemeral loopback redirect on `127.0.0.1` (random port). Cancellation, timeout or a state mismatch adds nothing. Scopes are read-only: Google `https://www.googleapis.com/auth/calendar.readonly` (plus `openid email` to label the account); Microsoft `Calendars.Read offline_access openid email`. The app never requests write scopes.
+
+Refresh tokens are stored only in the OS keychain, keyed by account ID; access tokens stay in memory. A revoked or expired refresh token marks the account "cần đăng nhập lại" and keeps cached events. Sync is one-way: the app lists the account's calendars, pulls events (Google Calendar API v3 events with sync tokens; Microsoft Graph calendarView delta) and never writes back. Removing the account deletes the token and cache.
+
+**App registrations (owner action; this change creates none).** Google and Microsoft both require the product owner to register VietCalendar:
+
+- Google: a Google Cloud project with the Calendar API enabled, an OAuth consent screen (calendar.readonly is a sensitive scope and needs Google verification for public use) and an OAuth client of type Desktop app. The app needs the client ID; a client secret is issued but treated as non-confidential and may be embedded.
+- Microsoft: a Microsoft Entra app registration (multi-tenant and personal accounts) with a public client redirect `http://localhost` and delegated permission `Calendars.Read`. The app needs the Application (client) ID and the authority (`common`).
+
+Values are read from build-time configuration (for example `VIETCAL_GOOGLE_CLIENT_ID`, `VIETCAL_MS_CLIENT_ID`), never from user input and never committed with secrets. Until a client ID is configured, that provider's sign-in button is hidden and Khác remains available.
 
 ## Rust contract
 
@@ -73,6 +91,6 @@ Mockups live in `docs/mockups/accounts/` (index, empty, add, google, person, men
 
 ## Beta
 
-Google browser OAuth with PKCE, external calendar writes, durable external outbox
+External calendar writes, durable external outbox
 replay, and external conflict recovery are deferred to Beta. Provider permissions must
 be enforced before enabling any external writes.

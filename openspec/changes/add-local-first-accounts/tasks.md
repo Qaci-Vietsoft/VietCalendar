@@ -15,12 +15,16 @@
 
 - [ ] F1. Open the device calendar before authentication and retain launcher handover.
 - [ ] F2. Replace account groups and the File-menu pages with the Lịch của tôi / Lịch người khác sidebar, colour checkboxes, group toggle and hover menu.
-- [ ] F3. Build the + chooser and single-step connect dialogs (Google, iCloud, Outlook, Khác).
+- [ ] F3. Build the + chooser, browser sign-in with calendar checklist for Google and Microsoft, the Apple flows per platform, and the Khác link field.
 - [ ] F4. Add other people's calendars with search and the not-signed-in hint.
 - [ ] F5. Add the unobtrusive F-Eco entry and gate collaboration on sign-in.
 - [ ] F6. Remove the account settings and sync screens; verify imports and reminders on desktop.
 
+## Backend (follow-up for the redesign)
+
+- [ ] B9. Add Google and Microsoft OAuth (PKCE, loopback, read-only scopes), calendar listing, keychain refresh tokens and one-way pull; needs the owner's app registrations.
+- [ ] B10. Read macOS system calendars through EventKit.
+
 ## Beta
 
-- [ ] Add Google OAuth with desktop PKCE and account discovery.
 - [ ] Enable provider-permitted external calendar writes, replay and conflict recovery.
