@@ -2032,6 +2032,8 @@ impl eframe::App for VietCalendarApp {
                                 } else if let Some(clicked) = month_res.clicked_date {
                                     self.anchor_date = clicked;
                                     self.mini_month_date = clicked;
+                                    self.view = CalendarView::Day;
+                                    self.auto_scroll_to_now = true;
                                 }
                             }
                             CalendarView::Agenda => {

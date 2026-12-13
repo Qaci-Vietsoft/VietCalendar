@@ -1293,3 +1293,31 @@ fn create_split_menu_lists_clear_event_kinds_and_opens_selected_kind() {
             .contains("lịch hẹn")
     );
 }
+
+// Scenario (calendar-events): clicking a day in the month grid opens the Day view
+#[test]
+fn month_day_click_opens_day_view() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.state_mut().view = CalendarView::Month;
+    harness.run();
+    // Click an empty spot inside a grid cell (right of the day number, below the header).
+    let pos = egui::pos2(700.0, 400.0);
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.run();
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    }
+    assert_eq!(harness.state().view, CalendarView::Day);
+    assert_eq!(
+        harness.state().anchor_date.format("%Y-%m").to_string(),
+        "2026-12"
+    );
+}

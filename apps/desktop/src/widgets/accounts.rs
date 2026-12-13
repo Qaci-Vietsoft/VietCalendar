@@ -5,6 +5,7 @@ use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::local::{AccountGroup, AccountRequest, ProviderKind, sync_status_text};
 use crate::theme::{ThemeTokens, ds};
+use crate::widgets::brand::{Brand, paint_brand};
 use crate::widgets::vs::{
     VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_menu_frame, vs_message,
 };
@@ -286,6 +287,18 @@ pub fn show_account_dialog(
                     .show(ui, |ui| {
                         ui.set_width(440.0);
                         ui.horizontal(|ui| {
+                            let brand = match state.screen {
+                                AccountScreen::Google => Some(Brand::Google),
+                                AccountScreen::Microsoft => Some(Brand::Microsoft),
+                                AccountScreen::Apple => Some(Brand::Apple),
+                                AccountScreen::Other => Some(Brand::Link),
+                                _ => None,
+                            };
+                            if let Some(brand) = brand {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::hover());
+                                paint_brand(ui.painter(), tokens, r, brand);
+                            }
                             ui.label(
                                 RichText::new(title_for(&state.screen))
                                     .font(font_bold(ds::TEXT_H2))
@@ -320,6 +333,7 @@ pub fn show_account_dialog(
                                 state,
                                 "Một cửa sổ trình duyệt sẽ mở để bạn chọn tài khoản Google. VietCalendar sẽ xem và ghi sự kiện vào lịch Google của bạn (hai chiều).",
                                 "Đăng nhập bằng Google",
+                                Brand::Google,
                                 AccountRequest::Google,
                                 &mut action,
                                 &mut back,
@@ -330,6 +344,7 @@ pub fn show_account_dialog(
                                 state,
                                 "Một cửa sổ trình duyệt sẽ mở để bạn đăng nhập tài khoản Microsoft (Outlook, Microsoft 365). VietCalendar sẽ xem và ghi sự kiện vào lịch của bạn (hai chiều).",
                                 "Đăng nhập bằng Microsoft",
+                                Brand::Microsoft,
                                 AccountRequest::Microsoft,
                                 &mut action,
                                 &mut back,
@@ -375,15 +390,31 @@ fn show_chooser(
     state: &mut AccountDialogState,
     close: &mut bool,
 ) {
-    let items: [(&str, &str, AccountScreen); 4] = [
-        ("Google", "Đăng nhập bằng Google", AccountScreen::Google),
+    let items: [(&str, &str, AccountScreen, Brand); 4] = [
+        (
+            "Google",
+            "Đăng nhập bằng Google",
+            AccountScreen::Google,
+            Brand::Google,
+        ),
         (
             "Microsoft (Outlook)",
             "Đăng nhập bằng Microsoft",
             AccountScreen::Microsoft,
+            Brand::Microsoft,
         ),
-        ("Apple (iCloud)", "Lịch Apple của bạn", AccountScreen::Apple),
-        ("Khác", "Dán liên kết lịch (.ics)", AccountScreen::Other),
+        (
+            "Apple (iCloud)",
+            "Lịch Apple của bạn",
+            AccountScreen::Apple,
+            Brand::Apple,
+        ),
+        (
+            "Khác",
+            "Dán liên kết lịch (.ics)",
+            AccountScreen::Other,
+            Brand::Link,
+        ),
     ];
     let pos = state.anchor;
     let resp = egui::Area::new(egui::Id::NULL.with("account_chooser"))
@@ -392,21 +423,30 @@ fn show_chooser(
         .show(ctx, |ui| {
             vs_menu_frame(tokens).show(ui, |ui| {
                 ui.set_width(280.0);
-                for (title, subtitle, screen) in items {
+                for (title, subtitle, screen, brand) in items {
                     let (rect, r) = ui.allocate_exact_size(vec2(272.0, 54.0), egui::Sense::click());
                     if r.hovered() {
                         ui.painter()
                             .rect_filled(rect, ds::RADIUS_SM, tokens.muted_bg);
                     }
+                    paint_brand(
+                        ui.painter(),
+                        tokens,
+                        egui::Rect::from_center_size(
+                            pos2(rect.left() + 24.0, rect.center().y),
+                            vec2(20.0, 20.0),
+                        ),
+                        brand,
+                    );
                     ui.painter().text(
-                        pos2(rect.left() + 12.0, rect.top() + 18.0),
+                        pos2(rect.left() + 44.0, rect.top() + 18.0),
                         Align2::LEFT_CENTER,
                         title,
                         font_bold(ds::TEXT_BODY_UI),
                         tokens.heading,
                     );
                     ui.painter().text(
-                        pos2(rect.left() + 12.0, rect.top() + 38.0),
+                        pos2(rect.left() + 44.0, rect.top() + 38.0),
                         Align2::LEFT_CENTER,
                         subtitle,
                         font_medium(12.5),
@@ -437,6 +477,7 @@ fn show_oauth(
     state: &mut AccountDialogState,
     explain: &str,
     button: &str,
+    brand: Brand,
     request: AccountRequest,
     action: &mut AccountDialogAction,
     back: &mut bool,
@@ -445,7 +486,7 @@ fn show_oauth(
     body(ui, tokens, explain);
     ui.add_space(14.0);
     ui.add_enabled_ui(!state.busy, |ui| {
-        if vs_button(
+        let resp = vs_button(
             ui,
             tokens,
             if state.busy {
@@ -456,9 +497,17 @@ fn show_oauth(
             VsButtonVariant::Secondary,
             ui.available_width(),
             false,
-        )
-        .clicked()
-        {
+        );
+        paint_brand(
+            ui.painter(),
+            tokens,
+            egui::Rect::from_center_size(
+                pos2(resp.rect.left() + 28.0, resp.rect.center().y),
+                vec2(20.0, 20.0),
+            ),
+            brand,
+        );
+        if resp.clicked() {
             state.busy = true;
             state.error = None;
             *action = AccountDialogAction::Connect(request);

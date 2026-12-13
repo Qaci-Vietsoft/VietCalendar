@@ -9,6 +9,7 @@ rust-version.workspace = true
 chrono = "0.4"
 eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wayland", "wgpu", "x11"] }
 egui = "0.37.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
 fsdk = { path = "vendor/fsdk" }
 keyring = "4.2.0"
 notify-rust = "4.19.0"
