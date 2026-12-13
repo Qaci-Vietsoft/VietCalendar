@@ -220,7 +220,7 @@ fn opens_device_calendar_without_sign_in() {
     harness.get_by_label("Cá nhân");
     // F-Eco is one small entry, explained in a line.
     harness.get_by_label("Đăng nhập F-Eco");
-    harness.get_by_label("Thêm lịch của tôi");
+    harness.get_by_label("+ Thêm lịch");
 }
 
 // Scenario (desktop-accounts): Many calendars in one account / Filter the grid
@@ -259,7 +259,7 @@ fn sidebar_groups_by_account_and_filters_with_checkboxes() {
 fn plus_button_opens_the_chooser_with_four_providers() {
     let mut harness = fake_harness(false, Counters::default());
     harness.run();
-    harness.get_by_label("Thêm lịch của tôi").click();
+    harness.get_by_label("+ Thêm lịch").click();
     harness.run();
     assert_eq!(harness.state().account_dialog.screen, AccountScreen::Choose);
     for provider in ["Google", "Microsoft (Outlook)", "Apple (iCloud)", "Khác"] {
@@ -529,7 +529,7 @@ fn render_screens() {
             .expect("save");
     };
     save(&mut harness, "main.png");
-    harness.get_by_label("Thêm lịch của tôi").click();
+    harness.get_by_label("+ Thêm lịch").click();
     save(&mut harness, "chooser.png");
     harness.key_press(egui::Key::Escape);
     harness.run();

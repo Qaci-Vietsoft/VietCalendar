@@ -1,4 +1,5 @@
 pub mod accounts;
+pub mod brand;
 pub mod d3;
 pub mod editor;
 pub mod help;
@@ -17,7 +18,7 @@ use crate::people::{
 use crate::theme::{ThemeMode, ThemeTokens, ds};
 use crate::views::{CalendarView, month_grid_days, shift_months};
 use crate::widgets::accounts::MenuTarget;
-use crate::widgets::vs::vs_menu_frame;
+use crate::widgets::vs::{VsButtonVariant, vs_button, vs_menu_frame};
 use chrono::{Datelike, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
@@ -1582,9 +1583,8 @@ fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
 
 const ROW_W: f32 = 224.0;
 
-/// Section title ("Lịch của tôi") with a round + button; returns the + rect when clicked.
-fn section_title(ui: &mut egui::Ui, tokens: &ThemeTokens, title: &str) -> Option<Rect> {
-    let mut clicked = None;
+/// Section title ("Lịch của tôi", "Lịch người khác").
+fn section_title(ui: &mut egui::Ui, tokens: &ThemeTokens, title: &str) {
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         ui.label(
@@ -1592,21 +1592,14 @@ fn section_title(ui: &mut egui::Ui, tokens: &ThemeTokens, title: &str) -> Option
                 .font(font_bold(13.5))
                 .color(tokens.heading),
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let resp = icon_button(
-                ui,
-                28.0,
-                Icon::Plus,
-                tokens.muted_fg,
-                tokens.muted_bg,
-                &format!("Thêm {}", title.to_lowercase()),
-            );
-            if resp.clicked() {
-                clicked = Some(resp.rect);
-            }
-        });
     });
-    clicked
+}
+
+/// Full-width secondary "+ …" button under a sidebar section; returns its rect when clicked.
+fn section_add_button(ui: &mut egui::Ui, tokens: &ThemeTokens, label: &str) -> Option<Rect> {
+    ui.add_space(4.0);
+    let resp = vs_button(ui, tokens, label, VsButtonVariant::Secondary, ROW_W, true);
+    resp.clicked().then_some(resp.rect)
 }
 
 /// One checkbox row: colour box, name, optional lock, and a … button on hover.
@@ -1720,22 +1713,24 @@ fn account_header_row(
         tokens.muted_fg,
     );
     let badge = Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(20.0, 20.0));
-    let badge_color = match group.kind {
-        crate::local::ProviderKind::Google => Color32::from_rgb(66, 133, 244),
-        crate::local::ProviderKind::Microsoft => Color32::from_rgb(0, 120, 212),
-        crate::local::ProviderKind::Apple => Color32::from_rgb(85, 85, 85),
-        crate::local::ProviderKind::FEco => tokens.cta,
-        _ => Color32::from_rgb(156, 163, 175),
-    };
-    ui.painter()
-        .rect_filled(badge, CornerRadius::same(5), badge_color);
-    ui.painter().text(
-        badge.center(),
-        Align2::CENTER_CENTER,
-        group.kind.badge(),
-        font_bold(11.0),
-        Color32::WHITE,
-    );
+    if let Some(brand) = crate::widgets::brand::Brand::from_provider(group.kind) {
+        crate::widgets::brand::paint_brand(ui.painter(), tokens, badge.shrink(2.0), brand);
+    } else {
+        let badge_color = if group.kind == crate::local::ProviderKind::FEco {
+            tokens.cta
+        } else {
+            Color32::from_rgb(156, 163, 175)
+        };
+        ui.painter()
+            .rect_filled(badge, CornerRadius::same(5), badge_color);
+        ui.painter().text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            group.kind.badge(),
+            font_bold(11.0),
+            Color32::WHITE,
+        );
+    }
     let unsynced = group.unsynced > 0;
     ui.painter().text(
         pos2(rect.left() + 50.0, rect.center().y),
@@ -1789,9 +1784,7 @@ fn show_grouped_body(
     state: &mut SidebarState<'_>,
     result: &mut SidebarResult,
 ) {
-    if let Some(r) = section_title(ui, tokens, "Lịch của tôi") {
-        result.add_anchor = Some(pos2(r.left() - 160.0, r.bottom() + 4.0));
-    }
+    section_title(ui, tokens, "Lịch của tôi");
     ui.add_space(2.0);
     let mut grouped_ids: HashSet<String> = HashSet::new();
     for group in state.account_groups {
@@ -1824,6 +1817,10 @@ fn show_grouped_body(
         }
     }
 
+    if let Some(r) = section_add_button(ui, tokens, "+ Thêm lịch") {
+        result.add_anchor = Some(pos2(r.left(), r.bottom() + 4.0));
+    }
+
     // Lịch người khác: shared / organization calendars and followed colleagues (F-Eco only).
     let has_others = state
         .calendars
@@ -1832,9 +1829,7 @@ fn show_grouped_body(
         || !state.followed_people.is_empty();
     if state.session_name.is_some() || has_others {
         ui.add_space(8.0);
-        if section_title(ui, tokens, "Lịch người khác").is_some() {
-            result.add_person = true;
-        }
+        section_title(ui, tokens, "Lịch người khác");
         ui.add_space(2.0);
         for cal in state
             .calendars
@@ -1904,6 +1899,9 @@ fn show_grouped_body(
         if let Some(id) = removed {
             state.followed_people.retain(|p| p.id != id);
             *state.people_changed = true;
+        }
+        if section_add_button(ui, tokens, "+ Thêm người").is_some() {
+            result.add_person = true;
         }
     }
 

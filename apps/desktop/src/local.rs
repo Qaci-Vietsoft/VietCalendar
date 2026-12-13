@@ -192,6 +192,8 @@ enum Msg {
         items: Vec<(vietcal_client::Occurrence, EventSync)>,
     },
     Fetched(Box<ApiEvent>),
+    /// The event is no longer in the local store (deleted or moved by a remote sync).
+    Gone(String),
     Mutated(Box<MutationOutcome>),
     Failed(String),
     Connected(Result<Option<AccountId>, String>),
@@ -561,6 +563,13 @@ impl CalendarSource for DeviceSource {
                     self.loaded_range = None;
                     self.requested_range = None;
                 }
+                Msg::Gone(id) => {
+                    self.event_calendar.remove(&id);
+                    self.events_cache.remove(&id);
+                    self.occurrences.retain(|o| o.event_id != id);
+                    self.loaded_range = None;
+                    self.requested_range = None;
+                }
                 Msg::Failed(err) => self.error = Some(err),
                 Msg::Connected(res) => {
                     self.connect_result = Some(res.map(|id| self.pending_choice = id));
@@ -599,6 +608,10 @@ impl CalendarSource for DeviceSource {
     }
 
     fn refresh(&mut self, _ctx: &egui::Context) {
+        // "Thử lại": drop the stale error and reload the visible range plus all accounts.
+        self.error = None;
+        self.loaded_range = None;
+        self.requested_range = None;
         self.refresh_all_accounts();
     }
 
@@ -737,9 +750,11 @@ impl CalendarSource for DeviceSource {
         let store = self.store.clone();
         let id = event_id.to_string();
         self.spawn(async move {
+            // `event` reads the current snapshot. Events pulled from Google/Microsoft have no
+            // local revision rows, so `history` is empty for them.
             match store.event(calendar, &id).await {
                 Ok((event, _, _)) => Msg::Fetched(Box::new(event)),
-                Err(err) => Msg::Failed(store_error_text(err)),
+                Err(_) => Msg::Gone(id),
             }
         });
     }
@@ -938,5 +953,58 @@ impl CalendarSource for EmptySource {
     }
     fn list_occurrences(&self, _start: NaiveDate, _end: NaiveDate) -> Vec<Occurrence> {
         Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod not_found_tests {
+    use super::*;
+
+    fn open_source(tag: &str) -> (DeviceSource, tokio::runtime::Runtime) {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let root = std::env::temp_dir().join(format!("vietcal-local-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let source = DeviceSource::open(root, rt.handle().clone(), &egui::Context::default())
+            .expect("open store");
+        (source, rt)
+    }
+
+    // Retry ("Thử lại") must clear the shown error and reload, not leave the popup stuck.
+    #[test]
+    fn retry_clears_error() {
+        let (mut source, _rt) = open_source("retry");
+        source.tx.send(Msg::Failed("lỗi".into())).unwrap();
+        source.poll();
+        assert_eq!(source.error(), Some("lỗi"));
+        source.refresh(&egui::Context::default());
+        assert_eq!(source.error(), None);
+        assert!(source.requested_range.is_none());
+    }
+
+    // An event that vanished from the store (deleted/moved remotely) is dropped silently
+    // instead of raising "Không tìm thấy sự kiện".
+    #[test]
+    fn vanished_event_is_dropped_without_error() {
+        let (mut source, _rt) = open_source("gone");
+        source
+            .event_calendar
+            .insert("e1".into(), CalendarId::from_str(&uuid_str()).unwrap());
+        source.fetch_event("e1", None, &egui::Context::default());
+        for _ in 0..100 {
+            source.poll();
+            if !source.owns_event("e1") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!source.owns_event("e1"), "stale selection forgotten");
+        assert_eq!(source.error(), None);
+    }
+
+    fn uuid_str() -> String {
+        "00000000-0000-0000-0000-000000000001".to_string()
     }
 }
