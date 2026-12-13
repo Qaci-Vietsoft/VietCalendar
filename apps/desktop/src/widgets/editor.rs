@@ -698,18 +698,28 @@ pub fn show_event_editor(
 
                     ui.add_space(8.0);
 
-                    // Guests (directory autocomplete + Vietnamese-name-aware matching)
-                    show_guest_picker(ui, tokens, source, own_email, state);
+                    if source.collaboration_enabled() {
+                        // Guests (directory autocomplete + Vietnamese-name-aware matching)
+                        show_guest_picker(ui, tokens, source, own_email, state);
 
-                    ui.add_space(8.0);
+                        ui.add_space(8.0);
 
-                    // Scheduling assistant ("Tìm giờ chung")
-                    show_slot_suggestions(ctx, ui, tokens, source, state);
+                        // Scheduling assistant ("Tìm giờ chung")
+                        show_slot_suggestions(ctx, ui, tokens, source, state);
 
-                    ui.add_space(8.0);
+                        ui.add_space(8.0);
 
-                    // Rooms / resources with conflict check
-                    show_room_picker(ctx, ui, tokens, source, state);
+                        // Rooms / resources with conflict check
+                        show_room_picker(ctx, ui, tokens, source, state);
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "Mời họp, chia sẻ lịch và đặt phòng cần đăng nhập F-Eco.",
+                            )
+                            .size(12.5)
+                            .color(tokens.muted),
+                        );
+                    }
 
                     ui.add_space(8.0);
 

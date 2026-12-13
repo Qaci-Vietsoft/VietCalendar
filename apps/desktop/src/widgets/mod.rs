@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod d3;
 pub mod editor;
 pub mod help;
@@ -7,6 +8,7 @@ pub mod vs;
 use crate::data::{Calendar, CalendarGroup};
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
+use crate::local::{AccountGroup, sync_status_text};
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{
     FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonOverlay, matches_vi, next_free_color_index,
@@ -19,6 +21,7 @@ use chrono::{Datelike, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
+use std::collections::HashSet;
 use vietcal_client::{Department, User};
 
 pub struct HeaderAction {
@@ -31,6 +34,8 @@ pub struct HeaderAction {
     pub toggle_theme: bool,
     pub set_lunar_mode: Option<LunarDisplayMode>,
     pub sign_out: bool,
+    pub open_add_account: bool,
+    pub open_account_settings: bool,
     pub refresh: bool,
     pub open_manual: Option<&'static str>,
     pub open_shortcuts: bool,
@@ -56,6 +61,8 @@ impl Default for HeaderAction {
             toggle_theme: false,
             set_lunar_mode: None,
             sign_out: false,
+            open_add_account: false,
+            open_account_settings: false,
             refresh: false,
             open_manual: None,
             open_shortcuts: false,
@@ -79,6 +86,10 @@ pub struct HeaderState<'a> {
     pub user_name: Option<&'a str>,
     pub server_url: &'a mut String,
     pub is_authenticated: bool,
+    /// Device-first workspace: show the storage badge and the File menu, hide the server field.
+    pub device_mode: bool,
+    pub context_label: Option<&'a str>,
+    pub file_menu_open: &'a mut bool,
     pub view_menu_open: &'a mut bool,
     pub settings_menu_open: &'a mut bool,
     pub help_menu_open: &'a mut bool,
@@ -101,6 +112,9 @@ pub fn show_header(
         user_name,
         server_url,
         is_authenticated,
+        device_mode,
+        context_label,
+        file_menu_open,
         view_menu_open,
         settings_menu_open,
         help_menu_open,
@@ -114,6 +128,7 @@ pub fn show_header(
     let mut settings_btn_rect = Rect::NOTHING;
     let mut help_btn_rect = Rect::NOTHING;
     let mut bell_btn_rect = Rect::NOTHING;
+    let mut file_btn_rect = Rect::NOTHING;
 
     Frame::new()
         .fill(tokens.card)
@@ -149,6 +164,28 @@ pub fn show_header(
                             .color(tokens.heading),
                     ),
                 );
+
+                // Tệp menu (accounts + import/export), device-first workspace
+                if device_mode {
+                    let file_resp = ui.add(
+                        egui::Button::new(
+                            RichText::new("Tệp")
+                                .font(font_bold(ds::TEXT_SMALL))
+                                .color(tokens.heading),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(ds::RADIUS_SM)
+                        .min_size(vec2(56.0, 40.0)),
+                    );
+                    file_btn_rect = file_resp.rect;
+                    if file_resp.clicked() {
+                        *file_menu_open = !*file_menu_open;
+                        *view_menu_open = false;
+                        *settings_menu_open = false;
+                        *help_menu_open = false;
+                    }
+                }
 
                 // Hôm nay button (r-sm 8px, 40px height)
                 let today_btn = egui::Button::new(
@@ -191,7 +228,26 @@ pub fn show_header(
                 }
 
                 ui.add_space(6.0);
-                let period_title = format_period_title(current_view, anchor_date);
+                let mut period_title = format_period_title(current_view, anchor_date);
+                if device_mode {
+                    // Keep the right-hand controls clear of the title on narrow windows by
+                    // dropping the secondary (lunar) part first.
+                    let room = ui.available_width() - 520.0;
+                    let full_w = ui
+                        .painter()
+                        .layout_no_wrap(
+                            period_title.clone(),
+                            font_bold(ds::TEXT_H3),
+                            tokens.heading,
+                        )
+                        .size()
+                        .x;
+                    if full_w > room
+                        && let Some((first, _)) = period_title.split_once(" · ")
+                    {
+                        period_title = first.to_string();
+                    }
+                }
                 ui.label(
                     RichText::new(period_title)
                         .font(font_bold(ds::TEXT_H3))
@@ -203,20 +259,46 @@ pub fn show_header(
                     ui.spacing_mut().item_spacing.x = 4.0;
                     ui.add_space(2.0);
 
-                    // Avatar (V-Launcher style: rounded 10px, vs-info-bg / vs-info-fg)
-                    let (av_rect, av_resp) =
-                        ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(av_rect, CornerRadius::same(10), tokens.info_bg);
-                    ui.painter().text(
-                        av_rect.center(),
-                        Align2::CENTER_CENTER,
-                        user_initials,
-                        font_bold(13.0),
-                        tokens.info_fg,
-                    );
-                    if let Some(name) = user_name {
-                        av_resp.on_hover_text(name);
+                    if let Some(label) = context_label {
+                        // Storage badge: where the visible calendars are kept.
+                        let galley = ui.painter().layout_no_wrap(
+                            label.to_string(),
+                            font_bold(ds::TEXT_SMALL),
+                            tokens.info_fg,
+                        );
+                        let (pill_rect, pill_resp) = ui.allocate_exact_size(
+                            vec2(galley.size().x + 28.0, 32.0),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter()
+                            .rect_filled(pill_rect, ds::RADIUS_SM, tokens.info_bg);
+                        ui.painter().galley(
+                            pos2(
+                                pill_rect.left() + 14.0,
+                                pill_rect.center().y - galley.size().y / 2.0,
+                            ),
+                            galley,
+                            tokens.info_fg,
+                        );
+                        if let Some(name) = user_name {
+                            pill_resp.on_hover_text(name);
+                        }
+                    } else {
+                        // Avatar (V-Launcher style: rounded 10px, vs-info-bg / vs-info-fg)
+                        let (av_rect, av_resp) =
+                            ui.allocate_exact_size(vec2(36.0, 36.0), egui::Sense::hover());
+                        ui.painter()
+                            .rect_filled(av_rect, CornerRadius::same(10), tokens.info_bg);
+                        ui.painter().text(
+                            av_rect.center(),
+                            Align2::CENTER_CENTER,
+                            user_initials,
+                            font_bold(13.0),
+                            tokens.info_fg,
+                        );
+                        if let Some(name) = user_name {
+                            av_resp.on_hover_text(name);
+                        }
                     }
 
                     ui.add_space(6.0);
@@ -461,6 +543,56 @@ pub fn show_header(
         }
     }
 
+    // File menu: accounts and import/export
+    if *file_menu_open {
+        let pos = pos2(file_btn_rect.left(), file_btn_rect.bottom() + 4.0);
+        let area_resp = egui::Area::new(ui.scope_id().with("file_dropdown_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                vs_menu_frame(tokens).show(ui, |ui| {
+                    ui.set_width(228.0);
+                    let item = |ui: &mut egui::Ui, label: &str| {
+                        ui.add(
+                            egui::Button::new(
+                                RichText::new(label)
+                                    .font(font_medium(ds::TEXT_SMALL))
+                                    .color(tokens.fg),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(ds::RADIUS_SM)
+                            .min_size(vec2(220.0, 36.0)),
+                        )
+                        .clicked()
+                    };
+                    if item(ui, "Thêm tài khoản…") {
+                        action.open_add_account = true;
+                        *file_menu_open = false;
+                    }
+                    if item(ui, "Cài đặt tài khoản…") {
+                        action.open_account_settings = true;
+                        *file_menu_open = false;
+                    }
+                    ui.separator();
+                    if item(ui, "Nhập / xuất .ics…") {
+                        action.open_ics_dialog = true;
+                        *file_menu_open = false;
+                    }
+                    if item(ui, "Nhập thời khóa biểu…") {
+                        action.open_timetable_dialog = true;
+                        *file_menu_open = false;
+                    }
+                });
+            });
+        if ui.input(|i| i.pointer.any_click())
+            && !area_resp.response.hovered()
+            && !file_btn_rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
+        {
+            *file_menu_open = false;
+        }
+    }
+
     // Settings popup (Theme toggle + Lunar mode)
     if *settings_menu_open {
         let pos = pos2(
@@ -606,17 +738,18 @@ pub fn show_header(
                                 action.open_timetable_dialog = true;
                                 *settings_menu_open = false;
                             }
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new("Đăng ký lịch (.ics)")
-                                            .size(12.5)
-                                            .color(tokens.ink),
+                            if !device_mode
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("Đăng ký lịch (.ics)")
+                                                .size(12.5)
+                                                .color(tokens.ink),
+                                        )
+                                        .fill(tokens.field)
+                                        .stroke(Stroke::new(1.0, tokens.line)),
                                     )
-                                    .fill(tokens.field)
-                                    .stroke(Stroke::new(1.0, tokens.line)),
-                                )
-                                .clicked()
+                                    .clicked()
                             {
                                 action.open_subscription_dialog = true;
                                 *settings_menu_open = false;
@@ -624,18 +757,20 @@ pub fn show_header(
                         });
 
                         ui.add_space(12.0);
-                        ui.label(
-                            RichText::new("Máy chủ")
-                                .font(font_bold(12.5))
-                                .color(tokens.muted_fg),
-                        );
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::TextEdit::singleline(server_url)
-                                .desired_width(228.0)
-                                .hint_text("http://127.0.0.1:3000"),
-                        );
-                        ui.add_space(8.0);
+                        if !device_mode {
+                            ui.label(
+                                RichText::new("Máy chủ")
+                                    .font(font_bold(12.5))
+                                    .color(tokens.muted_fg),
+                            );
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::TextEdit::singleline(server_url)
+                                    .desired_width(228.0)
+                                    .hint_text("http://127.0.0.1:3000"),
+                            );
+                            ui.add_space(8.0);
+                        }
                         ui.horizontal(|ui| {
                             let refresh_btn = egui::Button::new(
                                 RichText::new("Tải lại")
@@ -775,6 +910,12 @@ pub struct SidebarState<'a> {
     pub show_birthdays: &'a mut bool,
     pub calendars: &'a mut [Calendar],
     pub status_hint: &'a mut Option<String>,
+    /// Device-first workspace: calendars grouped by account (empty for legacy server-only mode).
+    pub account_groups: &'a [AccountGroup],
+    pub collapsed_groups: &'a mut HashSet<String>,
+    /// `true` while the device/linked-account group is active; `false` for the F-Eco server context.
+    pub device_active: bool,
+    pub feco_label: Option<&'a str>,
 }
 
 pub struct SidebarResult {
@@ -783,6 +924,11 @@ pub struct SidebarResult {
     pub open_contacts: bool,
     pub create_btn_rect: Rect,
     pub people_box_rect: Rect,
+    pub add_account: bool,
+    pub open_account_settings: bool,
+    pub sign_in_feco: bool,
+    /// `Some(true)` = switch to the device group, `Some(false)` = switch to F-Eco.
+    pub switch_context: Option<bool>,
 }
 
 impl Default for SidebarResult {
@@ -793,6 +939,10 @@ impl Default for SidebarResult {
             open_contacts: false,
             create_btn_rect: Rect::NOTHING,
             people_box_rect: Rect::NOTHING,
+            add_account: false,
+            open_account_settings: false,
+            sign_in_feco: false,
+            switch_context: None,
         }
     }
 }
@@ -800,10 +950,24 @@ impl Default for SidebarResult {
 pub fn show_sidebar(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
-    state: SidebarState<'_>,
+    mut state: SidebarState<'_>,
 ) -> SidebarResult {
     let mut result = SidebarResult::default();
 
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            show_sidebar_contents(ui, tokens, &mut state, &mut result);
+        });
+    result
+}
+
+fn show_sidebar_contents(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
     Frame::new()
         .fill(tokens.card)
         .inner_margin(Margin {
@@ -862,6 +1026,16 @@ pub fn show_sidebar(
             }
 
             ui.add_space(16.0);
+
+            // F-Eco context: one tap back to the device group and linked accounts.
+            if !state.account_groups.is_empty() && !state.device_active {
+                ui.add_space(6.0);
+                if account_group_header(ui, tokens, "Thiết bị này & tài khoản khác", Some(false))
+                    .clicked()
+                {
+                    result.switch_context = Some(true);
+                }
+            }
 
             // Mini month header
             ui.horizontal(|ui| {
@@ -992,6 +1166,8 @@ pub fn show_sidebar(
 
             ui.add_space(10.0);
 
+            let server_features = state.account_groups.is_empty() || !state.device_active;
+            if server_features {
             // Tìm người box (VietSoft TextField: vs-bg fill, 1px vs-border, r-sm 8px)
             let people_frame = Frame::new()
                 .fill(tokens.bg)
@@ -1220,6 +1396,12 @@ pub fn show_sidebar(
 
             ui.add_space(4.0);
 
+            }
+
+            if !state.account_groups.is_empty() && state.device_active {
+                ui.add_space(6.0);
+                show_account_groups(ui, tokens, state, result);
+            } else {
             // Lịch của tôi
             show_calendar_group(
                 ui,
@@ -1306,9 +1488,157 @@ pub fn show_sidebar(
                 state.calendars,
                 CalendarGroup::Other,
             );
-        });
+            }
 
-    result
+            if !state.account_groups.is_empty() {
+                show_account_footer(ui, tokens, state, result);
+            }
+        });
+}
+
+fn account_group_header(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    title: &str,
+    open: Option<bool>,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(224.0, 30.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(4), tokens.muted_bg);
+    }
+    if let Some(open) = open {
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(14.0, 14.0)),
+            if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            },
+            tokens.muted_fg,
+        );
+    }
+    ui.painter().text(
+        pos2(rect.left() + 28.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        font_bold(13.5),
+        tokens.heading,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.to_string()));
+    resp
+}
+
+/// Sidebar groups for the device workspace: device first, then each linked account.
+fn show_account_groups(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
+    for group in state.account_groups {
+        let key = group.id.to_string();
+        let open = !state.collapsed_groups.contains(&key);
+        if account_group_header(ui, tokens, &group.label, Some(open)).clicked() {
+            if open {
+                state.collapsed_groups.insert(key.clone());
+            } else {
+                state.collapsed_groups.remove(&key);
+            }
+        }
+        if !open {
+            continue;
+        }
+        if !group.is_device() && group.state != crate::local::AccountSyncState::Idle {
+            let status = sync_status_text(group);
+            ui.horizontal(|ui| {
+                ui.add_space(28.0);
+                ui.label(
+                    RichText::new(status)
+                        .font(font_medium(11.5))
+                        .color(tokens.muted_fg),
+                );
+            });
+        }
+        for id in &group.calendar_ids {
+            if let Some(cal) = state.calendars.iter_mut().find(|c| &c.id == id) {
+                show_calendar_row(ui, tokens, cal);
+            }
+        }
+        ui.add_space(4.0);
+    }
+    if let Some(label) = state.feco_label {
+        let title = format!("F-Eco · {label}");
+        if account_group_header(ui, tokens, &title, Some(false)).clicked() {
+            result.switch_context = Some(false);
+        }
+    }
+}
+
+fn show_account_footer(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
+    ui.add_space(8.0);
+    let (line, _) = ui.allocate_exact_size(vec2(224.0, 1.0), egui::Sense::hover());
+    ui.painter().line_segment(
+        [line.left_center(), line.right_center()],
+        Stroke::new(1.0, tokens.border),
+    );
+    ui.add_space(6.0);
+    let link = |ui: &mut egui::Ui, icon: Icon, text: &str| -> bool {
+        let (rect, resp) = ui.allocate_exact_size(vec2(224.0, 34.0), egui::Sense::click());
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(4), tokens.muted_bg);
+        }
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(16.0, 16.0)),
+            icon,
+            tokens.active_nav_fg(),
+        );
+        ui.painter().text(
+            pos2(rect.left() + 30.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            font_medium(13.5),
+            tokens.active_nav_fg(),
+        );
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.to_string()));
+        resp.clicked()
+    };
+    if link(ui, Icon::Plus, "Thêm tài khoản") {
+        result.add_account = true;
+    }
+    if link(ui, Icon::Settings, "Cài đặt tài khoản") {
+        result.open_account_settings = true;
+    }
+    if state.device_active && state.feco_label.is_none() {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Tìm người, mời họp, chia sẻ lịch và đặt phòng cần đăng nhập F-Eco.")
+                .font(font_medium(11.5))
+                .color(tokens.muted_fg),
+        );
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new("Đăng nhập F-Eco")
+                        .font(font_bold(12.5))
+                        .color(tokens.active_nav_fg()),
+                )
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE),
+            )
+            .clicked()
+        {
+            result.sign_in_feco = true;
+        }
+    }
 }
 
 fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
@@ -1355,6 +1685,12 @@ fn show_calendar_group(
     }
 
     for cal in calendars.iter_mut().filter(|c| c.group == group) {
+        show_calendar_row(ui, tokens, cal);
+    }
+}
+
+fn show_calendar_row(ui: &mut egui::Ui, tokens: &ThemeTokens, cal: &mut Calendar) {
+    {
         let color = tokens.resolve_calendar_color(&cal.color);
         let (row_rect, row_resp) = ui.allocate_exact_size(vec2(224.0, 28.0), egui::Sense::click());
         if row_resp.hovered() {

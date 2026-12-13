@@ -4,6 +4,7 @@ pub use vietcal_store::legacy as cache;
 pub mod data;
 pub mod fonts;
 pub mod icons;
+pub mod local;
 pub mod lunar;
 pub mod notifications;
 pub mod people;

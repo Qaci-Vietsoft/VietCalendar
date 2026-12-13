@@ -2,6 +2,9 @@
 
 ## 12/2026
 
+- **Mở là dùng ngay**: không còn màn đăng nhập. Lịch **Thiết bị này · Cá nhân** hiện ngay và lưu trên máy, kể cả khi không có mạng. Đăng nhập F-Eco chỉ cần khi muốn mời họp, chia sẻ, tìm người hoặc đặt phòng.
+- **Thêm tài khoản**: đưa lịch Google (địa chỉ iCal bí mật), iCloud, Outlook (lịch đã xuất bản) và lịch .ics/CalDAV vào thanh bên, mỗi tài khoản một nhóm. Các lịch này chỉ đọc và tự làm mới mỗi 15 phút; xem **Cài đặt tài khoản** để làm mới hoặc gỡ.
+
 - Nút mặt trăng trên thanh đầu trang (phím `L`) bật hoặc tắt ngày âm cho mọi ngày.
 - Giao diện gọn hơn: nền phẳng, một menu chọn chế độ xem, lịch âm chỉ ở mùng 1 và rằm.
 - **Tìm người**: chồng lịch đồng nghiệp lên lịch của bạn.

@@ -296,7 +296,34 @@ pub fn format_local_rfc3339(dt: NaiveDateTime) -> String {
 /// Abstract source of calendars, occurrences, and event mutations.
 pub trait CalendarSource {
     fn list_calendars(&self) -> Vec<Calendar>;
+    /// Calendars grouped by account (device-first workspace); empty for server-only sources.
+    fn account_groups(&self) -> Vec<crate::local::AccountGroup> {
+        Vec::new()
+    }
     fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence>;
+
+    /// Invitations, sharing, people search, rooms and booking need an F-Eco server account.
+    fn collaboration_enabled(&self) -> bool {
+        true
+    }
+
+    // Linked accounts (device-first workspace)
+    fn connect_account(&mut self, _request: crate::local::AccountRequest) {}
+    fn take_connect_result(&mut self) -> Option<Result<(), String>> {
+        None
+    }
+    fn refresh_account(&mut self, _account: vietcal_store::AccountId) {}
+    fn remove_account(&mut self, _account: vietcal_store::AccountId) {}
+    fn select_account_calendars(
+        &mut self,
+        _account: vietcal_store::AccountId,
+        _selected: Vec<String>,
+    ) {
+    }
+    fn take_remove_result(&mut self) -> Option<Result<(), String>> {
+        None
+    }
+
     fn ensure_range(&mut self, _start: NaiveDate, _end: NaiveDate, _ctx: &egui::Context) {}
     /// Drain any background fetch updates; returns `true` when the calendar list changed.
     fn poll(&mut self) -> bool {

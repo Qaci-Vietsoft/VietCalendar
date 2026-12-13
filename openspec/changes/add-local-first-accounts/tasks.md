@@ -13,12 +13,12 @@
 
 ## Frontend
 
-- [ ] F1. Open the device calendar before authentication and retain launcher handover.
-- [ ] F2. Add File menu, account groups and source-aware event editor.
-- [ ] F3. Build Google secret iCal, iCloud, generic CalDAV and published-feed setup forms.
-- [ ] F4. Build account settings, calendar selection, refresh and removal.
-- [ ] F5. Expose read-only links, last refresh and recoverable source errors.
-- [ ] F6. Gate collaboration on optional F-Eco sign-in and verify local imports/reminders on desktop.
+- [x] F1. Open the device calendar before authentication and retain launcher handover.
+- [x] F2. Add File menu, account groups and source-aware event editor.
+- [x] F3. Build Google secret iCal, iCloud, generic CalDAV and published-feed setup forms.
+- [x] F4. Build account settings, calendar selection, refresh and removal.
+- [x] F5. Expose read-only links, last refresh and recoverable source errors.
+- [x] F6. Gate collaboration on optional F-Eco sign-in and verify local imports/reminders on desktop.
 
 ## Beta
 

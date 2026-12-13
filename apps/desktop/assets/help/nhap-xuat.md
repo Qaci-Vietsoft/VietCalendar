@@ -4,13 +4,13 @@ Mục đích: đưa lịch ra thành tệp .ics để mở ở ứng dụng khá
 
 **Xuất lịch**
 
-1. Bấm **Cài đặt và công cụ**, rồi chọn **Nhập / xuất .ics**.
+1. Bấm **Tệp**, rồi chọn **Nhập / xuất .ics**.
 2. Chọn lịch trong mục **Xuất từ lịch**.
 3. Bấm **Xuất lịch**, rồi bấm **Tải tệp .ics**.
 
 **Nhập lịch**
 
-1. Bấm **Cài đặt và công cụ**, rồi chọn **Nhập / xuất .ics**.
+1. Bấm **Tệp**, rồi chọn **Nhập / xuất .ics**.
 2. Bấm **Chọn tệp .ics** và chọn tệp trên máy.
 3. Chọn lịch đích trong mục **Nhập vào lịch**.
 4. Bấm **Nhập lịch**. Kết quả hiện dạng: đã thêm bao nhiêu sự kiện và bỏ qua bao nhiêu sự kiện trùng.

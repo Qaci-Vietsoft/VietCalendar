@@ -4,6 +4,14 @@
 
 Lịch đó được chia sẻ cho bạn với quyền thấp hơn. Ứng dụng báo **Bạn chỉ có quyền xem lịch này.** Nhờ chủ lịch nâng quyền trong **Sửa và chia sẻ**.
 
+## Vì sao không sửa được sự kiện của lịch Google, iCloud hoặc Outlook?
+
+Các lịch ngoài chỉ đọc: VietCalendar không gửi thay đổi ngược lên nơi gốc. Sửa sự kiện ở ứng dụng gốc, rồi bấm **Làm mới** trong **Cài đặt tài khoản** (hoặc đợi tối đa 15 phút).
+
+## Vì sao không thấy mời họp, Tìm người hay đặt phòng?
+
+Các tính năng này cần tài khoản F-Eco. Bấm **Đăng nhập F-Eco** ở thanh bên, hoặc **Tệp → Thêm tài khoản → F-Eco**.
+
 ## Vì sao tôi chỉ thấy “bận” mà không thấy tên sự kiện?
 
 Người chủ lịch chỉ cho bạn quyền **Chỉ xem bận/rảnh**. Ứng dụng báo **Bạn chỉ thấy thời gian bận của lịch này.**
@@ -22,6 +30,6 @@ Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và s�
 
 ## Tôi cài VietCalendar lên máy được không?
 
-Mở VietCalendar từ F-Launcher. Để chạy bản phát triển cục bộ, xem hướng dẫn Chạy ứng dụng desktop trong README.
+Mở VietCalendar từ F-Launcher. Để chạy bản phát triển cục bộ, xem hướng dẫn Chạy ứng dụng desktop trong README. Lịch trên máy dùng được ngay, không cần đăng nhập.
 
 > Chưa tìm thấy câu trả lời? Mở **Trợ giúp**, rồi bấm **Xem lại giới thiệu** hoặc đọc **Có gì mới**.
