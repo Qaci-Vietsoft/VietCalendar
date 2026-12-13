@@ -368,11 +368,16 @@ impl Store {
         let mut db = self.db()?;
         let tx = db.transaction()?;
         tx.execute("DELETE FROM account WHERE id=?1", [account.to_string()])?;
-        match entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(_) => return Err(StoreError::KeychainLocked),
-        }
         tx.commit()?;
+        // Removal must work without a usable keychain: delete the credential best-effort and warn.
+        match entry(account).map(|entry| entry.delete_credential()) {
+            Ok(Ok(())) | Ok(Err(keyring::Error::NoEntry)) => {}
+            Ok(Err(_)) | Err(_) => {
+                eprintln!(
+                    "[vietcal-store] warning: could not delete a stored credential from the OS keychain"
+                );
+            }
+        }
         self.notify(StoreChange::Account(account));
         Ok(())
     }

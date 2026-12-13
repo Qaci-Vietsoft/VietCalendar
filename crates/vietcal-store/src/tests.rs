@@ -214,3 +214,22 @@ async fn linked_snapshot_is_read_only_and_replaces_only_its_source() {
         "Device"
     );
 }
+
+#[tokio::test]
+async fn removing_an_account_does_not_need_the_keychain() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let account = AccountId(Uuid::new_v4());
+    {
+        let db = store.db().unwrap();
+        db.execute(
+            "INSERT INTO account(id,provider,label,identity) VALUES (?1,'feed','Feed','f')",
+            [account.to_string()],
+        )
+        .unwrap();
+    }
+    store.remove(account).await.unwrap();
+    let accounts = store.accounts().await.unwrap();
+    assert!(accounts.iter().all(|a| a.id != account));
+    assert!(accounts.iter().any(|a| a.id == DEVICE_ACCOUNT));
+}
