@@ -284,9 +284,19 @@ pub fn show_bell_panel(
     let mut action = BellPanelAction::None;
     let screen = ctx.content_rect();
     let w = 360.0;
+    let min_x = screen.left() + 8.0;
+    let max_x = (screen.right() - w - 8.0).max(min_x);
     let pos = Pos2::new(
-        (anchor.right() - w).clamp(8.0, (screen.right() - w - 8.0).max(8.0)),
-        anchor.bottom() + 6.0,
+        if anchor.is_finite() {
+            (anchor.right() - w).clamp(min_x, max_x)
+        } else {
+            max_x
+        },
+        if anchor.is_finite() {
+            anchor.bottom() + 6.0
+        } else {
+            screen.top() + 8.0
+        },
     );
 
     let area_resp = egui::Area::new(egui::Id::NULL.with("bell_invitations_panel"))

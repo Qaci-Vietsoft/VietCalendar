@@ -120,12 +120,13 @@ pub struct VietCalendarApp {
     view_menu_open: bool,
     settings_menu_open: bool,
     help_menu_open: bool,
+    create_menu_open: bool,
     auto_scroll_to_now: bool,
     people_query: String,
     my_calendars_open: bool,
     other_calendars_open: bool,
     pub show_birthdays: bool,
-    status_hint: Option<String>,
+    pub status_hint: Option<String>,
     fonts_configured: bool,
 
     // D2 authoring, drag, undo & help state
@@ -246,6 +247,7 @@ impl VietCalendarApp {
             view_menu_open: false,
             settings_menu_open: false,
             help_menu_open: false,
+            create_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
@@ -330,6 +332,7 @@ impl VietCalendarApp {
             view_menu_open: false,
             settings_menu_open: false,
             help_menu_open: false,
+            create_menu_open: false,
             auto_scroll_to_now: true,
             people_query: String::new(),
             my_calendars_open: true,
@@ -489,6 +492,10 @@ impl VietCalendarApp {
         self.quick_create.is_some()
     }
 
+    pub fn quick_create_kind(&self) -> Option<vietcal_client::EventKind> {
+        self.quick_create.as_ref().map(|qc| qc.kind)
+    }
+
     pub fn has_event_popover(&self) -> bool {
         self.event_popover.is_some()
     }
@@ -522,14 +529,34 @@ impl VietCalendarApp {
         end_min: i32,
         anchor_rect: Rect,
     ) {
+        self.open_quick_create_with_kind(
+            day,
+            start_min,
+            end_min,
+            anchor_rect,
+            vietcal_client::EventKind::Event,
+        );
+    }
+
+    fn open_quick_create_with_kind(
+        &mut self,
+        day: NaiveDate,
+        start_min: i32,
+        end_min: i32,
+        anchor_rect: Rect,
+        kind: vietcal_client::EventKind,
+    ) {
+        self.create_menu_open = false;
         self.event_popover = None;
-        self.quick_create = Some(QuickCreateState::new(
+        let mut qc = QuickCreateState::new(
             day,
             start_min,
             end_min,
             anchor_rect,
             self.default_writable_calendar_id(),
-        ));
+        );
+        qc.kind = kind;
+        self.quick_create = Some(qc);
     }
 
     fn open_event_popover(&mut self, occ: Occurrence, anchor_rect: Rect, ctx: &egui::Context) {
@@ -1329,6 +1356,7 @@ impl eframe::App for VietCalendarApp {
                             show_birthdays: &mut self.show_birthdays,
                             calendars: &mut self.calendars,
                             status_hint: &mut self.status_hint,
+                            create_menu_open: &mut self.create_menu_open,
                         },
                     );
                     let r = ui.max_rect();
@@ -1346,13 +1374,21 @@ impl eframe::App for VietCalendarApp {
                         self.contacts_dialog.status = None;
                         self.contacts_dialog.error = None;
                     }
-                    if side.create_clicked {
-                        self.open_quick_create_at(
+                    if self.create_menu_open {
+                        self.quick_create = None;
+                    }
+                    if let Some(kind) = side.create_kind {
+                        self.open_quick_create_with_kind(
                             self.anchor_date,
                             9 * 60,
                             10 * 60,
                             side.create_btn_rect,
+                            kind,
                         );
+                    }
+                    if side.create_appointment {
+                        self.status_hint =
+                            Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
                     }
                 });
             if people_query_changed {
