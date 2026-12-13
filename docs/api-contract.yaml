@@ -7,7 +7,9 @@ info:
     identifier: LicenseRef-All-Rights-Reserved
   description: JSON API with cookie and bearer sessions. Ranges use inclusive starts and exclusive ends.
     IDs and instance keys are opaque strings. See architecture.md for recurrence and
-    access semantics.
+    access semantics. Desktop device calendars and direct Google, CalDAV and ICS connections
+    operate independently of this HTTP API. Existing session and permission requirements
+    apply when a desktop account uses server collaboration.
 servers:
 - url: /api/v1
 tags:

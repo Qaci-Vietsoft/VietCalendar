@@ -29,6 +29,7 @@ pub enum Icon {
     Repeat,
     AlignLeft,
     Globe,
+    Lock,
 }
 
 /// Paint the official VietSoft `VietCalendar.svg` app mark inside `rect` (64×64 viewBox).
@@ -209,6 +210,23 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             painter.add(egui::Shape::line(second.to_vec(), stroke));
             let second_s = [p(17.5, 14.0), p(19.8, 15.8), p(20.5, 19.0)];
             painter.add(egui::Shape::line(second_s.to_vec(), stroke));
+        }
+        Icon::Lock => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(5.0, 11.0), p(19.0, 21.0)),
+                CornerRadius::same((2.0 * s).round() as u8),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            let shackle = [
+                p(8.0, 11.0),
+                p(8.0, 8.0),
+                p(10.0, 5.0),
+                p(14.0, 5.0),
+                p(16.0, 8.0),
+                p(16.0, 11.0),
+            ];
+            painter.add(egui::Shape::line(shackle.to_vec(), stroke));
         }
         Icon::Check => {
             let check_stroke = Stroke::new((2.2 * s).max(1.5), color);

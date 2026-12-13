@@ -116,6 +116,7 @@ pub fn show_quick_create_popover(
     ctx: &egui::Context,
     tokens: &ThemeTokens,
     calendars: &[Calendar],
+    groups: &[crate::local::AccountGroup],
     state: &mut QuickCreateState,
 ) -> QuickCreateAction {
     let mut action = QuickCreateAction::None;
@@ -273,22 +274,8 @@ pub fn show_quick_create_popover(
 
                     ui.add_space(8.0);
 
-                    // Calendar selector
-                    let writable: Vec<&Calendar> = calendars
-                        .iter()
-                        .filter(|c| {
-                            matches!(
-                                c.effective_role,
-                                EffectiveRole::Edit | EffectiveRole::Manage
-                            )
-                        })
-                        .collect();
-                    let current_cal = writable
-                        .iter()
-                        .find(|c| c.id == state.calendar_id)
-                        .or_else(|| writable.first())
-                        .copied();
-                    if let Some(cal) = current_cal {
+                    // Calendar selector (grouped by account)
+                    if let Some(cal) = calendars.iter().find(|c| c.id == state.calendar_id) {
                         let cal_color = tokens.resolve_calendar_color(&cal.color);
                         ui.horizontal(|ui| {
                             let (sq, _) =
@@ -296,18 +283,16 @@ pub fn show_quick_create_popover(
                             ui.painter()
                                 .rect_filled(sq, CornerRadius::same(4), cal_color);
                             ui.add_space(6.0);
-                            let cb = egui::ComboBox::from_id_salt("qc_calendar_combo")
-                                .selected_text(&cal.name)
-                                .show_ui(ui, |ui| {
-                                    for c in &writable {
-                                        ui.selectable_value(
-                                            &mut state.calendar_id,
-                                            c.id.clone(),
-                                            &c.name,
-                                        );
-                                    }
-                                });
-                            cb.response.widget_info(|| {
+                            let cb = crate::widgets::accounts::calendar_picker(
+                                ui,
+                                tokens,
+                                "qc_calendar_combo",
+                                groups,
+                                calendars,
+                                &mut state.calendar_id,
+                                pop_w - 72.0,
+                            );
+                            cb.widget_info(|| {
                                 egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Chọn lịch")
                             });
                         });

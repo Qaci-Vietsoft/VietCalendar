@@ -296,7 +296,57 @@ pub fn format_local_rfc3339(dt: NaiveDateTime) -> String {
 /// Abstract source of calendars, occurrences, and event mutations.
 pub trait CalendarSource {
     fn list_calendars(&self) -> Vec<Calendar>;
+    /// Calendars grouped by account (device-first workspace); empty for server-only sources.
+    fn account_groups(&self) -> Vec<crate::local::AccountGroup> {
+        Vec::new()
+    }
     fn list_occurrences(&self, start: NaiveDate, end: NaiveDate) -> Vec<Occurrence>;
+
+    /// Invitations, sharing, people search, rooms and booking need an F-Eco server account.
+    fn collaboration_enabled(&self) -> bool {
+        true
+    }
+
+    // Optional F-Eco server workspace layered on the device workspace
+    fn attach_feco(&mut self, _source: Box<dyn CalendarSource>) {}
+    fn detach_feco(&mut self) {}
+
+    // Two-way sync state (events waiting to be sent to their provider)
+    fn unsynced_count(&self, _calendar_id: &str) -> usize {
+        0
+    }
+    fn sync_failure(&self) -> Option<String> {
+        None
+    }
+    fn retry_sync(&mut self) {}
+    fn set_calendar_visible(&mut self, _calendar_id: &str, _visible: bool) {}
+    fn set_calendar_color(&mut self, _calendar_id: &str, _hex: &str) {}
+    fn last_used_calendar(&self) -> Option<String> {
+        None
+    }
+    fn set_last_used_calendar(&mut self, _calendar_id: &str) {}
+    /// Account whose calendar checklist should open after a connect step, if any.
+    fn take_pending_choice(&mut self) -> Option<String> {
+        None
+    }
+
+    // Linked accounts (device-first workspace)
+    fn connect_account(&mut self, _request: crate::local::AccountRequest) {}
+    fn take_connect_result(&mut self) -> Option<Result<(), String>> {
+        None
+    }
+    fn refresh_account(&mut self, _account: vietcal_store::AccountId) {}
+    fn remove_account(&mut self, _account: vietcal_store::AccountId) {}
+    fn select_account_calendars(
+        &mut self,
+        _account: vietcal_store::AccountId,
+        _selected: Vec<String>,
+    ) {
+    }
+    fn take_remove_result(&mut self) -> Option<Result<(), String>> {
+        None
+    }
+
     fn ensure_range(&mut self, _start: NaiveDate, _end: NaiveDate, _ctx: &egui::Context) {}
     /// Drain any background fetch updates; returns `true` when the calendar list changed.
     fn poll(&mut self) -> bool {

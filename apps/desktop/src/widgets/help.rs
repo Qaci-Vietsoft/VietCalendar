@@ -22,7 +22,7 @@ pub struct HelpGroup {
 pub const HELP_GROUPS: &[HelpGroup] = &[
     HelpGroup {
         title: "Cơ bản",
-        slugs: &["bat-dau", "su-kien", "moi-khach"],
+        slugs: &["bat-dau", "tai-khoan", "su-kien", "moi-khach"],
     },
     HelpGroup {
         title: "Làm việc nhóm",
@@ -43,6 +43,11 @@ pub const HELP_ARTICLES: &[HelpArticle] = &[
         slug: "bat-dau",
         title: "Bắt đầu",
         body: include_str!("../../assets/help/bat-dau.md"),
+    },
+    HelpArticle {
+        slug: "tai-khoan",
+        title: "Tài khoản và lịch ngoài",
+        body: include_str!("../../assets/help/tai-khoan.md"),
     },
     HelpArticle {
         slug: "su-kien",

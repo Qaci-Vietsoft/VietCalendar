@@ -1,0 +1,788 @@
+use super::*;
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use vietcal_core::{ics, time, timetable};
+
+pub use vietcal_core::lunar::almanac;
+
+pub enum EventMutation {
+    Create(EventInput),
+    Update {
+        event_id: String,
+        expected_revision: i64,
+        input: EventInput,
+        scope: Scope,
+        instance_key: Option<String>,
+    },
+    Delete {
+        event_id: String,
+        expected_revision: i64,
+        scope: Scope,
+        instance_key: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Revision {
+    pub number: i64,
+    pub event: Event,
+    pub deleted: bool,
+    pub saved_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReminderDue {
+    pub occurrence: Occurrence,
+    pub due_at: DateTime<Utc>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Snapshot {
+    pub(super) body: EventInput,
+    pub(super) exceptions: BTreeMap<String, Option<EventInput>>,
+    pub(super) stop: Option<String>,
+    #[serde(default)]
+    pub(super) remote_uid: Option<String>,
+}
+
+impl Snapshot {
+    pub(super) fn new(body: EventInput) -> Self {
+        Self {
+            body,
+            exceptions: BTreeMap::new(),
+            stop: None,
+            remote_uid: None,
+        }
+    }
+
+    fn imported((uid, body, exceptions): ics::ImportEvent) -> Result<(String, Self), StoreError> {
+        let exceptions = exceptions
+            .into_iter()
+            .map(|(key, value)| Ok((key, serde_json::from_value(value)?)))
+            .collect::<Result<_, StoreError>>()?;
+        Ok((
+            uid.clone(),
+            Self {
+                body: serde_json::from_value(body)?,
+                exceptions,
+                stop: None,
+                remote_uid: Some(uid.clone()),
+            },
+        ))
+    }
+
+    pub(crate) fn retarget(&mut self, calendar: CalendarId) {
+        self.body.calendar_id = calendar.to_string();
+        for input in self.exceptions.values_mut().flatten() {
+            input.calendar_id = calendar.to_string();
+        }
+    }
+
+    pub(crate) fn event(&self, id: &str) -> Result<Event, StoreError> {
+        let mut value = serde_json::to_value(&self.body)?;
+        value["id"] = Value::String(id.to_owned());
+        Ok(serde_json::from_value(value)?)
+    }
+
+    pub(super) fn to_ics(&self, id: &str) -> Result<String, StoreError> {
+        Ok(ics::serialize(
+            &[ics::ExportEvent {
+                uid: self.remote_uid.clone().unwrap_or_else(|| id.to_owned()),
+                sequence: 0,
+                body: serde_json::to_value(&self.body)?,
+                stop: self.stop.clone(),
+                exceptions: self
+                    .exceptions
+                    .iter()
+                    .map(
+                        |(key, body)| serde_json::json!({"instance_key": key, "replacement": body}),
+                    )
+                    .collect(),
+            }],
+            Utc::now().timestamp_millis(),
+        )?)
+    }
+
+    fn occurrence(&self, id: &str, key: String, body: &EventInput) -> Occurrence {
+        Occurrence {
+            answer: None,
+            event_id: id.to_owned(),
+            instance_key: key,
+            calendar_id: body.calendar_id.clone(),
+            title: body.title.clone(),
+            when: body.when.clone(),
+            kind: body.kind,
+            busy: body.busy,
+            reminders: body.reminders.clone(),
+        }
+    }
+
+    fn expand(
+        &self,
+        id: &str,
+        window: std::ops::Range<i64>,
+        budget: &mut time::ExpansionBudget,
+    ) -> Result<Vec<(i64, Occurrence)>, StoreError> {
+        let value = serde_json::to_value(&self.body)?;
+        let mut ordinals = Vec::new();
+        time::instances_in(&value, window.clone(), budget, |when, _| {
+            ordinals.push(when);
+            true
+        })?;
+        let mut out = Vec::new();
+        for when in ordinals {
+            let key = time::key(&when)?;
+            if self.stop.as_ref().is_some_and(|stop| key >= *stop)
+                || self.exceptions.contains_key(&key)
+            {
+                continue;
+            }
+            let (start, end) = time::bounds(&when)?;
+            if start < window.end && end > window.start {
+                let mut body = self.body.clone();
+                body.when = serde_json::from_value(when)?;
+                out.push((start, self.occurrence(id, key, &body)));
+            }
+        }
+        for (key, body) in &self.exceptions {
+            if let Some(body) = body
+                && self.stop.as_ref().is_none_or(|stop| key < stop)
+            {
+                let (start, end) = time::bounds(&serde_json::to_value(&body.when)?)?;
+                if start < window.end && end > window.start {
+                    budget.instance()?;
+                    out.push((start, self.occurrence(id, key.clone(), body)));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn instance_start(&self, key: &str) -> Result<i64, StoreError> {
+        if self.stop.as_deref().is_some_and(|stop| key >= stop) {
+            return Err(StoreError::InvalidSource);
+        }
+        if key.contains('T') {
+            Ok(time::instant(key)?)
+        } else {
+            let when = serde_json::to_value(&self.body.when)?;
+            Ok(time::midnight(
+                time::date(key)?,
+                time::zone(when["timezone"].as_str().ok_or(StoreError::InvalidSource)?)?,
+            ))
+        }
+    }
+
+    fn instance_ordinal(&self, key: &str) -> Result<usize, StoreError> {
+        if self.body.repeat.is_none() {
+            return Err(StoreError::InvalidSource);
+        }
+        let start = self.instance_start(key)?;
+        let mut found = None;
+        time::instances_in(
+            &serde_json::to_value(&self.body)?,
+            i64::MIN..start + 1,
+            &mut time::ExpansionBudget::default(),
+            |when, ordinal| {
+                if time::key(&when).is_ok_and(|candidate| candidate == key) {
+                    found = Some(ordinal);
+                }
+                found.is_none()
+            },
+        )?;
+        found.ok_or(StoreError::InvalidSource)
+    }
+}
+
+fn save_revision(
+    db: &Connection,
+    calendar: CalendarId,
+    id: &str,
+    snapshot: &Snapshot,
+    deleted: bool,
+) -> Result<Revision, StoreError> {
+    let encoded = serde_json::to_string(snapshot)?;
+    let saved_at = Utc::now().to_rfc3339();
+    let calendar = calendar.to_string();
+    let number = db.query_row("INSERT INTO event(calendar,id,revision,snapshot,deleted) VALUES (?1,?2,1,?3,?4)
+        ON CONFLICT(calendar,id) DO UPDATE SET revision=revision+1,snapshot=excluded.snapshot,deleted=excluded.deleted
+        RETURNING revision", params![calendar,id,encoded,deleted], |row| row.get(0))?;
+    db.execute(
+        "INSERT INTO revision VALUES (?1,?2,?3,?4,?5,?6)",
+        params![calendar, id, number, encoded, deleted, saved_at],
+    )?;
+    db.execute(
+        "DELETE FROM revision WHERE calendar=?1 AND event=?2 AND number <= ?3",
+        params![calendar, id, number - legacy::MAX_HISTORY_PER_EVENT as i64],
+    )?;
+    if calendar != DEVICE_CALENDAR.to_string() {
+        db.execute(
+            "INSERT INTO outbox(operation,calendar,event,snapshot,deleted) VALUES (?1,?2,?3,?4,?5)",
+            params![Uuid::new_v4().to_string(), calendar, id, encoded, deleted],
+        )?;
+    }
+    Ok(Revision {
+        number,
+        event: snapshot.event(id)?,
+        deleted,
+        saved_at,
+    })
+}
+
+fn validate(input: &mut EventInput, calendar: CalendarId) -> Result<(), StoreError> {
+    input.calendar_id = calendar.to_string();
+    if input.title.trim().is_empty() || !input.guests.is_empty() || !input.resource_ids.is_empty() {
+        return Err(StoreError::InvalidSource);
+    }
+    time::validate(&serde_json::to_value(input)?)?;
+    Ok(())
+}
+
+fn event_sync(value: Option<i64>) -> EventSync {
+    match value {
+        Some(2) => EventSync::Failed,
+        Some(_) => EventSync::Pending,
+        None => EventSync::Synced,
+    }
+}
+
+fn ensure_writable(db: &Connection, calendar: CalendarId) -> Result<(), StoreError> {
+    let writable: bool = db
+        .query_row(
+            "SELECT c.writable AND c.selected AND c.active AND a.ready FROM calendar c JOIN account a ON c.account=a.id WHERE c.id=?1",
+            [calendar.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::InvalidSource)?;
+    if writable {
+        Ok(())
+    } else {
+        Err(StoreError::ReadOnly)
+    }
+}
+
+impl Store {
+    pub async fn event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+    ) -> Result<(Event, Revision, EventSync), StoreError> {
+        let (snapshot, number, saved_at, sync) = self.db()?.query_row(
+            "SELECT e.snapshot,e.revision,COALESCE(r.saved_at,''), (SELECT MAX(1+failed) FROM outbox WHERE calendar=e.calendar AND event=e.id) FROM event e LEFT JOIN revision r
+            ON (r.calendar,r.event,r.number)=(e.calendar,e.id,e.revision)
+            WHERE e.calendar=?1 AND e.id=?2 AND e.deleted=0",
+            params![calendar.to_string(), id],
+            |row| Ok((row.get::<_, String>(0)?,row.get(1)?,row.get(2)?,row.get::<_, Option<i64>>(3)?)),
+        ).optional()?.ok_or(StoreError::InvalidSource)?;
+        let event = serde_json::from_str::<Snapshot>(&snapshot)?.event(id)?;
+        Ok((
+            event.clone(),
+            Revision {
+                number,
+                event,
+                deleted: false,
+                saved_at,
+            },
+            event_sync(sync),
+        ))
+    }
+
+    pub async fn create_event(
+        &self,
+        calendar: CalendarId,
+        input: EventInput,
+    ) -> Result<Revision, StoreError> {
+        self.mutate(calendar, EventMutation::Create(input)).await
+    }
+
+    pub async fn update_event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        input: EventInput,
+        scope: Scope,
+        instance: Option<&str>,
+    ) -> Result<Revision, StoreError> {
+        ensure_writable(&*self.db()?, calendar)?;
+        let (_, revision, _) = self.event(calendar, id).await?;
+        self.mutate(
+            calendar,
+            EventMutation::Update {
+                event_id: id.into(),
+                expected_revision: revision.number,
+                input,
+                scope,
+                instance_key: instance.map(str::to_owned),
+            },
+        )
+        .await
+    }
+
+    pub async fn delete_event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        scope: Scope,
+        instance: Option<&str>,
+    ) -> Result<(), StoreError> {
+        ensure_writable(&*self.db()?, calendar)?;
+        let (_, revision, _) = self.event(calendar, id).await?;
+        self.mutate(
+            calendar,
+            EventMutation::Delete {
+                event_id: id.into(),
+                expected_revision: revision.number,
+                scope,
+                instance_key: instance.map(str::to_owned),
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Read the event definition, or its effective fields at a selected recurrence key.
+    pub async fn event_at(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        instance_key: Option<&str>,
+    ) -> Result<Event, StoreError> {
+        let encoded: String = self
+            .db()?
+            .query_row(
+                "SELECT snapshot FROM event WHERE calendar=?1 AND id=?2 AND deleted=0",
+                params![calendar.to_string(), id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(StoreError::InvalidSource)?;
+        let snapshot: Snapshot = serde_json::from_str(&encoded)?;
+        let Some(key) = instance_key else {
+            return snapshot.event(id);
+        };
+        let start = snapshot.instance_start(key)?;
+        if let Some(override_body) = snapshot.exceptions.get(key) {
+            let body = override_body.as_ref().ok_or(StoreError::InvalidSource)?;
+            return Snapshot::new(body.clone()).event(id);
+        }
+        let mut event = snapshot.event(id)?;
+        let matches = snapshot.expand(
+            id,
+            start..start.saturating_add(1),
+            &mut time::ExpansionBudget::default(),
+        )?;
+        let occurrence = matches
+            .into_iter()
+            .find(|(_, item)| item.instance_key == key)
+            .ok_or(StoreError::InvalidSource)?
+            .1;
+        event.when = occurrence.when;
+        Ok(event)
+    }
+
+    pub async fn occurrences(
+        &self,
+        calendar: CalendarId,
+        range: Range,
+    ) -> Result<Vec<(Occurrence, EventSync)>, StoreError> {
+        let start = time::instant(&range.start)?;
+        let end = time::instant(&range.end)?;
+        if start >= end {
+            return Err(StoreError::InvalidSource);
+        }
+        let snapshots = {
+            let db = self.db()?;
+            let mut stmt =
+                db.prepare("SELECT e.id,e.snapshot,(SELECT MAX(1+failed) FROM outbox WHERE calendar=e.calendar AND event=e.id) FROM event e WHERE calendar=?1 AND deleted=0")?;
+            stmt.query_map([calendar.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut occurrences = Vec::new();
+        let mut budget = time::ExpansionBudget::default();
+        for (id, value, status) in snapshots {
+            occurrences.extend(
+                serde_json::from_str::<Snapshot>(&value)?
+                    .expand(&id, start..end, &mut budget)?
+                    .into_iter()
+                    .map(|(start, item)| (start, item, event_sync(status))),
+            );
+        }
+        occurrences.sort_by(|(a, x, _), (b, y, _)| {
+            (a, &x.event_id, &x.instance_key).cmp(&(b, &y.event_id, &y.instance_key))
+        });
+        Ok(occurrences
+            .into_iter()
+            .map(|(_, item, status)| (item, status))
+            .collect())
+    }
+
+    pub async fn history(
+        &self,
+        calendar: CalendarId,
+        event_id: &str,
+    ) -> Result<Vec<Revision>, StoreError> {
+        let db = self.db()?;
+        let mut stmt = db.prepare("SELECT number,snapshot,deleted,saved_at FROM revision WHERE calendar=?1 AND event=?2 ORDER BY number DESC")?;
+        stmt.query_map(params![calendar.to_string(), event_id], |row| {
+            Ok((
+                row.get(0)?,
+                row.get::<_, String>(1)?,
+                row.get(2)?,
+                row.get(3)?,
+            ))
+        })?
+        .map(|row| {
+            let (number, snapshot, deleted, saved_at) = row?;
+            Ok(Revision {
+                number,
+                event: serde_json::from_str::<Snapshot>(&snapshot)?.event(event_id)?,
+                deleted,
+                saved_at,
+            })
+        })
+        .collect()
+    }
+
+    pub async fn restore(
+        &self,
+        calendar: CalendarId,
+        event_id: &str,
+        from: i64,
+        expected_revision: i64,
+    ) -> Result<Revision, StoreError> {
+        let result = {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            ensure_writable(&tx, calendar)?;
+            ensure_revision(&tx, calendar, event_id, expected_revision)?;
+            let (snapshot, deleted): (String, bool) = tx.query_row("SELECT snapshot,deleted FROM revision WHERE calendar=?1 AND event=?2 AND number=?3",
+                params![calendar.to_string(), event_id, from], |row| Ok((row.get(0)?,row.get(1)?))).optional()?.ok_or(StoreError::InvalidSource)?;
+            let result = save_revision(
+                &tx,
+                calendar,
+                event_id,
+                &serde_json::from_str(&snapshot)?,
+                deleted,
+            )?;
+            tx.commit()?;
+            result
+        };
+        self.events_changed(calendar);
+        Ok(result)
+    }
+
+    pub async fn mutate(
+        &self,
+        calendar: CalendarId,
+        op: EventMutation,
+    ) -> Result<Revision, StoreError> {
+        let result = {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            ensure_writable(&tx, calendar)?;
+            let result = match op {
+                EventMutation::Create(mut input) => {
+                    validate(&mut input, calendar)?;
+                    save_revision(
+                        &tx,
+                        calendar,
+                        &Uuid::new_v4().to_string(),
+                        &Snapshot::new(input),
+                        false,
+                    )?
+                }
+                EventMutation::Update {
+                    event_id,
+                    expected_revision,
+                    mut input,
+                    scope,
+                    instance_key,
+                } => {
+                    validate(&mut input, calendar)?;
+                    modify(
+                        &tx,
+                        calendar,
+                        &event_id,
+                        expected_revision,
+                        Some(input),
+                        scope,
+                        instance_key,
+                    )?
+                }
+                EventMutation::Delete {
+                    event_id,
+                    expected_revision,
+                    scope,
+                    instance_key,
+                } => modify(
+                    &tx,
+                    calendar,
+                    &event_id,
+                    expected_revision,
+                    None,
+                    scope,
+                    instance_key,
+                )?,
+            };
+            tx.commit()?;
+            result
+        };
+        self.events_changed(calendar);
+        Ok(result)
+    }
+
+    pub async fn import_ics(
+        &self,
+        calendar: CalendarId,
+        source: &str,
+        timezone: &str,
+    ) -> Result<usize, StoreError> {
+        let events = parse_ics(source, &calendar.to_string(), timezone)?;
+        self.import(
+            calendar,
+            events.into_iter().map(|(_, event)| event).collect(),
+        )
+    }
+
+    pub async fn import_timetable(
+        &self,
+        calendar: CalendarId,
+        input: vietcal_client::TimetableImportInput,
+    ) -> Result<timetable::TimetablePreview, StoreError> {
+        let term = |raw: Option<String>| {
+            raw.as_deref()
+                .map(|s| timetable::parse_date_flex(s).ok_or(StoreError::InvalidSource))
+                .transpose()
+        };
+        let preview = timetable::parse_timetable(
+            &input.content,
+            term(input.default_term_start)?,
+            term(input.default_term_end)?,
+        );
+        if input.dry_run != Some(true) {
+            let timezone = input.timezone.as_deref().unwrap_or("Asia/Ho_Chi_Minh");
+            let events = preview
+                .entries
+                .iter()
+                .filter(|entry| entry.valid)
+                .map(|entry| {
+                    Ok(Snapshot::new(serde_json::from_value(
+                        timetable::entry_to_event_input(entry, &calendar.to_string(), timezone)?,
+                    )?))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            self.import(calendar, events)?;
+        }
+        Ok(preview)
+    }
+
+    fn import(&self, calendar: CalendarId, events: Vec<Snapshot>) -> Result<usize, StoreError> {
+        let count = events.len();
+        {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            ensure_writable(&tx, calendar)?;
+            for mut snapshot in events {
+                validate(&mut snapshot.body, calendar)?;
+                save_revision(&tx, calendar, &Uuid::new_v4().to_string(), &snapshot, false)?;
+            }
+            tx.commit()?;
+        }
+        self.events_changed(calendar);
+        Ok(count)
+    }
+
+    pub async fn reminders(
+        &self,
+        calendar: CalendarId,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<Vec<ReminderDue>, StoreError> {
+        if start >= end {
+            return Err(StoreError::InvalidSource);
+        }
+        let horizon = end
+            .checked_add_signed(chrono::Duration::minutes(time::MAX_REMINDER_MINUTES))
+            .ok_or(StoreError::InvalidSource)?;
+        let mut due = Vec::new();
+        for (item, _) in self
+            .occurrences(
+                calendar,
+                Range {
+                    start: start.to_rfc3339(),
+                    end: horizon.to_rfc3339(),
+                },
+            )
+            .await?
+        {
+            let (begin, _) = time::bounds(&serde_json::to_value(&item.when)?)?;
+            for reminder in &item.reminders {
+                if reminder.channel == vietcal_client::ReminderChannel::InApp
+                    && let Some(due_at) = DateTime::from_timestamp_millis(
+                        begin - reminder.minutes_before * time::MINUTE,
+                    )
+                    && start <= due_at
+                    && due_at < end
+                {
+                    due.push(ReminderDue {
+                        occurrence: item.clone(),
+                        due_at,
+                    });
+                }
+            }
+        }
+        due.sort_by_key(|item| item.due_at);
+        Ok(due)
+    }
+}
+
+pub(crate) fn parse_ics(
+    source: &str,
+    calendar: &str,
+    timezone: &str,
+) -> Result<Vec<(String, Snapshot)>, StoreError> {
+    ics::parse_import(complete_ics(source)?, calendar, timezone, || {
+        Uuid::new_v4().to_string()
+    })?
+    .into_iter()
+    .map(Snapshot::imported)
+    .collect()
+}
+
+pub(crate) fn parse_feed(source: &str) -> Result<Vec<(String, Snapshot)>, StoreError> {
+    ics::parse_subscription(complete_ics(source)?, "", "Asia/Ho_Chi_Minh")?
+        .into_iter()
+        .map(Snapshot::imported)
+        .collect()
+}
+
+fn complete_ics(source: &str) -> Result<&str, StoreError> {
+    if !source
+        .trim_end()
+        .lines()
+        .last()
+        .is_some_and(|line| line.trim().eq_ignore_ascii_case("END:VCALENDAR"))
+    {
+        return Err(StoreError::InvalidSource);
+    }
+    Ok(source.trim_start_matches('\u{feff}'))
+}
+
+fn ensure_revision(
+    db: &Connection,
+    calendar: CalendarId,
+    id: &str,
+    expected: i64,
+) -> Result<(), StoreError> {
+    let revision: i64 = db
+        .query_row(
+            "SELECT revision FROM event WHERE calendar=?1 AND id=?2",
+            params![calendar.to_string(), id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::InvalidSource)?;
+    if revision != expected {
+        return Err(StoreError::StaleRevision);
+    }
+    Ok(())
+}
+
+fn modify(
+    db: &Connection,
+    calendar: CalendarId,
+    id: &str,
+    expected: i64,
+    replacement: Option<EventInput>,
+    scope: Scope,
+    key: Option<String>,
+) -> Result<Revision, StoreError> {
+    ensure_revision(db, calendar, id, expected)?;
+    let encoded: String = db
+        .query_row(
+            "SELECT snapshot FROM event WHERE calendar=?1 AND id=?2 AND deleted=0",
+            params![calendar.to_string(), id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::InvalidSource)?;
+    let mut snapshot: Snapshot = serde_json::from_str(&encoded)?;
+    let mut deleted = false;
+    if scope == Scope::All || snapshot.body.repeat.is_none() {
+        if let Some(body) = replacement {
+            if snapshot.body.repeat != body.repeat || snapshot.body.when != body.when {
+                snapshot.exceptions.clear();
+                snapshot.stop = None;
+            }
+            snapshot.body = body;
+        } else {
+            deleted = true;
+        }
+    } else {
+        let key = key.ok_or(StoreError::InvalidSource)?;
+        let ordinal = snapshot.instance_ordinal(&key)?;
+        if scope == Scope::This {
+            snapshot.exceptions.insert(
+                key.clone(),
+                replacement.map(|mut input| {
+                    input.repeat = None;
+                    input
+                }),
+            );
+            let revision = save_revision(db, calendar, id, &snapshot, false)?;
+            return Ok(revision);
+        } else {
+            let old_stop = snapshot.stop.replace(key.clone());
+            let mut moved = BTreeMap::new();
+            if let Some(mut body) = replacement {
+                if let Some(vietcal_client::Repeat::SolarRule(rule)) = &mut body.repeat
+                    && snapshot.body.repeat.as_ref().is_some_and(|old|matches!(old,vietcal_client::Repeat::SolarRule(old) if old.rrule==rule.rrule)) {
+                    rule.rrule = rule.rrule.split(';').map(|part| {
+                        part.strip_prefix("COUNT=").and_then(|value|value.parse::<usize>().ok())
+                            .map(|count|format!("COUNT={}",count.saturating_sub(ordinal).max(1))).unwrap_or_else(||part.to_owned())
+                    }).collect::<Vec<_>>().join(";");
+                }
+                let tail = snapshot.exceptions.split_off(&key);
+                let mut source = snapshot.clone();
+                source.stop = old_stop.clone();
+                for (exception, replacement) in tail {
+                    let index = source.instance_ordinal(&exception)?;
+                    moved.insert(index - ordinal, replacement);
+                }
+                let mut next = Snapshot::new(body);
+                next.stop = old_stop;
+                if let Some((&last, _)) = moved.last_key_value() {
+                    let mut mapped = Vec::new();
+                    time::instances(
+                        &serde_json::to_value(&next.body)?,
+                        time::FAR_END,
+                        |when, index| {
+                            if let Some(replacement) = moved.remove(&index) {
+                                mapped.push((when, replacement));
+                            }
+                            index < last
+                        },
+                    )?;
+                    for (when, replacement) in mapped {
+                        next.exceptions.insert(time::key(&when)?, replacement);
+                    }
+                }
+                let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
+                save_revision(db, calendar, &Uuid::new_v4().to_string(), &next, false)?;
+                return Ok(revision);
+            }
+            snapshot.exceptions.retain(|exception, _| *exception < key);
+            let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
+            return Ok(revision);
+        }
+    }
+    save_revision(db, calendar, id, &snapshot, deleted)
+}

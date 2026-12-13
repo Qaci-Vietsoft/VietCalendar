@@ -225,6 +225,7 @@ pub struct AlarmManager {
     click_rx: mpsc::Receiver<NotificationClick>,
     last_check_at: Option<NaiveDateTime>,
     live: Option<LiveAlarms>,
+    local: Option<LocalAlarms>,
 }
 
 impl AlarmManager {
@@ -238,6 +239,7 @@ impl AlarmManager {
             click_rx,
             last_check_at: None,
             live: None,
+            local: None,
         }
     }
 
@@ -246,8 +248,11 @@ impl AlarmManager {
     }
 
     pub fn start_live(&mut self, rt: &Handle, client: Client, subject: String, ctx: egui::Context) {
-        // Old toasts cannot activate events after the account changes.
-        (self.click_tx, self.click_rx) = mpsc::channel();
+        // Old toasts cannot activate events after the account changes (the local worker keeps
+        // its own sender, so only reset when it is not running).
+        if self.local.is_none() {
+            (self.click_tx, self.click_rx) = mpsc::channel();
+        }
         let enabled = Arc::new(AtomicBool::new(self.enabled));
         let (snapshot_tx, snapshot_rx) = watch::channel(Vec::new());
         let (calendar_tx, calendar_rx) = watch::channel(Vec::new());
@@ -269,14 +274,80 @@ impl AlarmManager {
         });
     }
 
+    /// Fire reminders of device and linked calendars straight from the local store (no server).
+    pub fn start_local(&mut self, rt: &Handle, store: vietcal_store::Store, ctx: egui::Context) {
+        let enabled = Arc::new(AtomicBool::new(self.enabled));
+        let flag = enabled.clone();
+        let backend = self.backend.clone();
+        let click_tx = self.click_tx.clone();
+        let worker = rt.spawn(async move {
+            let mut fired: HashSet<String> = HashSet::new();
+            loop {
+                if flag.load(Ordering::Relaxed) {
+                    let now = chrono::Utc::now();
+                    let window_start = now - Duration::minutes(ALARM_GRACE_MINUTES);
+                    let window_end = now + Duration::seconds(1);
+                    let accounts = store.accounts().await.unwrap_or_default();
+                    for account in accounts {
+                        for cal in store.calendars(account.id).await.unwrap_or_default() {
+                            let due = store
+                                .reminders(cal.id, window_start, window_end)
+                                .await
+                                .unwrap_or_default();
+                            for item in due {
+                                let occ = &item.occurrence;
+                                let key = format!(
+                                    "{}:{}:{}",
+                                    occ.event_id, occ.instance_key, item.due_at
+                                );
+                                if !fired.insert(key) {
+                                    continue;
+                                }
+                                let body = match map_occurrence(occ.clone()).map(|o| o.when) {
+                                    Some(When::Timed { start, end }) => {
+                                        format!(
+                                            "{} – {}",
+                                            start.format("%H:%M"),
+                                            end.format("%H:%M")
+                                        )
+                                    }
+                                    Some(When::AllDay { .. }) => "Cả ngày".to_string(),
+                                    None => String::new(),
+                                };
+                                backend.dispatch(
+                                    &occ.title,
+                                    &body,
+                                    &occ.event_id,
+                                    &occ.instance_key,
+                                    click_tx.clone(),
+                                    Some(ctx.clone()),
+                                );
+                            }
+                        }
+                    }
+                    if fired.len() > 2000 {
+                        fired.clear();
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+            }
+        });
+        self.local = Some(LocalAlarms { enabled, worker });
+    }
+
     pub fn stop_live(&mut self) {
         self.live = None;
-        (self.click_tx, self.click_rx) = mpsc::channel();
+        if self.local.is_none() {
+            (self.click_tx, self.click_rx) = mpsc::channel();
+        }
     }
 
     pub fn update_enabled(&self) {
         if let Some(live) = &self.live {
             live.enabled.store(self.enabled, Ordering::Relaxed);
+        }
+        if let Some(local) = &self.local {
+            local.enabled.store(self.enabled, Ordering::Relaxed);
         }
     }
 
@@ -362,6 +433,17 @@ impl AlarmManager {
 
     pub fn click_sender(&self) -> mpsc::Sender<NotificationClick> {
         self.click_tx.clone()
+    }
+}
+
+struct LocalAlarms {
+    enabled: Arc<AtomicBool>,
+    worker: JoinHandle<()>,
+}
+
+impl Drop for LocalAlarms {
+    fn drop(&mut self) {
+        self.worker.abort();
     }
 }
 

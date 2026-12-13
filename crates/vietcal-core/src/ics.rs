@@ -692,11 +692,36 @@ pub fn parse_import(
     source: &str,
     calendar: &str,
     fallback: &str,
+    missing_uid: impl FnMut() -> String,
+) -> Result<Vec<ImportEvent>> {
+    parse_calendar(source, calendar, fallback, 500, missing_uid)
+}
+
+/// Parse a fetched calendar snapshot under a separate component limit from interactive imports.
+pub fn parse_subscription(
+    source: &str,
+    calendar: &str,
+    fallback: &str,
+) -> Result<Vec<ImportEvent>> {
+    let events = parse_calendar(source, calendar, fallback, 10_000, String::new)?;
+    if events.iter().any(|(uid, _, _)| uid.is_empty()) {
+        return Err(error("A subscribed event requires a UID"));
+    }
+    Ok(events)
+}
+
+fn parse_calendar(
+    source: &str,
+    calendar: &str,
+    fallback: &str,
+    component_limit: usize,
     mut missing_uid: impl FnMut() -> String,
 ) -> Result<Vec<ImportEvent>> {
     let components = parse(source)?;
-    if components.len() > 500 {
-        return Err(error("Calendar import is limited to 500 event components"));
+    if components.len() > component_limit {
+        return Err(error(format!(
+            "Calendar is limited to {component_limit} event components"
+        )));
     }
     let mut groups = BTreeMap::<String, Group>::new();
     for c in components {

@@ -4,6 +4,14 @@
 
 Lịch đó được chia sẻ cho bạn với quyền thấp hơn. Ứng dụng báo **Bạn chỉ có quyền xem lịch này.** Nhờ chủ lịch nâng quyền trong **Sửa và chia sẻ**.
 
+## Vì sao không sửa được sự kiện của một lịch?
+
+Lịch có biểu tượng khóa là chỉ đọc: liên kết .ics, lịch ngày lễ hoặc lịch được chia sẻ chỉ xem. Lịch Google, Microsoft, Apple của bạn thì sửa được và được gửi lên nơi gốc.
+
+## Vì sao không thấy mời họp, Tìm người hay đặt phòng?
+
+Các tính năng này cần tài khoản F-Eco. Bấm **Đăng nhập F-Eco** ở thanh bên, hoặc dùng **Lịch người khác** → **+**.
+
 ## Vì sao tôi chỉ thấy “bận” mà không thấy tên sự kiện?
 
 Người chủ lịch chỉ cho bạn quyền **Chỉ xem bận/rảnh**. Ứng dụng báo **Bạn chỉ thấy thời gian bận của lịch này.**
@@ -22,6 +30,6 @@ Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và s�
 
 ## Tôi cài VietCalendar lên máy được không?
 
-Mở VietCalendar từ F-Launcher. Để chạy bản phát triển cục bộ, xem hướng dẫn Chạy ứng dụng desktop trong README.
+Mở VietCalendar từ F-Launcher. Để chạy bản phát triển cục bộ, xem hướng dẫn Chạy ứng dụng desktop trong README. Lịch trên máy dùng được ngay, không cần đăng nhập.
 
 > Chưa tìm thấy câu trả lời? Mở **Trợ giúp**, rồi bấm **Xem lại giới thiệu** hoặc đọc **Có gì mới**.

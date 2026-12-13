@@ -10,6 +10,7 @@ use crate::data::{
 };
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::paint_vietcalendar_logo;
+use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
 use crate::lunar::LunarDisplayMode;
 use crate::notifications::AlarmManager;
 use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
@@ -20,6 +21,9 @@ use crate::views::month::show_month_view;
 use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, show_time_grid};
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
+use crate::widgets::accounts::{
+    AccountDialogAction, AccountDialogState, AccountScreen, FecoForm, show_account_dialog,
+};
 use crate::widgets::d3::{
     BellPanelAction, ConflictAction, ContactsDialogState, HistoryAction, HistoryDialogState,
     IcsDialogState, SubscriptionDialogState, TimetableDialogState, show_bell_panel,
@@ -38,6 +42,7 @@ use crate::widgets::popovers::{
 };
 use crate::widgets::vs::{VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_message};
 use crate::widgets::{HeaderState, SidebarState, show_header, show_sidebar};
+use crate::workspace::Workspace;
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
 use egui::{Color32, Frame, Key, Margin, Rect, RichText, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +56,8 @@ mod tests;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuthUiState {
     Fixture,
+    /// Device-first workspace: the calendar is open without any server session.
+    Local,
     Checking,
     SignIn,
     Submitting,
@@ -112,6 +119,15 @@ pub struct VietCalendarApp {
 
     source: Box<dyn CalendarSource>,
     calendars: Vec<Calendar>,
+
+    // Device-first workspace (accounts, contexts)
+    device_first: bool,
+    device_pending: bool,
+    store_root: Option<std::path::PathBuf>,
+    activate_feco_on_auth: bool,
+    account_groups: Vec<AccountGroup>,
+    collapsed_groups: HashSet<String>,
+    pub account_dialog: AccountDialogState,
     pub theme_mode: ThemeMode,
     pub lunar_mode: LunarDisplayMode,
     pub view: CalendarView,
@@ -204,7 +220,7 @@ fn startup_deep_link() -> Option<DeepLinkTarget> {
 impl Default for VietCalendarApp {
     fn default() -> Self {
         let now = Local::now();
-        Self::live(now.date_naive(), now.time())
+        Self::device_first(now.date_naive(), now.time())
     }
 }
 
@@ -221,6 +237,7 @@ impl VietCalendarApp {
         source: Box<dyn CalendarSource>,
     ) -> Self {
         let calendars = source.list_calendars();
+        let account_groups = source.account_groups();
         let (auth_tx, auth_rx) = mpsc::channel();
         Self {
             rt: None,
@@ -239,6 +256,13 @@ impl VietCalendarApp {
             login_password: String::new(),
             source,
             calendars,
+            device_first: false,
+            device_pending: false,
+            store_root: None,
+            activate_feco_on_auth: false,
+            account_groups,
+            collapsed_groups: HashSet::new(),
+            account_dialog: AccountDialogState::default(),
             theme_mode: ThemeMode::Light,
             lunar_mode: LunarDisplayMode::Mung1AndRam,
             view: CalendarView::Week,
@@ -286,6 +310,60 @@ impl VietCalendarApp {
         }
     }
 
+    /// Device-first app: opens the local calendar immediately; F-Eco is optional.
+    pub fn device_first(today: NaiveDate, now_time: NaiveTime) -> Self {
+        Self::device_first_with_options(
+            today,
+            now_time,
+            default_server_url(),
+            Arc::new(KeyringTokenStore),
+            None,
+        )
+    }
+
+    pub fn device_first_with_options(
+        today: NaiveDate,
+        now_time: NaiveTime,
+        server_url: String,
+        token_store: Arc<dyn TokenStore>,
+        store_root: Option<std::path::PathBuf>,
+    ) -> Self {
+        let mut app = Self::live_with_options(today, now_time, server_url, token_store);
+        app.device_first = true;
+        app.device_pending = true;
+        app.store_root = store_root;
+        app.auth_state = AuthUiState::Local;
+        app.source = Box::new(EmptySource);
+        app.activate_feco_on_auth = std::env::var("FECO_LAUNCH_CODE")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        app
+    }
+
+    /// Open the device store on the first frame (before any network call) and start its sync.
+    fn open_device_source(&mut self, ctx: &egui::Context) {
+        self.device_pending = false;
+        let Some(rt) = &self.rt else {
+            return;
+        };
+        let root = self.store_root.clone().unwrap_or_else(default_store_root);
+        match DeviceSource::open(root, rt.handle().clone(), ctx) {
+            Ok(device) => {
+                self.alarm_manager
+                    .start_local(rt.handle(), device.store(), ctx.clone());
+                self.source = Box::new(Workspace::new(device));
+                self.calendars = self.source.list_calendars();
+                self.account_groups = self.source.account_groups();
+            }
+            Err(err) => {
+                self.status_hint = Some(format!(
+                    "Không mở được kho lịch trên máy: {}",
+                    store_error_text(err)
+                ));
+            }
+        }
+    }
+
     /// Live `vietcal-client` + F-Eco / OS keychain app constructor.
     pub fn live(today: NaiveDate, now_time: NaiveTime) -> Self {
         Self::live_with_options(
@@ -324,6 +402,13 @@ impl VietCalendarApp {
             login_password: String::new(),
             source: Box::new(InMemoryFixtureSource::new(today)),
             calendars: Vec::new(),
+            device_first: false,
+            device_pending: false,
+            store_root: None,
+            activate_feco_on_auth: false,
+            account_groups: Vec::new(),
+            collapsed_groups: HashSet::new(),
+            account_dialog: AccountDialogState::default(),
             theme_mode: ThemeMode::Light,
             lunar_mode: LunarDisplayMode::Mung1AndRam,
             view: CalendarView::Week,
@@ -396,11 +481,29 @@ impl VietCalendarApp {
         self.source.pending_mutations_count()
     }
 
+    /// `true` when the calendar workspace (not the sign-in screen) is shown.
     pub fn is_signed_in(&self) -> bool {
         matches!(
             self.auth_state,
-            AuthUiState::SignedIn | AuthUiState::Fixture
+            AuthUiState::SignedIn | AuthUiState::Fixture | AuthUiState::Local
         )
+    }
+
+    /// `true` when an F-Eco session is active (server collaboration available).
+    pub fn has_server_session(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// Visibility of a calendar by display name (test and diagnostics helper).
+    pub fn calendar_visible(&self, name: &str) -> Option<bool> {
+        self.calendars
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.visible)
+    }
+
+    pub fn is_device_context(&self) -> bool {
+        self.device_first
     }
 
     pub fn auth_error(&self) -> Option<&str> {
@@ -511,15 +614,22 @@ impl VietCalendarApp {
         self.scope_dialog.is_some()
     }
 
+    /// Last used writable calendar, else the first writable one.
     fn default_writable_calendar_id(&self) -> String {
+        let writable = |c: &&Calendar| {
+            matches!(
+                c.effective_role,
+                EffectiveRole::Edit | EffectiveRole::Manage
+            )
+        };
+        if let Some(last) = self.source.last_used_calendar()
+            && self.calendars.iter().any(|c| c.id == last && writable(&c))
+        {
+            return last;
+        }
         self.calendars
             .iter()
-            .find(|c| {
-                matches!(
-                    c.effective_role,
-                    EffectiveRole::Edit | EffectiveRole::Manage
-                )
-            })
+            .find(writable)
             .or_else(|| self.calendars.first())
             .map(|c| c.id.clone())
             .unwrap_or_else(|| "cal-me".to_string())
@@ -762,7 +872,7 @@ impl VietCalendarApp {
             if let Some(uri) = handover.deep_link.as_deref() {
                 self.open_deep_link(uri);
             }
-            if handover.launch_code.is_some() && !self.is_signed_in() {
+            if handover.launch_code.is_some() && !self.has_server_session() {
                 if let Some(url) = handover.server_url.as_deref()
                     && !url.trim().is_empty()
                 {
@@ -770,7 +880,11 @@ impl VietCalendarApp {
                 }
                 self.auth_error = None;
                 self.auth_status = Some("Đang nhận phiên mới từ F-Launcher...".to_string());
-                self.auth_state = AuthUiState::Checking;
+                if self.device_first {
+                    self.activate_feco_on_auth = true;
+                } else {
+                    self.auth_state = AuthUiState::Checking;
+                }
                 if let Some(rt) = &self.rt {
                     spawn_launch_code_auth(
                         rt.handle(),
@@ -806,7 +920,14 @@ impl VietCalendarApp {
                 }
                 AuthEvent::NeedsSignIn => {
                     self.auth_status = None;
-                    self.auth_state = AuthUiState::SignIn;
+                    if !self.device_first {
+                        self.auth_state = AuthUiState::SignIn;
+                    }
+                }
+                AuthEvent::Authenticated(session) if self.device_first => {
+                    self.auth_error = None;
+                    self.auth_status = None;
+                    self.attach_feco(session, ctx);
                 }
                 AuthEvent::Authenticated(session) => {
                     self.auth_error = None;
@@ -838,7 +959,15 @@ impl VietCalendarApp {
                     eprintln!("[vietcalendar] auth=failed error={msg}");
                     self.auth_status = None;
                     self.auth_error = Some(msg);
-                    self.auth_state = AuthUiState::SignIn;
+                    if self.device_first {
+                        // The personal calendar stays open; retry from Thêm tài khoản → F-Eco.
+                        self.status_hint = Some(
+                            "Không đăng nhập được F-Eco. Lịch trên máy vẫn dùng bình thường; thử lại từ Tệp → Thêm tài khoản."
+                                .to_string(),
+                        );
+                    } else {
+                        self.auth_state = AuthUiState::SignIn;
+                    }
                 }
             }
         }
@@ -851,9 +980,219 @@ impl VietCalendarApp {
         }
         self.token_store.clear_refresh_token();
         self.session = None;
-        self.calendars.clear();
         self.auth_error = None;
-        self.auth_state = AuthUiState::SignIn;
+        if self.device_first {
+            // F-Eco calendars leave the list; the device and linked calendars stay.
+            self.source.detach_feco();
+            self.followed_people.clear();
+            self.last_overlay_key.clear();
+            self.refresh_calendars();
+            self.account_groups = self.source.account_groups();
+            self.status_hint = Some("Đã đăng xuất F-Eco. Lịch trên máy vẫn còn.".to_string());
+        } else {
+            self.calendars.clear();
+            self.auth_state = AuthUiState::SignIn;
+        }
+    }
+
+    /// Layer the F-Eco session on top of the device workspace: its calendars join the sidebar.
+    fn attach_feco(&mut self, session: AuthSession, ctx: &egui::Context) {
+        self.followed_people = load_followed_people(&session.user.id);
+        self.last_overlay_key.clear();
+        let Some(rt) = &self.rt else {
+            return;
+        };
+        self.alarm_manager.start_live(
+            rt.handle(),
+            session.client.clone(),
+            session.user.id.clone(),
+            ctx.clone(),
+        );
+        let feco: Box<dyn CalendarSource> = Box::new(VietCalClientSource::new(
+            session.client.clone(),
+            session.user.id.clone(),
+            rt.handle().clone(),
+            ctx,
+        ));
+        eprintln!("[vietcalendar] auth=signed_in user={}", session.user.email);
+        self.activate_feco_on_auth = false;
+        self.session = Some(session);
+        self.source.attach_feco(feco);
+        self.refresh_calendars();
+        self.account_groups = self.source.account_groups();
+        if self.account_dialog.screen == AccountScreen::Feco {
+            self.account_dialog.close();
+            self.status_hint = Some("Đã kết nối F-Eco.".to_string());
+        }
+    }
+
+    /// Reload the calendar list from the source. Store calendars keep their own visibility and
+    /// colour; F-Eco calendars keep the toggles the user made in this session.
+    fn refresh_calendars(&mut self) {
+        let old: HashMap<String, bool> = self
+            .calendars
+            .iter()
+            .map(|c| (c.id.clone(), c.visible))
+            .collect();
+        let stored: HashSet<String> = self
+            .source
+            .account_groups()
+            .iter()
+            .filter(|g| g.account.is_some())
+            .flat_map(|g| g.calendars.iter().map(|c| c.id.clone()))
+            .collect();
+        self.calendars = self
+            .source
+            .list_calendars()
+            .into_iter()
+            .map(|mut c| {
+                if !stored.contains(&c.id)
+                    && let Some(v) = old.get(&c.id)
+                {
+                    c.visible = *v;
+                }
+                c
+            })
+            .collect();
+        self.alarm_manager.update_calendars(&self.calendars);
+    }
+
+    fn open_account_dialog(&mut self, screen: AccountScreen) {
+        self.account_dialog.open(screen);
+    }
+
+    fn account_of(&self, key: &str) -> Option<vietcal_store::AccountId> {
+        self.account_groups
+            .iter()
+            .find(|g| g.key == key)
+            .and_then(|g| g.account)
+    }
+
+    fn handle_account_action(&mut self, action: AccountDialogAction, ctx: &egui::Context) {
+        match action {
+            AccountDialogAction::None => {}
+            AccountDialogAction::Connect(request) => self.source.connect_account(request),
+            AccountDialogAction::OpenFeco => self.account_dialog.open(AccountScreen::Feco),
+            AccountDialogAction::FEcoBrowser => {
+                if !has_feco_oidc_env() {
+                    self.auth_error = Some(
+                        "Thiếu biến môi trường F-Eco (FECO_CLIENT_ID, FECO_ISSUER_URL, FECO_SERVER_URL). Dùng đăng nhập nội bộ bên dưới cho máy chủ cục bộ.".to_string(),
+                    );
+                    self.account_dialog.show_dev_login = true;
+                } else if let Some(rt) = &self.rt {
+                    self.auth_error = None;
+                    self.auth_status = Some("Đang mở trình duyệt để đăng nhập…".to_string());
+                    spawn_feco_pkce_login(
+                        rt.handle(),
+                        ctx.clone(),
+                        self.auth_tx.clone(),
+                        self.server_url.clone(),
+                        self.token_store.clone(),
+                    );
+                }
+            }
+            AccountDialogAction::FEcoDev => {
+                if let Some(rt) = &self.rt {
+                    self.auth_error = None;
+                    self.auth_status = Some("Đang xác thực…".to_string());
+                    spawn_dev_login(
+                        rt.handle(),
+                        ctx.clone(),
+                        self.auth_tx.clone(),
+                        self.server_url.clone(),
+                        self.login_email.clone(),
+                        self.login_password.clone(),
+                    );
+                }
+            }
+            AccountDialogAction::FEcoSignOut => {
+                self.account_dialog.close();
+                self.sign_out();
+            }
+            AccountDialogAction::Refresh(key) => {
+                if let Some(id) = self.account_of(&key) {
+                    self.source.refresh_account(id);
+                }
+            }
+            AccountDialogAction::SelectCalendars(key, selected) => {
+                if let Some(id) = self.account_of(&key) {
+                    self.source.select_account_calendars(id, selected);
+                }
+            }
+            AccountDialogAction::Remove(key) => {
+                if let Some(id) = self.account_of(&key) {
+                    self.source.remove_account(id);
+                }
+            }
+            AccountDialogAction::SetColor(id, hex) => {
+                self.source.set_calendar_color(&id, &hex);
+                if let Some(c) = self.calendars.iter_mut().find(|c| c.id == id) {
+                    c.color = hex;
+                }
+            }
+            AccountDialogAction::PersonQuery(query) => {
+                self.people_query = query;
+                self.source.search_people(&self.people_query, ctx);
+            }
+            AccountDialogAction::AddPerson(id) => {
+                if self.followed_people.len() < crate::people::MAX_FOLLOWED_PEOPLE
+                    && !self.followed_people.iter().any(|p| p.id == id)
+                {
+                    let people = self
+                        .source
+                        .searched_people()
+                        .unwrap_or_else(|| self.source.directory_people())
+                        .to_vec();
+                    if let Some(user) = people.iter().find(|u| u.id == id) {
+                        let color_index =
+                            crate::people::next_free_color_index(&self.followed_people);
+                        self.followed_people.push(FollowedPerson {
+                            id: user.id.clone(),
+                            name: user.name.clone(),
+                            email: user.email.clone(),
+                            department_id: user.department_id.clone(),
+                            color_index,
+                            shown: true,
+                        });
+                        if let Some(session) = &self.session {
+                            save_followed_people(&session.user.id, &self.followed_people);
+                        }
+                        self.last_overlay_key.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Collect results of account connect/remove operations from the source.
+    fn poll_account_results(&mut self) {
+        let connected = self.source.take_connect_result();
+        let removed = self.source.take_remove_result();
+        match connected {
+            Some(Ok(())) => {
+                self.account_dialog.close();
+                self.refresh_calendars();
+                self.account_groups = self.source.account_groups();
+                if let Some(key) = self.source.take_pending_choice()
+                    && let Some(group) = self.account_groups.iter().find(|g| g.key == key).cloned()
+                    && group.calendars.len() > 1
+                {
+                    self.account_dialog.open_checklist(&group);
+                }
+            }
+            Some(Err(err)) => {
+                self.account_dialog.busy = false;
+                self.account_dialog.error = Some(err);
+            }
+            None => {}
+        }
+        match removed {
+            Some(Ok(())) => {
+                self.status_hint = Some("Đã gỡ tài khoản khỏi máy.".to_string());
+            }
+            Some(Err(err)) => self.status_hint = Some(err),
+            None => {}
+        }
     }
 
     fn show_sign_in_ui(&mut self, ui: &mut egui::Ui, tokens: &ThemeTokens) {
@@ -1122,6 +1461,9 @@ impl eframe::App for VietCalendarApp {
         let tokens = ThemeTokens::for_mode(self.theme_mode);
         apply_theme(&ctx, &tokens);
 
+        if self.device_pending {
+            self.open_device_source(&ctx);
+        }
         if self.auth_state != AuthUiState::Fixture {
             self.poll_handover(&ctx);
             self.poll_auth(&ctx);
@@ -1133,10 +1475,13 @@ impl eframe::App for VietCalendarApp {
         }
 
         if self.source.poll() {
-            self.calendars = self.source.list_calendars();
-            self.alarm_manager.update_calendars(&self.calendars);
+            self.refresh_calendars();
+            self.account_groups = self.source.account_groups();
             eprintln!("[vietcalendar] calendars_loaded={}", self.calendars.len());
             self.last_overlay_key.clear();
+        }
+        if self.device_first {
+            self.poll_account_results();
         }
         self.poll_source_events();
         while let Some(res) = self.source.take_rsvp_feedback() {
@@ -1224,7 +1569,13 @@ impl eframe::App for VietCalendarApp {
             .map(|s| user_initials(&s.user.name))
             .unwrap_or_else(|| "AN".to_string());
         let user_name = self.session.as_ref().map(|s| s.user.name.clone());
-        let is_authenticated = self.auth_state == AuthUiState::SignedIn;
+        let is_authenticated = self.session.is_some();
+        let device_mode = self.device_first;
+        let context_label = if self.device_first && self.session.is_none() {
+            Some("Lưu trên thiết bị")
+        } else {
+            None
+        };
 
         // Top Header (VietSoft Topbar, 76px)
         egui::Panel::top("header_panel")
@@ -1241,6 +1592,8 @@ impl eframe::App for VietCalendarApp {
                         user_name: user_name.as_deref(),
                         server_url: &mut self.server_url,
                         is_authenticated,
+                        device_mode,
+                        context_label,
                         view_menu_open: &mut self.view_menu_open,
                         settings_menu_open: &mut self.settings_menu_open,
                         help_menu_open: &mut self.help_menu_open,
@@ -1340,6 +1693,15 @@ impl eframe::App for VietCalendarApp {
                 .to_vec();
             let dir_depts = self.source.directory_departments().to_vec();
             let overlays_snapshot = self.source.get_overlays().to_vec();
+            let mut sidebar_actions: Vec<AccountScreen> = Vec::new();
+            let mut menu_request: Option<(crate::widgets::accounts::MenuTarget, egui::Pos2)> = None;
+            let mut add_anchor: Option<egui::Pos2> = None;
+            let visibility_before: Vec<(String, bool)> = self
+                .calendars
+                .iter()
+                .map(|c| (c.id.clone(), c.visible))
+                .collect();
+            let session_name = self.session.as_ref().map(|s| s.user.name.clone());
             egui::Panel::left("sidebar_panel")
                 .resizable(false)
                 .exact_size(ds::SIDEBAR_WIDTH)
@@ -1367,8 +1729,19 @@ impl eframe::App for VietCalendarApp {
                             calendars: &mut self.calendars,
                             status_hint: &mut self.status_hint,
                             create_menu_open: &mut self.create_menu_open,
+                            account_groups: &self.account_groups,
+                            collapsed_groups: &mut self.collapsed_groups,
+                            session_name: session_name.as_deref(),
                         },
                     );
+                    add_anchor = side.add_anchor;
+                    menu_request = side.menu.clone();
+                    if side.open_feco {
+                        sidebar_actions.push(AccountScreen::Feco);
+                    }
+                    if side.add_person {
+                        sidebar_actions.push(AccountScreen::Person);
+                    }
                     let r = ui.max_rect();
                     ui.painter().line_segment(
                         [r.right_top(), r.right_bottom()],
@@ -1401,6 +1774,27 @@ impl eframe::App for VietCalendarApp {
                             Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
                     }
                 });
+            let pass = ctx.cumulative_pass_nr();
+            for screen in sidebar_actions {
+                self.open_account_dialog(screen);
+            }
+            if let Some(pos) = add_anchor {
+                self.account_dialog.open(AccountScreen::Choose);
+                self.account_dialog.anchor = pos;
+                self.account_dialog.opened_at = pass;
+            }
+            if let Some(menu) = menu_request {
+                self.account_dialog.menu = Some(menu);
+                self.account_dialog.opened_at = pass;
+            }
+            // Persist visibility toggles made in the sidebar.
+            for (id, was) in visibility_before {
+                if let Some(c) = self.calendars.iter().find(|c| c.id == id)
+                    && c.visible != was
+                {
+                    self.source.set_calendar_visible(&id, c.visible);
+                }
+            }
             if people_query_changed {
                 self.people_debounce_until =
                     Some(std::time::Instant::now() + std::time::Duration::from_millis(180));
@@ -1478,6 +1872,25 @@ impl eframe::App for VietCalendarApp {
                         ui.spinner();
                     });
                     ui.add_space(8.0);
+                }
+
+                // Empty state: only the device calendar and nothing planned yet
+                if self.device_first
+                    && self.account_groups.len() == 1
+                    && self.session.is_none()
+                    && self.source.error().is_none()
+                {
+                    let (vs, ve) = self.visible_range();
+                    if self.source.list_occurrences(vs, ve).is_empty() {
+                        vs_message(
+                            ui,
+                            &tokens,
+                            VsTone::Info,
+                            "Chưa có sự kiện nào. Bấm Tạo sự kiện để bắt đầu. Lịch lưu ngay trên máy này, không cần đăng nhập.",
+                            |_| {},
+                        );
+                        ui.add_space(8.0);
+                    }
                 }
 
                 Frame::new()
@@ -1658,12 +2071,19 @@ impl eframe::App for VietCalendarApp {
 
         // Quick-create popover
         if let Some(mut qc) = self.quick_create.take() {
-            match show_quick_create_popover(&ctx, &tokens, &self.calendars, &mut qc) {
+            match show_quick_create_popover(
+                &ctx,
+                &tokens,
+                &self.calendars,
+                &self.account_groups,
+                &mut qc,
+            ) {
                 QuickCreateAction::None => {
                     self.quick_create = Some(qc);
                 }
                 QuickCreateAction::Save => {
                     let input = qc.to_event_input("Asia/Ho_Chi_Minh");
+                    self.source.set_last_used_calendar(&input.calendar_id);
                     self.source.create_event(input, &ctx);
                 }
                 QuickCreateAction::MoreOptions => {
@@ -1805,6 +2225,7 @@ impl eframe::App for VietCalendarApp {
                 &ctx,
                 &tokens,
                 &self.calendars,
+                &self.account_groups,
                 self.source.as_mut(),
                 own_email,
                 &mut ed,
@@ -1814,6 +2235,7 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventEditorAction::Save(input) => {
                     let input = *input;
+                    self.source.set_last_used_calendar(&input.calendar_id);
                     if let Some(event_id) = ed.editing_event_id.clone() {
                         if ed.had_repeat_originally {
                             let date = NaiveDate::parse_from_str(ed.start_date.trim(), "%d/%m/%Y")
@@ -2042,6 +2464,100 @@ impl eframe::App for VietCalendarApp {
                     }
                 },
                 ScopeDialogResult::Cancelled => {}
+            }
+        }
+
+        // Add-calendar flow, calendar checklist, … menus, F-Eco and add-a-person dialogs
+        if (self.device_first || !self.account_groups.is_empty())
+            && (self.account_dialog.is_open() || self.account_dialog.menu.is_some())
+        {
+            let groups = self.account_groups.clone();
+            let signed_in_as = self.session.as_ref().map(|s| s.user.name.clone());
+            let busy = self.auth_status.is_some();
+            let auth_error = self.auth_error.clone();
+            let auth_status = self.auth_status.clone();
+            let people: Vec<vietcal_client::User> = self
+                .source
+                .searched_people()
+                .unwrap_or_else(|| self.source.directory_people())
+                .to_vec();
+            let query = self.account_dialog.person_query.trim().to_lowercase();
+            let person_options: Vec<crate::widgets::accounts::PersonOption> = people
+                .iter()
+                .filter(|u| {
+                    query.is_empty()
+                        || u.name.to_lowercase().contains(&query)
+                        || u.email.to_lowercase().contains(&query)
+                })
+                .map(|u| crate::widgets::accounts::PersonOption {
+                    id: u.id.clone(),
+                    name: u.name.clone(),
+                    subtitle: u.email.clone(),
+                    added: self.followed_people.iter().any(|p| p.id == u.id),
+                })
+                .collect();
+            let action = show_account_dialog(
+                &ctx,
+                &tokens,
+                &mut self.account_dialog,
+                &groups,
+                FecoForm {
+                    server_url: &mut self.server_url,
+                    email: &mut self.login_email,
+                    password: &mut self.login_password,
+                    busy,
+                    signed_in_as: signed_in_as.as_deref(),
+                    error: auth_error.as_deref(),
+                    status: auth_status.as_deref(),
+                },
+                crate::widgets::accounts::PersonForm {
+                    signed_in: self.session.is_some(),
+                    options: &person_options,
+                },
+            );
+            self.handle_account_action(action, &ctx);
+        }
+
+        // "Chưa đồng bộ" toast with a retry action
+        if let Some(message) = self.source.sync_failure() {
+            let mut retry = false;
+            egui::Area::new(egui::Id::NULL.with("sync_failure_toast"))
+                .anchor(egui::Align2::RIGHT_BOTTOM, [-24.0, -24.0])
+                .order(egui::Order::Foreground)
+                .show(&ctx, |ui| {
+                    vs_dialog_frame(&tokens)
+                        .inner_margin(Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(340.0);
+                            ui.label(
+                                RichText::new("Chưa đồng bộ")
+                                    .font(font_bold(ds::TEXT_SMALL))
+                                    .color(tokens.heading),
+                            );
+                            ui.label(
+                                RichText::new(&message)
+                                    .font(font_medium(13.0))
+                                    .color(tokens.muted_fg),
+                            );
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Thử lại ngay")
+                                            .font(font_bold(ds::TEXT_SMALL))
+                                            .color(tokens.link_color()),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
+                                )
+                                .clicked()
+                            {
+                                retry = true;
+                            }
+                        });
+                });
+            if retry {
+                self.source.retry_sync();
             }
         }
 

@@ -114,7 +114,7 @@ pub fn wipe_account_cache(base_dir: Option<&Path>, subject: &str) {
 }
 
 /// Account-local snapshots managed by the notification worker.
-pub(crate) struct ReminderStore {
+pub struct ReminderStore {
     conn: Connection,
 }
 
@@ -125,7 +125,7 @@ impl ReminderStore {
         Self::new(Connection::open(dir.join("reminders.db"))?)
     }
 
-    pub(crate) fn new(conn: Connection) -> Result<Self, rusqlite::Error> {
+    pub fn new(conn: Connection) -> Result<Self, rusqlite::Error> {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS reminder_occurrences (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
