@@ -3,10 +3,10 @@ use events::Snapshot;
 use providers::{RemoteCalendar, RemoteChange, Subscription};
 use vietcal_client::{EventKind, Reminder, ReminderChannel, Repeat, SolarRule, Timed, When};
 
-struct Profile(PathBuf);
+pub(crate) struct Profile(pub(crate) PathBuf);
 
 impl Profile {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(std::env::temp_dir().join(format!("vietcal-store-test-{}", Uuid::new_v4())))
     }
 }
@@ -17,7 +17,7 @@ impl Drop for Profile {
     }
 }
 
-fn event(title: &str) -> EventInput {
+pub(crate) fn event(title: &str) -> EventInput {
     EventInput {
         calendar_id: String::new(),
         title: title.into(),
@@ -41,7 +41,7 @@ fn event(title: &str) -> EventInput {
     }
 }
 
-fn range() -> Range {
+pub(crate) fn range() -> Range {
     Range {
         start: "2026-12-13T00:00:00Z".into(),
         end: "2026-12-17T00:00:00Z".into(),
@@ -180,12 +180,15 @@ async fn linked_snapshot_is_read_only_and_replaces_only_its_source() {
             RemoteCalendar {
                 locator: "feed".into(),
                 label: "Feed".into(),
+                writable: false,
+                color: None,
             },
             Subscription {
                 full: true,
                 cursor: None,
                 changes: vec![RemoteChange {
                     remote_id: "same-event".into(),
+                    version: None,
                     snapshot: Some(Snapshot::new(event(title))),
                 }],
             },

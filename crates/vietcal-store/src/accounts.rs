@@ -30,15 +30,31 @@ pub(super) fn migrate(db: &Connection) -> Result<(), StoreError> {
             db.execute_batch(sql)?;
         }
     }
+    let has_version: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('event') WHERE name='version')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_version {
+        db.execute_batch("ALTER TABLE event ADD COLUMN version TEXT")?;
+    }
+    let has_ready: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('account') WHERE name='ready')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_ready {
+        db.execute_batch("ALTER TABLE account ADD COLUMN ready INTEGER NOT NULL DEFAULT 1")?;
+    }
     Ok(())
 }
 
 impl Store {
     pub async fn begin_connect(&self, request: ConnectRequest) -> Result<ConnectStep, StoreError> {
         match request {
-            ConnectRequest::Google | ConnectRequest::Microsoft | ConnectRequest::AppleSystem => {
-                Err(StoreError::NotConfigured)
-            }
+            ConnectRequest::Google => self.begin_oauth(Provider::Google).await,
+            ConnectRequest::Microsoft => self.begin_oauth(Provider::Microsoft).await,
+            ConnectRequest::AppleSystem => self.connect_system().await,
             ConnectRequest::AppleCalDav {
                 apple_id,
                 app_password,
@@ -62,9 +78,16 @@ impl Store {
         }
     }
 
-    pub fn cancel_connect(&self, _attempt: AttemptId) {}
+    pub fn cancel_connect(&self, attempt: AttemptId) {
+        if let Ok(mut active) = self.0.attempts.lock()
+            && let Some(cancel) = active.remove(&attempt)
+        {
+            let _ = cancel.send(());
+        }
+    }
 
     pub async fn discover(&self, account: AccountId) -> Result<Vec<CalendarView>, StoreError> {
+        self.rediscover(account).await?;
         self.calendars(account).await
     }
 
@@ -120,7 +143,7 @@ impl Store {
     }
 
     pub async fn retry_failed(&self, account: AccountId) -> Result<(), StoreError> {
-        self.sync_now(account).await
+        self.refresh_retry(account, true).await
     }
 
     pub fn last_used_writable(&self) -> Option<CalendarId> {

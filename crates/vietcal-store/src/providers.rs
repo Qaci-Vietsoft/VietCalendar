@@ -1,4 +1,10 @@
 mod caldav;
+mod cloud;
+#[cfg(target_os = "macos")]
+mod eventkit;
+pub(crate) mod oauth;
+
+use sync::outbox::{Edit, WriteResult, Written};
 
 use super::*;
 use events::{Snapshot, parse_feed, parse_ics};
@@ -31,6 +37,9 @@ pub enum ConnectRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 enum Credential {
+    OAuth {
+        refresh_token: String,
+    },
     Feed {
         url: String,
     },
@@ -43,12 +52,14 @@ enum Credential {
 
 enum PreparedLink {
     Feed(RemoteCalendar, Subscription),
-    CalDav(Vec<RemoteCalendar>),
+    Calendars(Vec<RemoteCalendar>),
 }
 
 pub(super) struct RemoteCalendar {
     pub locator: String,
     pub label: String,
+    pub writable: bool,
+    pub color: Option<String>,
 }
 
 pub(super) struct Subscription {
@@ -59,11 +70,15 @@ pub(super) struct Subscription {
 
 pub(super) struct RemoteChange {
     pub remote_id: String,
+    pub version: Option<String>,
     pub snapshot: Option<Snapshot>,
 }
 
 pub(super) enum Adapter {
+    #[cfg(target_os = "macos")]
+    EventKit,
     Feed(Url),
+    Cloud(cloud::Session),
     CalDav(caldav::Session),
 }
 
@@ -126,6 +141,21 @@ async fn bounded_text(mut response: Response) -> Result<String, StoreError> {
     String::from_utf8(data).map_err(|_| StoreError::InvalidSource)
 }
 
+async fn json_response_body<T: serde::de::DeserializeOwned>(
+    response: Response,
+) -> Result<T, StoreError> {
+    Ok(serde_json::from_str(&bounded_text(response).await?)?)
+}
+
+async fn json_response<T: serde::de::DeserializeOwned>(
+    response: Response,
+) -> Result<T, StoreError> {
+    if !response.status().is_success() {
+        return Err(StoreError::InvalidSource);
+    }
+    json_response_body(response).await
+}
+
 async fn feed(http: &reqwest::Client, url: Url) -> Result<Subscription, StoreError> {
     let mut current = url;
     for _ in 0..4 {
@@ -156,6 +186,7 @@ async fn feed_snapshot(response: Response) -> Result<Subscription, StoreError> {
         .into_iter()
         .map(|(remote_id, snapshot)| RemoteChange {
             remote_id,
+            version: None,
             snapshot: Some(snapshot),
         })
         .collect();
@@ -194,6 +225,8 @@ impl Store {
                 RemoteCalendar {
                     locator: "feed".into(),
                     label: label.into(),
+                    writable: false,
+                    color: None,
                 },
                 snapshot,
             ),
@@ -222,12 +255,67 @@ impl Store {
             &identity,
             &label,
             &cred,
-            PreparedLink::CalDav(calendars),
+            PreparedLink::Calendars(calendars),
         )
         .await
     }
 
-    pub(super) fn adapter(&self, account: AccountId) -> Result<Adapter, StoreError> {
+    pub(crate) async fn connect_system(&self) -> Result<ConnectStep, StoreError> {
+        #[cfg(target_os = "macos")]
+        {
+            let calendars = eventkit::discover(true).await?;
+            let _linking = self.0.linking.lock().await;
+            let account = AccountId(Uuid::from_u128(3));
+            let lock = self.sync_lock(account)?;
+            let mut progress = lock.lock().await;
+            {
+                let mut db = self.db()?;
+                let tx = db.transaction()?;
+                tx.execute("INSERT OR IGNORE INTO account(id,provider,label,identity,ready) VALUES (?1,'eventkit','Lịch Apple','system',0)", [account.to_string()])?;
+                sync::install_calendars(&tx, account, calendars)?;
+                tx.commit()?;
+            }
+            progress.result = Some(Ok(()));
+            progress.after = None;
+            drop(progress);
+            self.notify(StoreChange::Account(account));
+            Ok(ConnectStep::NeedsCalendarChoice(account))
+        }
+        #[cfg(not(target_os = "macos"))]
+        Err(StoreError::NotConfigured)
+    }
+
+    pub(crate) async fn rediscover(&self, account: AccountId) -> Result<(), StoreError> {
+        let provider = self.provider(account)?;
+        if matches!(provider, Provider::Device | Provider::Ics) {
+            return Ok(());
+        }
+        let lock = self.sync_lock(account)?;
+        let guard = lock.lock().await;
+        let adapter = self.adapter(account).await?;
+        let calendars = match adapter {
+            #[cfg(target_os = "macos")]
+            Adapter::EventKit => eventkit::discover(false).await?,
+            Adapter::CalDav(session) => session.discover(&self.0.http).await?.1,
+            Adapter::Cloud(session) => session.discover(&self.0.http).await?,
+            Adapter::Feed(_) => return Ok(()),
+        };
+        {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            sync::install_calendars(&tx, account, calendars)?;
+            tx.commit()?;
+        }
+        drop(guard);
+        self.notify(StoreChange::Account(account));
+        Ok(())
+    }
+
+    pub(super) async fn adapter(&self, account: AccountId) -> Result<Adapter, StoreError> {
+        #[cfg(target_os = "macos")]
+        if account == AccountId(Uuid::from_u128(3)) {
+            return Ok(Adapter::EventKit);
+        }
         let credential = entry(account)?
             .get_password()
             .map_err(|error| match error {
@@ -235,6 +323,11 @@ impl Store {
                 _ => StoreError::KeychainLocked,
             })?;
         Ok(match serde_json::from_str(&credential)? {
+            Credential::OAuth { refresh_token } => {
+                let provider = self.provider(account)?;
+                let token = self.access_token(account, provider, refresh_token).await?;
+                Adapter::Cloud(cloud::Session::new(provider, token)?)
+            }
             Credential::Feed { url } => Adapter::Feed(https_url(&url)?),
             Credential::CalDav {
                 server,
@@ -256,6 +349,7 @@ impl Store {
         credential: &Credential,
         prepared: PreparedLink,
     ) -> Result<AccountId, StoreError> {
+        let _linking = self.0.linking.lock().await;
         let account: AccountId = {
             let db = self.db()?;
             let id: Option<String> = db
@@ -273,15 +367,16 @@ impl Store {
         let mut progress = lock.lock().await;
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        tx.execute("INSERT INTO account(id,provider,label,identity) VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
-            params![account.to_string(),provider.key(),label,identity])?;
+        let ready = matches!(&prepared, PreparedLink::Feed(_, _));
+        tx.execute("INSERT INTO account(id,provider,label,identity,ready) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
+            params![account.to_string(),provider.key(),label,identity,ready])?;
         let refreshed = match prepared {
             PreparedLink::Feed(calendar, snapshot) => {
                 sync::install_snapshot(&tx, account, calendar, snapshot)?;
                 sync::mark_success(&tx, account)?;
                 true
             }
-            PreparedLink::CalDav(calendars) => {
+            PreparedLink::Calendars(calendars) => {
                 sync::install_calendars(&tx, account, calendars)?;
                 false
             }
@@ -307,6 +402,7 @@ impl Store {
             progress.result = Some(Ok(()));
             progress.after = std::time::Instant::now().checked_add(self.0.config.refresh_interval);
         } else {
+            progress.result = Some(Ok(()));
             progress.after = None;
         }
         drop(progress);
@@ -317,24 +413,38 @@ impl Store {
     pub async fn remove_account(
         &self,
         account: AccountId,
-        _discard_unsynced: bool,
+        discard_unsynced: bool,
     ) -> Result<(), StoreError> {
         if account == DEVICE_ACCOUNT {
             return Err(StoreError::ReadOnly);
         }
+        let _linking = self.0.linking.lock().await;
         let lock = self.sync_lock(account)?;
         let _guard = lock.lock().await;
         let mut db = self.db()?;
         let tx = db.transaction()?;
+        if !discard_unsynced && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1)",
+            [account.to_string()], |row| row.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::PendingChanges);
+        }
         tx.execute("DELETE FROM account WHERE id=?1", [account.to_string()])?;
         tx.commit()?;
+        self.0
+            .access
+            .lock()
+            .map_err(|_| StoreError::Storage)?
+            .remove(&account);
         // Removal must work without a usable keychain: delete the credential best-effort and warn.
-        match entry(account).map(|entry| entry.delete_credential()) {
-            Ok(Ok(())) | Ok(Err(keyring::Error::NoEntry)) => {}
-            Ok(Err(_)) | Err(_) => {
-                eprintln!(
-                    "[vietcal-store] warning: could not delete a stored credential from the OS keychain"
-                );
+        if account != AccountId(Uuid::from_u128(3)) {
+            match entry(account).map(|entry| entry.delete_credential()) {
+                Ok(Ok(())) | Ok(Err(keyring::Error::NoEntry)) => {}
+                Ok(Err(_)) | Err(_) => {
+                    eprintln!(
+                        "[vietcal-store] warning: could not delete a stored credential from the OS keychain"
+                    );
+                }
             }
         }
         self.notify(StoreChange::Account(account));
@@ -343,6 +453,34 @@ impl Store {
 }
 
 impl Adapter {
+    pub(super) async fn write(
+        &self,
+        http: &reqwest::Client,
+        edit: &Edit,
+    ) -> Result<WriteResult, StoreError> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::EventKit => eventkit::write(edit).await,
+            Self::Feed(_) => Err(StoreError::ReadOnly),
+            Self::Cloud(session) => session.write(http, edit).await,
+            Self::CalDav(session) => session.write(http, edit).await,
+        }
+    }
+
+    pub(super) async fn fetch_version(
+        &self,
+        http: &reqwest::Client,
+        edit: &Edit,
+    ) -> Result<Option<Written>, StoreError> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::EventKit => eventkit::fetch_version(edit).await,
+            Self::Feed(_) => Err(StoreError::ReadOnly),
+            Self::Cloud(session) => session.fetch_version(http, edit).await,
+            Self::CalDav(session) => session.fetch_version(http, edit).await,
+        }
+    }
+
     pub(super) async fn pull(
         &self,
         http: &reqwest::Client,
@@ -350,7 +488,10 @@ impl Adapter {
         cursor: Option<&str>,
     ) -> Result<Subscription, StoreError> {
         match self {
+            #[cfg(target_os = "macos")]
+            Self::EventKit => eventkit::pull(locator).await,
             Self::Feed(url) => feed(http, url.clone()).await,
+            Self::Cloud(session) => session.pull(http, locator, cursor).await,
             Self::CalDav(session) => session.pull(http, locator, cursor).await,
         }
     }

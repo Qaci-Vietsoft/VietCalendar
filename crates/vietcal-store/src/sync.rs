@@ -1,3 +1,5 @@
+pub(crate) mod outbox;
+
 use super::*;
 
 use providers::{RemoteCalendar, Subscription};
@@ -56,13 +58,16 @@ impl Store {
                         .into_iter()
                         .filter(|item| item.id != DEVICE_ACCOUNT)
                     {
-                        if store
-                            .sync_lock(account.id)
-                            .ok()
-                            .and_then(|lock| lock.try_lock_owned().ok())
-                            .is_some_and(|state| {
-                                state.after.is_none_or(|after| Instant::now() >= after)
-                            })
+                        if store.account_ready(account.id).unwrap_or(false)
+                            && store
+                                .sync_lock(account.id)
+                                .ok()
+                                .and_then(|lock| lock.try_lock_owned().ok())
+                                .is_some_and(|state| {
+                                    state.after.is_none_or(|after| Instant::now() >= after)
+                                        || state.result == Some(Ok(()))
+                                            && store.has_pending(account.id)
+                                })
                         {
                             let store = store.clone();
                             tokio::spawn(async move {
@@ -91,7 +96,34 @@ impl Store {
         Ok(())
     }
 
+    fn account_ready(&self, account: AccountId) -> Result<bool, StoreError> {
+        Ok(self
+            .db()?
+            .query_row(
+                "SELECT ready FROM account WHERE id=?1",
+                [account.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    fn has_pending(&self, account: AccountId) -> bool {
+        self.db().and_then(|db| Ok(db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1)",
+            [account.to_string()], |row| row.get(0),
+        )?)).unwrap_or(false)
+    }
+
     pub async fn refresh(&self, account: AccountId) -> Result<(), StoreError> {
+        self.refresh_retry(account, false).await
+    }
+
+    pub(super) async fn refresh_retry(
+        &self,
+        account: AccountId,
+        retry_failed: bool,
+    ) -> Result<(), StoreError> {
         if account == DEVICE_ACCOUNT {
             return Ok(());
         }
@@ -102,8 +134,30 @@ impl Store {
         {
             return Err(error);
         }
-        self.notify(StoreChange::Account(account));
-        let result = self.sync_account(account).await;
+        if retry_failed {
+            self.reset_failed(account)?;
+        }
+        self.notify(StoreChange::Sync(account));
+        let mut result = self.sync_account(account).await;
+        if result == Err(StoreError::ReauthRequired) {
+            let had_token = self
+                .0
+                .access
+                .lock()
+                .map_err(|_| StoreError::Storage)?
+                .remove(&account)
+                .is_some();
+            if had_token {
+                result = self.sync_account(account).await;
+                if result == Err(StoreError::ReauthRequired) {
+                    self.0
+                        .access
+                        .lock()
+                        .map_err(|_| StoreError::Storage)?
+                        .remove(&account);
+                }
+            }
+        }
         progress.result = Some(result);
         progress.failures = if result.is_ok() {
             0
@@ -119,12 +173,34 @@ impl Store {
         };
         progress.after = Instant::now().checked_add(delay);
         drop(progress);
-        self.notify(StoreChange::Account(account));
+        self.notify(StoreChange::Sync(account));
         result
     }
 
+    pub(crate) fn reset_failed(&self, account: AccountId) -> Result<(), StoreError> {
+        self.db()?.execute(
+            "UPDATE outbox SET failed=0 WHERE calendar IN (SELECT id FROM calendar WHERE account=?1)",
+            [account.to_string()],
+        )?;
+        Ok(())
+    }
+
     async fn sync_account(&self, account: AccountId) -> Result<(), StoreError> {
-        let adapter = self.adapter(account)?;
+        self.provider(account)?;
+        if !self.account_ready(account)? {
+            return Ok(());
+        }
+        let adapter = self.adapter(account).await?;
+        let pushed = self.push_outbox(account, &adapter).await;
+        if let Err(
+            error @ (StoreError::Offline
+            | StoreError::RetryAfter(_)
+            | StoreError::ReauthRequired
+            | StoreError::KeychainLocked),
+        ) = pushed
+        {
+            return Err(error);
+        }
         let calendars = {
             let db = self.db()?;
             let mut stmt = db.prepare("SELECT id,locator,cursor FROM calendar WHERE account=?1 AND active=1 AND selected=1")?;
@@ -158,7 +234,7 @@ impl Store {
         for (id, _) in snapshots {
             self.notify(StoreChange::Calendar(id));
         }
-        Ok(())
+        pushed
     }
 }
 
@@ -201,20 +277,23 @@ fn upsert_calendar(
     calendar: RemoteCalendar,
 ) -> Result<CalendarId, StoreError> {
     let id: String = db.query_row(
-        "INSERT INTO calendar(id,account,label,locator,writable) VALUES (?1,?2,?3,?4,0)
-        ON CONFLICT(account,locator) DO UPDATE SET active=1,label=excluded.label RETURNING id",
+        "INSERT INTO calendar(id,account,label,locator,writable,color) VALUES (?1,?2,?3,?4,?5,?6)
+        ON CONFLICT(account,locator) DO UPDATE SET active=1,label=excluded.label,writable=excluded.writable RETURNING id",
         params![
             Uuid::new_v4().to_string(),
             account.to_string(),
             calendar.label,
-            calendar.locator
+            calendar.locator,
+            calendar.writable,
+            calendar.color.filter(|color| color.len() == 7 && color.starts_with('#')
+                && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)).unwrap_or_else(|| "#4285f4".into()),
         ],
         |row| row.get(0),
     )?;
     Ok(id.parse()?)
 }
 
-fn apply_pull(
+pub(crate) fn apply_pull(
     db: &Connection,
     calendar: CalendarId,
     response: &mut Subscription,
@@ -226,18 +305,21 @@ fn apply_pull(
         if let Some(mut snapshot) = change.snapshot {
             snapshot.retarget(calendar);
             db.execute(
-                "INSERT INTO event(calendar,id,remote_id,revision,snapshot) VALUES (?1,?2,?3,1,?4)
-                ON CONFLICT(calendar,remote_id) DO UPDATE SET snapshot=excluded.snapshot",
+                "INSERT INTO event(calendar,id,remote_id,revision,snapshot,version) VALUES (?1,?2,?3,1,?4,?5)
+                ON CONFLICT(calendar,remote_id) DO UPDATE SET snapshot=excluded.snapshot,version=excluded.version,
+                revision=revision+(snapshot!=excluded.snapshot),deleted=0
+                WHERE NOT EXISTS(SELECT 1 FROM outbox WHERE calendar=event.calendar AND event=event.id)",
                 params![
                     cid,
                     Uuid::new_v4().to_string(),
                     change.remote_id,
-                    serde_json::to_string(&snapshot)?
+                    serde_json::to_string(&snapshot)?,
+                    change.version
                 ],
             )?;
         } else {
             db.execute(
-                "DELETE FROM event WHERE calendar=?1 AND remote_id=?2",
+                "DELETE FROM event WHERE calendar=?1 AND remote_id=?2 AND NOT EXISTS(SELECT 1 FROM outbox WHERE calendar=event.calendar AND event=event.id)",
                 params![cid, change.remote_id],
             )?;
         }
@@ -250,7 +332,7 @@ fn apply_pull(
             .collect::<Result<Vec<_>, _>>()?;
         for remote_id in stale.into_iter().filter(|id| !known.contains(id)) {
             db.execute(
-                "DELETE FROM event WHERE calendar=?1 AND remote_id=?2",
+                "DELETE FROM event WHERE calendar=?1 AND remote_id=?2 AND NOT EXISTS(SELECT 1 FROM outbox WHERE calendar=event.calendar AND event=event.id)",
                 params![cid, remote_id],
             )?;
         }

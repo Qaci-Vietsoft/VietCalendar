@@ -72,7 +72,7 @@ impl Provider {
             "device" => Ok(Self::Device),
             "google" => Ok(Self::Google),
             "microsoft" => Ok(Self::Microsoft),
-            "icloud" | "caldav" => Ok(Self::Apple),
+            "icloud" | "caldav" | "eventkit" => Ok(Self::Apple),
             "feed" | "google-feed" | "outlook-feed" => Ok(Self::Ics),
             _ => Err(StoreError::Storage),
         }
@@ -194,6 +194,9 @@ struct Inner {
     http: reqwest::Client,
     config: StoreConfig,
     changes: broadcast::Sender<StoreChange>,
+    linking: AsyncMutex<()>,
+    attempts: Mutex<HashMap<AttemptId, tokio::sync::oneshot::Sender<()>>>,
+    access: Mutex<HashMap<AccountId, providers::oauth::Access>>,
     sync: Mutex<HashMap<AccountId, Arc<AsyncMutex<sync::Refresh>>>>,
 }
 
@@ -223,6 +226,9 @@ impl Store {
             config,
             changes: broadcast::channel(64).0,
             sync: Mutex::default(),
+            linking: AsyncMutex::new(()),
+            attempts: Mutex::default(),
+            access: Mutex::default(),
         })))
     }
 
@@ -239,20 +245,21 @@ impl Store {
     pub async fn accounts(&self) -> Result<Vec<AccountView>, StoreError> {
         let accounts = {
             let db = self.db()?;
-            let mut stmt = db.prepare("SELECT id,label,provider,last_success FROM account ORDER BY provider!='device',rowid")?;
+            let mut stmt = db.prepare("SELECT a.id,a.label,a.provider,a.last_success,(SELECT COUNT(DISTINCT o.calendar || '/' || o.event) FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=a.id) FROM account a ORDER BY provider!='device',rowid")?;
             stmt.query_map([], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
+                    row.get(4)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
         };
         accounts
             .into_iter()
-            .map(|(id, label, provider, last_success)| {
+            .map(|(id, label, provider, last_success, unsynced)| {
                 let id = id.parse()?;
                 Ok(AccountView {
                     id,
@@ -260,7 +267,7 @@ impl Store {
                     provider: Provider::parse(&provider)?,
                     last_success: last_success.and_then(|timestamp| timestamp.parse().ok()),
                     sync: self.sync_state(id)?,
-                    unsynced: 0,
+                    unsynced,
                 })
             })
             .collect()
@@ -268,7 +275,7 @@ impl Store {
 
     pub async fn calendars(&self, account: AccountId) -> Result<Vec<CalendarView>, StoreError> {
         let db = self.db()?;
-        let mut stmt = db.prepare("SELECT id,COALESCE(custom_name,label),writable,selected,color,visible AND selected FROM calendar WHERE account=?1 AND active=1 ORDER BY label,id")?;
+        let mut stmt = db.prepare("SELECT c.id,COALESCE(c.custom_name,c.label),c.writable,c.selected,c.color,c.visible AND c.selected AND a.ready FROM calendar c JOIN account a ON c.account=a.id WHERE c.account=?1 AND c.active=1 ORDER BY c.label,c.id")?;
         stmt.query_map([account.to_string()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -320,10 +327,30 @@ impl Store {
                 return Err(StoreError::InvalidSource);
             }
         }
+        tx.execute(
+            "UPDATE account SET ready=1 WHERE id=?1",
+            [account.to_string()],
+        )?;
         tx.commit()?;
         progress.after = None;
         self.notify(StoreChange::Account(account));
         Ok(())
+    }
+
+    fn events_changed(&self, calendar: CalendarId) {
+        self.notify(StoreChange::Calendar(calendar));
+        if calendar != DEVICE_CALENDAR
+            && let Ok(account) = self.db().and_then(|db| {
+                let id: String = db.query_row(
+                    "SELECT account FROM calendar WHERE id=?1",
+                    [calendar.to_string()],
+                    |row| row.get(0),
+                )?;
+                id.parse().map_err(StoreError::from)
+            })
+        {
+            self.notify(StoreChange::Sync(account));
+        }
     }
 
     fn provider(&self, account: AccountId) -> Result<Provider, StoreError> {

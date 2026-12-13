@@ -4,7 +4,7 @@ use roxmltree::{Document, Node};
 const DAV: &str = "DAV:";
 const CAL: &str = "urn:ietf:params:xml:ns:caldav";
 const PRINCIPAL: &str = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:current-user-principal/><c:calendar-home-set/></d:prop></d:propfind>"#;
-const CALENDARS: &str = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:displayname/><d:resourcetype/><c:supported-calendar-component-set/></d:prop></d:propfind>"#;
+const CALENDARS: &str = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><a:calendar-color/><d:resourcetype/><d:current-user-privilege-set/><c:supported-calendar-component-set/></d:prop></d:propfind>"#;
 const EVENTS: &str = r#"<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter></c:calendar-query>"#;
 
 pub(crate) struct Session {
@@ -26,11 +26,12 @@ impl Session {
     }
 
     fn href(&self, base: &Url, href: &str) -> Result<Url, StoreError> {
-        let url = https_url(
-            base.join(href)
-                .map_err(|_| StoreError::InvalidSource)?
-                .as_str(),
-        )?;
+        let url = base.join(href).map_err(|_| StoreError::InvalidSource)?;
+        #[cfg(test)]
+        if self.server.host_str() == Some("127.0.0.1") && url.origin() == self.server.origin() {
+            return Ok(url);
+        }
+        let url = https_url(url.as_str())?;
         // iCloud delegates calendar homes to its partition-specific CalDAV hosts.
         let apple = self.server.host_str() == Some("caldav.icloud.com")
             && url.port_or_known_default() == Some(443)
@@ -167,6 +168,22 @@ impl Session {
             calendars.push(RemoteCalendar {
                 locator: href.to_string(),
                 label: label.to_owned(),
+                color: props
+                    .iter()
+                    .find(|node| node.has_tag_name(("http://apple.com/ns/ical/", "calendar-color")))
+                    .and_then(|node| node.text())
+                    .and_then(|color| color.get(..7))
+                    .map(str::to_owned),
+                writable: props
+                    .iter()
+                    .find(|prop| prop.has_tag_name((DAV, "current-user-privilege-set")))
+                    .is_some_and(|prop| {
+                        prop.descendants().any(|node| {
+                            node.has_tag_name((DAV, "write"))
+                                || node.has_tag_name((DAV, "all"))
+                                || node.has_tag_name((DAV, "write-content"))
+                        })
+                    }),
             });
         }
         Ok((principal, calendars))
@@ -202,6 +219,7 @@ impl Session {
             changes.push(RemoteChange {
                 remote_id: href.to_string(),
                 snapshot: Some(snapshot),
+                version: get(DAV, "getetag").map(str::to_owned),
             });
         }
         Ok(Subscription {
@@ -267,6 +285,7 @@ impl Session {
                 changes.push(RemoteChange {
                     remote_id: href.to_string(),
                     snapshot: None,
+                    version: None,
                 });
                 continue;
             }
@@ -299,6 +318,7 @@ impl Session {
             changes.push(RemoteChange {
                 remote_id: href.to_string(),
                 snapshot: series.pop().map(|(_, snapshot)| snapshot),
+                version: Some(version.to_owned()),
             });
         }
         Ok(Some(Subscription {
@@ -363,4 +383,158 @@ fn parse_resource(source: &str) -> Result<Snapshot, StoreError> {
         return Err(StoreError::InvalidSource);
     }
     Ok(series.remove(0).1)
+}
+
+impl Session {
+    fn edit_url(&self, edit: &Edit) -> Result<Url, StoreError> {
+        if let Some(id) = &edit.remote_id {
+            return self.href(&self.server, id);
+        }
+        let mut url = self.href(&self.server, &edit.locator)?;
+        url.path_segments_mut()
+            .map_err(|_| StoreError::InvalidSource)?
+            .pop_if_empty()
+            .push(&format!("{}.ics", edit.operation));
+        Ok(url)
+    }
+
+    pub(super) async fn fetch_version(
+        &self,
+        http: &reqwest::Client,
+        edit: &Edit,
+    ) -> Result<Option<Written>, StoreError> {
+        let url = self.edit_url(edit)?;
+        let response = send(self.request(http, "GET", url.clone())).await?;
+        match response.status() {
+            StatusCode::NOT_FOUND => Ok(None),
+            status if status.is_success() => Ok(Some(Written {
+                remote_id: url.to_string(),
+                version: response_version(&response),
+            })),
+            _ => Err(StoreError::InvalidSource),
+        }
+    }
+
+    pub(super) async fn write(
+        &self,
+        http: &reqwest::Client,
+        edit: &Edit,
+    ) -> Result<WriteResult, StoreError> {
+        let url = self.edit_url(edit)?;
+        let creating = edit.remote_id.is_none();
+        if creating && edit.snapshot.is_none() {
+            return Ok(WriteResult::Applied(None));
+        }
+        let request = if let Some(snapshot) = &edit.snapshot {
+            let body = snapshot.to_ics(&edit.event_id)?;
+            self.request(http, "PUT", url.clone())
+                .header(
+                    reqwest::header::CONTENT_TYPE,
+                    "text/calendar; charset=utf-8",
+                )
+                .body(body)
+        } else {
+            self.request(http, "DELETE", url.clone())
+        };
+        let request = if creating {
+            request.header(reqwest::header::IF_NONE_MATCH, "*")
+        } else if let Some(version) = &edit.version {
+            request.header(reqwest::header::IF_MATCH, version)
+        } else {
+            return Ok(WriteResult::Conflict);
+        };
+        let response = send(request).await?;
+        match response.status() {
+            StatusCode::PRECONDITION_FAILED if creating => {
+                // Only this operation can have allocated its generated resource name.
+                if let Some(existing) = self.fetch_version(http, edit).await? {
+                    Ok(WriteResult::Applied(Some(existing)))
+                } else {
+                    Ok(WriteResult::Conflict)
+                }
+            }
+            StatusCode::PRECONDITION_FAILED => Ok(WriteResult::Conflict),
+            StatusCode::NOT_FOUND => Ok(WriteResult::Missing),
+            StatusCode::FORBIDDEN => Err(StoreError::ReadOnly),
+            status if status.is_success() => {
+                let written = edit.snapshot.as_ref().map(|_| Written {
+                    remote_id: url.to_string(),
+                    version: response_version(&response),
+                });
+                Ok(WriteResult::Applied(written))
+            }
+            _ => Err(StoreError::InvalidSource),
+        }
+    }
+}
+
+fn response_version(response: &Response) -> Option<String> {
+    response
+        .headers()
+        .get(reqwest::header::ETAG)?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{providers::cloud::tests::mock, tests::event};
+
+    #[tokio::test]
+    async fn calendar_privileges_and_conditional_write() {
+        let principal = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:response><d:propstat><d:prop><d:current-user-principal><d:href>/user/</d:href></d:current-user-principal>
+           <c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status>
+          </d:propstat></d:response></d:multistatus>"#;
+        let calendars = r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+          <d:response><d:href>/home/work/</d:href><d:propstat><d:prop><d:displayname>Work</d:displayname>
+           <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+           <d:current-user-privilege-set><d:privilege><d:write/></d:privilege></d:current-user-privilege-set>
+           </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+          <d:response><d:href>/home/holidays/</d:href><d:propstat><d:prop><d:displayname>Holidays</d:displayname>
+           <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
+           <d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set>
+           </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+        let (base, requests) = mock(vec![
+            ("207 Multi-Status", principal.into()),
+            ("207 Multi-Status", calendars.into()),
+            ("412 Precondition Failed", String::new()),
+            ("204 No Content", String::new()),
+        ])
+        .await;
+        let http = reqwest::Client::new();
+        let session = Session::new(base, "apple".into(), "test-password".into()).unwrap();
+        let (_, discovered) = session.discover(&http).await.unwrap();
+        assert!(discovered[0].writable);
+        assert!(!discovered[1].writable);
+        let edit = Edit {
+            locator: discovered[0].locator.clone(),
+            event_id: "stable-id".into(),
+            operation: "attempt".into(),
+            remote_id: Some("/home/work/original.ics".into()),
+            version: Some("\"old\"".into()),
+            snapshot: Some(Snapshot::new(event("Edit"))),
+        };
+        assert!(matches!(
+            session.write(&http, &edit).await.unwrap(),
+            WriteResult::Conflict
+        ));
+        let delete = Edit {
+            snapshot: None,
+            version: Some("\"fresh\"".into()),
+            ..edit
+        };
+        assert!(matches!(
+            session.write(&http, &delete).await.unwrap(),
+            WriteResult::Applied(None)
+        ));
+        let requests = requests.await.unwrap();
+        assert!(requests[2].starts_with("PUT /home/work/original.ics "));
+        assert!(requests[2].contains("if-match: \"old\""));
+        assert!(requests[2].contains("UID:stable-id"));
+        assert!(requests[3].starts_with("DELETE /home/work/original.ics "));
+        assert!(requests[3].contains("if-match: \"fresh\""));
+    }
 }

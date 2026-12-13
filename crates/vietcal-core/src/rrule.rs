@@ -20,6 +20,8 @@ pub struct Rule {
     month_days: Vec<i32>,
     weekdays: Vec<u32>,
     ordinal_weekdays: Vec<(u32, i32)>,
+    week_start: u32,
+    positions: Vec<i32>,
 }
 
 impl Rule {
@@ -46,6 +48,8 @@ impl Rule {
             month_days: vec![],
             weekdays: vec![],
             ordinal_weekdays: vec![],
+            week_start: 0,
+            positions: vec![],
         };
         for part in source.split(';') {
             let (key, value) = part.split_once('=').ok_or_else(|| error("Invalid RRULE"))?;
@@ -85,15 +89,27 @@ impl Rule {
                 "BYMONTHDAY" if value.split(',').all(|v| BY_MONTH_DAY.is_match(v)) => {
                     rule.month_days = value.split(',').map(|v| v.parse().unwrap()).collect();
                 }
+                "WKST" => {
+                    rule.week_start = weekday(value).ok_or_else(|| error("Invalid RRULE WKST"))?;
+                }
+                "BYSETPOS" => {
+                    rule.positions = value
+                        .split(',')
+                        .map(|value| {
+                            value
+                                .parse::<i32>()
+                                .ok()
+                                .filter(|number| *number != 0 && (-366..=366).contains(number))
+                                .ok_or_else(|| error("Invalid RRULE BYSETPOS"))
+                        })
+                        .collect::<Result<_>>()?;
+                }
                 "BYDAY" => {
                     for day in value.split(',') {
                         let m = BY_DAY
                             .captures(day)
                             .ok_or_else(|| error("Unsupported RRULE part"))?;
-                        let weekday = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
-                            .iter()
-                            .position(|v| *v == &m[2])
-                            .unwrap() as u32;
+                        let weekday = weekday(&m[2]).unwrap();
                         if let Some(n) = m.get(1) {
                             rule.ordinal_weekdays
                                 .push((weekday, n.as_str().parse().unwrap()));
@@ -108,6 +124,11 @@ impl Rule {
         if !fields.contains("FREQ") || (rule.count.is_some() && rule.until.is_some()) {
             return Err(error("Invalid RRULE"));
         }
+        if !rule.positions.is_empty()
+            && !matches!(rule.freq, Frequency::Monthly | Frequency::Yearly)
+        {
+            return Err(error("Unsupported RRULE BYSETPOS frequency"));
+        }
         if matches!(rule.freq, Frequency::Weekly | Frequency::Daily) {
             rule.weekdays
                 .extend(rule.ordinal_weekdays.drain(..).map(|(day, _)| day));
@@ -117,8 +138,7 @@ impl Rule {
 
     pub fn matches(&self, first: NaiveDate, date: NaiveDate) -> bool {
         let year_delta = i64::from(date.year() - first.year());
-        let weekday = date.weekday().num_days_from_monday();
-        let first_weekday = first.weekday().num_days_from_monday();
+        let first_weekday = (first.weekday().num_days_from_monday() + 7 - self.week_start) % 7;
         let day_delta = (date - first).num_days();
         let period = match self.freq {
             Frequency::Daily => day_delta,
@@ -128,11 +148,43 @@ impl Rule {
             }
             Frequency::Yearly => year_delta,
         };
-        if period % self.interval != 0
-            || (!self.months.is_empty() && !self.months.contains(&date.month()))
-        {
+        if period % self.interval != 0 || !self.matches_filters(first, date) {
             return false;
         }
+        if self.positions.is_empty() {
+            return true;
+        }
+        let (start, end) = match self.freq {
+            Frequency::Monthly => (date.with_day(1).unwrap(), month_end(date)),
+            _ => (
+                date.with_ordinal(1).unwrap(),
+                NaiveDate::from_ymd_opt(date.year(), 12, 31).unwrap(),
+            ),
+        };
+        let mut before = 1;
+        let mut cursor = date;
+        while cursor > start {
+            cursor = cursor.pred_opt().unwrap();
+            before += i32::from(self.matches_filters(first, cursor));
+        }
+        if self.positions.contains(&before) {
+            return true;
+        }
+        let mut after = -1;
+        let mut cursor = date;
+        while cursor < end {
+            cursor = cursor.succ_opt().unwrap();
+            after -= i32::from(self.matches_filters(first, cursor));
+        }
+        self.positions.contains(&after)
+    }
+
+    fn matches_filters(&self, first: NaiveDate, date: NaiveDate) -> bool {
+        if !self.months.is_empty() && !self.months.contains(&date.month()) {
+            return false;
+        }
+        let weekday = date.weekday().num_days_from_monday();
+        let first_weekday = first.weekday().num_days_from_monday();
         if self.weekdays.is_empty()
             && self.ordinal_weekdays.is_empty()
             && self.month_days.is_empty()
@@ -174,6 +226,13 @@ impl Rule {
     }
 }
 
+fn weekday(day: &str) -> Option<u32> {
+    ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        .iter()
+        .position(|name| *name == day)
+        .map(|index| index as u32)
+}
+
 fn month_end(date: NaiveDate) -> NaiveDate {
     let (year, month) = if date.month() == 12 {
         (date.year() + 1, 1)
@@ -184,4 +243,25 @@ fn month_end(date: NaiveDate) -> NaiveDate {
         .unwrap()
         .pred_opt()
         .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_relative_position_across_weekdays() {
+        let rule = Rule::parse("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1").unwrap();
+        let first = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        assert!(rule.matches(first, NaiveDate::from_ymd_opt(2027, 1, 29).unwrap()));
+        assert!(!rule.matches(first, NaiveDate::from_ymd_opt(2027, 1, 28).unwrap()));
+    }
+
+    #[test]
+    fn uses_configured_week_start_for_interval() {
+        let rule = Rule::parse("FREQ=WEEKLY;INTERVAL=2;BYDAY=SU;WKST=SU").unwrap();
+        let first = NaiveDate::from_ymd_opt(2026, 12, 12).unwrap();
+        assert!(!rule.matches(first, NaiveDate::from_ymd_opt(2026, 12, 13).unwrap()));
+        assert!(rule.matches(first, NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()));
+    }
 }

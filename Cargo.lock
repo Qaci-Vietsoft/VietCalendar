@@ -5738,8 +5738,11 @@ dependencies = [
 name = "vietcal-store"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "cc",
  "chrono",
  "keyring",
+ "open",
  "reqwest 0.12.28",
  "roxmltree",
  "rusqlite",
