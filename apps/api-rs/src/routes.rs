@@ -249,6 +249,11 @@ pub async fn dispatch(db: &mut Db, req: &mut Call<'_>) -> Result<Value> {
         "/availability" | "/suggestions" => availability::route(db, uid, org, input, path == "/suggestions").await,
         "/events/{id}/attendees" => invitations::attendees(db, id, uid).await,
         "/events/{id}/rsvp" | "/events/{id}/proposal" => invitations::invitation(db, path, id, input, Some(uid)).await,
+        "/invitations/pending" => invitations::pending(db, uid).await,
+        "/invitations/{id}/approve" => {
+            invitations::approve(db, id, uid, flag(&input["trustSender"])).await
+        }
+        "/invitations/{id}/reject" => invitations::reject(db, id, uid).await,
         "/events" | "/events/{id}" => events::route(db, uid, org, m, id, input, query).await,
         "/occurrences" => events::occurrences(db, uid, query).await,
         "/almanac" => almanac(db, query, &user["settings"]).await,

@@ -1250,7 +1250,8 @@ impl eframe::App for VietCalendarApp {
                             .list_invitations()
                             .iter()
                             .filter(|o| o.answer == AttendeeAnswer::Pending)
-                            .count(),
+                            .count()
+                            + self.source.list_pending_invitations().len(),
                         desktop_notifications_enabled: &mut self.alarm_manager.enabled,
                         status_hint: &mut self.status_hint,
                     },
@@ -1438,6 +1439,24 @@ impl eframe::App for VietCalendarApp {
                     });
                     if sync_clicked {
                         self.source.sync_pending(&ctx);
+                    }
+                    ui.add_space(8.0);
+                }
+
+                // Pending unknown-sender invitations banner (VietSoft Message: Warn)
+                let pending_invite_count = self.source.list_pending_invitations().len();
+                if pending_invite_count > 0 {
+                    let msg = format!(
+                        "Có {pending_invite_count} lời mời từ người gửi lạ đang chờ duyệt (chưa thêm vào lịch)"
+                    );
+                    let mut open_bell = false;
+                    vs_message(ui, &tokens, VsTone::Warn, &msg, |ui| {
+                        if ui.button("Xem & duyệt").clicked() {
+                            open_bell = true;
+                        }
+                    });
+                    if open_bell {
+                        self.bell_menu_open = true;
                     }
                     ui.add_space(8.0);
                 }
@@ -1900,7 +1919,8 @@ impl eframe::App for VietCalendarApp {
         // Bell invitations & notifications panel
         if self.bell_menu_open {
             let invs = self.source.list_invitations();
-            match show_bell_panel(&ctx, &tokens, self.bell_btn_rect, &invs) {
+            let pending = self.source.list_pending_invitations().to_vec();
+            match show_bell_panel(&ctx, &tokens, self.bell_btn_rect, &invs, &pending) {
                 BellPanelAction::None => {}
                 BellPanelAction::OpenEvent(occ) => {
                     self.bell_menu_open = false;
@@ -1926,6 +1946,16 @@ impl eframe::App for VietCalendarApp {
                         },
                         &ctx,
                     );
+                }
+                BellPanelAction::ApprovePending {
+                    event_id,
+                    trust_sender,
+                } => {
+                    self.source
+                        .approve_pending_invitation(&event_id, trust_sender, &ctx);
+                }
+                BellPanelAction::RejectPending { event_id } => {
+                    self.source.reject_pending_invitation(&event_id, &ctx);
                 }
                 BellPanelAction::Close => {
                     self.bell_menu_open = false;

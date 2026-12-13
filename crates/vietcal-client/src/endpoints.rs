@@ -137,6 +137,25 @@ impl Client {
         Ok(())
     }
 
+    pub async fn pending_invitations(&self) -> Result<Vec<PendingInvitation>, Error> {
+        let request = self.request(Method::GET, &["invitations", "pending"]);
+        Self::json(request).await
+    }
+
+    pub async fn approve_invitation(
+        &self,
+        id: &str,
+        trust_sender: bool,
+    ) -> Result<ApprovalResult, Error> {
+        let request = self.request(Method::POST, &["invitations", id, "approve"]);
+        Self::json(request.json(&ApproveInvitationInput { trust_sender })).await
+    }
+
+    pub async fn reject_invitation(&self, id: &str) -> Result<ApprovalResult, Error> {
+        let request = self.request(Method::POST, &["invitations", id, "reject"]);
+        Self::json(request).await
+    }
+
     pub async fn availability(&self, input: &AvailabilityInput) -> Result<Vec<Busy>, Error> {
         let request = self.request(Method::POST, &["availability"]);
         Self::json(request.json(input)).await
