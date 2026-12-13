@@ -16,43 +16,85 @@ use vietcal_client::{
     TimetableImportResult,
 };
 use vietcal_store::{
-    AccountId, AccountView, CalendarId, ConnectRequest, DEVICE_ACCOUNT, EventMutation, Provider,
-    Secret, Store, StoreError, SyncState,
+    AccountId, AccountView, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT, EventMutation,
+    EventSync, Provider, Secret, Store, StoreChange, StoreError, SyncState,
 };
 
-pub use vietcal_store::{Provider as AccountProvider, SyncState as AccountSyncState};
+pub use vietcal_store::SyncState as AccountSyncState;
 
 /// Calendar colours cycle through the VietCalendar palette (jade, indigo, terracotta, plum, ocean).
 const PALETTE: [&str; 5] = ["#0f6e5c", "#4b55b8", "#a8501f", "#8e3f8c", "#1d6a96"];
 
-/// One account with its calendars, as shown in the sidebar and account settings.
+/// Which service an account group belongs to (drives the badge in the sidebar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderKind {
+    Device,
+    Google,
+    Microsoft,
+    Apple,
+    /// Pasted `.ics` links and generic CalDAV servers.
+    Ics,
+    FEco,
+}
+
+impl ProviderKind {
+    pub fn from_store(provider: Provider) -> Self {
+        match provider {
+            Provider::Device => Self::Device,
+            Provider::Google => Self::Google,
+            Provider::Microsoft => Self::Microsoft,
+            Provider::Apple => Self::Apple,
+            Provider::Ics => Self::Ics,
+        }
+    }
+
+    /// One-letter badge shown in the account header row.
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Device => "▣",
+            Self::Google => "G",
+            Self::Microsoft => "M",
+            Self::Apple => "A",
+            Self::Ics => "↗",
+            Self::FEco => "F",
+        }
+    }
+}
+
+/// One calendar inside an account group.
+#[derive(Debug, Clone)]
+pub struct GroupCalendar {
+    pub id: String,
+    pub name: String,
+    /// `false` shows a lock and keeps the calendar out of the event calendar picker.
+    pub writable: bool,
+    /// Chosen for syncing (the "Chọn lịch" checklist).
+    pub selected: bool,
+}
+
+/// One account with its calendars, as shown in the sidebar and the calendar checklist.
 #[derive(Debug, Clone)]
 pub struct AccountGroup {
-    pub id: AccountId,
+    /// Stable key for collapse state and UI preferences.
+    pub key: String,
+    /// `None` for the F-Eco server group, which is managed through its own sign-in.
+    pub account: Option<AccountId>,
     pub label: String,
-    pub provider: Provider,
+    pub kind: ProviderKind,
     pub state: SyncState,
-    pub last_success: Option<String>,
-    pub calendar_ids: Vec<String>,
-    /// `(calendar id, name, selected for refresh)`; CalDAV accounts let the user choose.
-    pub calendars: Vec<(String, String, bool)>,
+    pub last_success: Option<chrono::DateTime<chrono::Utc>>,
+    /// Events on this account's calendars not yet confirmed by the provider.
+    pub unsynced: u32,
+    pub calendars: Vec<GroupCalendar>,
 }
 
 impl AccountGroup {
     pub fn is_device(&self) -> bool {
-        self.id == DEVICE_ACCOUNT
+        self.kind == ProviderKind::Device
     }
-}
 
-/// Short Vietnamese provider names used in group headings and the settings list.
-pub fn provider_name(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Device => "Thiết bị này",
-        Provider::GoogleFeed => "Google",
-        Provider::OutlookFeed => "Outlook",
-        Provider::ICloud => "iCloud",
-        Provider::CalDav => "CalDAV",
-        Provider::Feed => "Lịch .ics",
+    pub fn calendar_ids(&self) -> impl Iterator<Item = &str> {
+        self.calendars.iter().map(|c| c.id.as_str())
     }
 }
 
@@ -60,31 +102,33 @@ pub fn provider_name(provider: Provider) -> &'static str {
 pub fn sync_status_text(group: &AccountGroup) -> String {
     match group.state {
         SyncState::Local => "Lưu trên máy".to_string(),
-        SyncState::Idle => match group.last_success.as_deref().and_then(short_time) {
-            Some(t) => format!("Chỉ đọc · Đã đồng bộ lúc {t}"),
-            None => "Chỉ đọc · Chưa đồng bộ".to_string(),
+        SyncState::Idle => match group.last_success.map(short_time) {
+            Some(t) => format!("Đã đồng bộ lúc {t}"),
+            None => "Chưa đồng bộ".to_string(),
         },
-        SyncState::Refreshing => "Đang làm mới…".to_string(),
+        SyncState::Syncing => "Đang đồng bộ…".to_string(),
         SyncState::Offline => "Không có kết nối · Hiển thị dữ liệu đã lưu".to_string(),
-        SyncState::ReauthRequired => "Cần xác thực lại".to_string(),
+        SyncState::ReauthRequired => "Cần đăng nhập lại".to_string(),
         SyncState::KeychainLocked => "Kho khóa của hệ điều hành đang bị khóa".to_string(),
-        SyncState::Error => "Làm mới lỗi · Hiển thị dữ liệu đã lưu".to_string(),
+        SyncState::Error => "Đồng bộ lỗi · Hiển thị dữ liệu đã lưu".to_string(),
     }
 }
 
-fn short_time(rfc3339: &str) -> Option<String> {
-    let dt = chrono::DateTime::parse_from_rfc3339(rfc3339).ok()?;
-    Some(
-        dt.with_timezone(&chrono::Local)
-            .format("%H:%M %d/%m")
-            .to_string(),
-    )
+fn short_time(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.with_timezone(&chrono::Local)
+        .format("%H:%M %d/%m")
+        .to_string()
 }
 
 /// User-facing text for a store error (Vietnamese, no secrets).
 pub fn store_error_text(err: StoreError) -> String {
     match err {
         StoreError::ReadOnly => "Lịch này chỉ đọc.".to_string(),
+        StoreError::PendingChanges => "Tài khoản còn thay đổi chưa đồng bộ.".to_string(),
+        StoreError::NotConfigured => {
+            "Đăng nhập này chưa được cấu hình trong bản này. Xem docs/oauth-setup.md.".to_string()
+        }
+        StoreError::Cancelled => "Đã hủy kết nối.".to_string(),
         StoreError::StaleRevision => "Sự kiện đã thay đổi, hãy mở lại.".to_string(),
         StoreError::Offline => "Không kết nối được. Kiểm tra mạng rồi thử lại.".to_string(),
         StoreError::ReauthRequired => "Cần xác thực lại tài khoản.".to_string(),
@@ -100,61 +144,38 @@ pub fn store_error_text(err: StoreError) -> String {
     }
 }
 
-/// What the user typed into an account form. Secrets are wrapped as soon as they leave the UI.
+/// What the user chose in the add-calendar dialogs. Secrets are wrapped as soon as they leave the UI.
 pub enum AccountRequest {
-    GoogleFeed {
-        label: String,
-        url: String,
-    },
-    OutlookFeed {
-        label: String,
-        url: String,
-    },
-    Feed {
-        label: String,
-        url: String,
-    },
-    ICloud {
-        username: String,
+    /// Browser sign-in (PKCE, loopback). Needs the owner's OAuth client ID.
+    Google,
+    Microsoft,
+    /// macOS system calendars (EventKit).
+    AppleSystem,
+    AppleCalDav {
+        apple_id: String,
         app_password: String,
     },
-    CalDav {
-        server: String,
-        username: String,
-        password: String,
+    /// A pasted `.ics` link (read-only).
+    Ics {
+        url: String,
     },
 }
 
 impl AccountRequest {
     fn into_store(self) -> ConnectRequest {
         match self {
-            Self::GoogleFeed { label, url } => ConnectRequest::GoogleFeed {
-                label,
-                url: Secret::new(url),
-            },
-            Self::OutlookFeed { label, url } => ConnectRequest::OutlookFeed {
-                label,
-                url: Secret::new(url),
-            },
-            Self::Feed { label, url } => ConnectRequest::Feed {
-                label,
-                url: Secret::new(url),
-            },
-            Self::ICloud {
-                username,
+            Self::Google => ConnectRequest::Google,
+            Self::Microsoft => ConnectRequest::Microsoft,
+            Self::AppleSystem => ConnectRequest::AppleSystem,
+            Self::AppleCalDav {
+                apple_id,
                 app_password,
-            } => ConnectRequest::ICloud {
-                username,
+            } => ConnectRequest::AppleCalDav {
+                apple_id,
                 app_password: Secret::new(app_password),
             },
-            Self::CalDav {
-                server,
-                username,
-                password,
-            } => ConnectRequest::CalDav {
-                server: Secret::new(server),
-                username,
-                password: Secret::new(password),
+            Self::Ics { url } => ConnectRequest::Ics {
+                url: Secret::new(url),
             },
         }
     }
@@ -164,12 +185,12 @@ enum Msg {
     Accounts(Vec<(AccountView, Vec<vietcal_store::CalendarView>)>),
     Occurrences {
         range: (NaiveDate, NaiveDate),
-        items: Vec<vietcal_client::Occurrence>,
+        items: Vec<(vietcal_client::Occurrence, EventSync)>,
     },
     Fetched(Box<ApiEvent>),
     Mutated(Box<MutationOutcome>),
     Failed(String),
-    Connected(Result<(), String>),
+    Connected(Result<Option<AccountId>, String>),
     Removed(Result<(), String>),
     Imported(Result<ImportResult, String>),
     Timetable(Result<TimetableImportResult, String>),
@@ -194,6 +215,10 @@ pub struct DeviceSource {
     mutations: VecDeque<MutationOutcome>,
     error: Option<String>,
     connect_result: Option<Result<(), String>>,
+    /// Account that just connected and still needs its calendar checklist.
+    pending_choice: Option<AccountId>,
+    unsynced_events: std::collections::HashSet<String>,
+    last_used: Option<String>,
     remove_result: Option<Result<(), String>>,
     ics_import: Option<Result<ImportResult, String>>,
     timetable_import: Option<Result<TimetableImportResult, String>>,
@@ -237,6 +262,9 @@ impl DeviceSource {
             mutations: VecDeque::new(),
             error: None,
             connect_result: None,
+            pending_choice: None,
+            unsynced_events: Default::default(),
+            last_used: None,
             remove_result: None,
             ics_import: None,
             timetable_import: None,
@@ -250,8 +278,14 @@ impl DeviceSource {
         source.spawn_change_listener();
         let guard = source.rt.enter();
         source.sync_task = Some(source.store.start_sync());
+        source.last_used = source.store.last_used_writable().map(|id| id.to_string());
         drop(guard);
         Ok(source)
+    }
+
+    /// `true` when this event was seen in one of the device or linked calendars.
+    pub fn owns_event(&self, event_id: &str) -> bool {
+        self.event_calendar.contains_key(event_id)
     }
 
     pub fn store(&self) -> Store {
@@ -273,7 +307,16 @@ impl DeviceSource {
             {
                 // Coalesce bursts, then requery (UI requeries after missed notifications).
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                while changes.try_recv().is_ok() {}
+                while let Ok(change) = changes.try_recv() {
+                    if let StoreChange::Connect(_, result) = change {
+                        let _ = tx.send(Msg::Connected(match result {
+                            Ok(ConnectStep::Connected(id)) => Ok(Some(id)),
+                            Ok(ConnectStep::NeedsCalendarChoice(id)) => Ok(Some(id)),
+                            Ok(ConnectStep::BrowserOpened(_)) => Ok(None),
+                            Err(err) => Err(store_error_text(err)),
+                        }));
+                    }
+                }
                 match load_accounts(&store).await {
                     Ok(items) => {
                         let _ = tx.send(Msg::Accounts(items));
@@ -293,33 +336,45 @@ impl DeviceSource {
         let mut ids = HashMap::new();
         for (account, cals) in items {
             let is_device = account.id == DEVICE_ACCOUNT;
+            let kind = ProviderKind::from_store(account.provider);
             let mut group = AccountGroup {
-                id: account.id,
+                key: account.id.to_string(),
+                account: Some(account.id),
                 label: if is_device {
                     "Thiết bị này".to_string()
                 } else {
                     account.label.clone()
                 },
-                provider: account.provider,
-                state: account.sync_state,
-                last_success: account.last_success.clone(),
-                calendar_ids: Vec::new(),
+                kind,
+                state: account.sync,
+                last_success: account.last_success,
+                unsynced: account.unsynced,
                 calendars: Vec::new(),
             };
             for cal in cals {
                 let id = cal.id.to_string();
-                let color = PALETTE[calendars.len() % PALETTE.len()].to_string();
-                let visible = cal.selected;
+                // The store's default colour is shared by all calendars: give each its own.
+                let color = if cal.color.eq_ignore_ascii_case("#4285f4") {
+                    let pick = PALETTE[calendars.len() % PALETTE.len()].to_string();
+                    let store = self.store.clone();
+                    let (cid, hex) = (cal.id, pick.clone());
+                    self.rt
+                        .spawn(async move { store.set_color(cid, &hex).await });
+                    pick
+                } else {
+                    cal.color.clone()
+                };
+                let name = if is_device {
+                    "Cá nhân".to_string()
+                } else {
+                    cal.name
+                };
                 calendars.push(Calendar {
                     id: id.clone(),
-                    name: if is_device {
-                        "Cá nhân".to_string()
-                    } else {
-                        cal.label
-                    },
+                    name: name.clone(),
                     color,
                     group: CalendarGroup::Mine,
-                    visible,
+                    visible: cal.visible,
                     effective_role: if cal.writable {
                         EffectiveRole::Edit
                     } else {
@@ -329,12 +384,12 @@ impl DeviceSource {
                     resource_id: None,
                 });
                 ids.insert(id.clone(), cal.id);
-                group.calendars.push((
-                    id.clone(),
-                    calendars[calendars.len() - 1].name.clone(),
-                    cal.selected,
-                ));
-                group.calendar_ids.push(id);
+                group.calendars.push(GroupCalendar {
+                    id,
+                    name,
+                    writable: cal.writable,
+                    selected: cal.synced,
+                });
             }
             groups.push(group);
         }
@@ -389,8 +444,7 @@ impl DeviceSource {
         let ids: Vec<AccountId> = self
             .groups
             .iter()
-            .filter(|g| !g.is_device())
-            .map(|g| g.id)
+            .filter_map(|g| g.account.filter(|_| !g.is_device()))
             .collect();
         for id in ids {
             CalendarSource::refresh_account(self, id);
@@ -466,12 +520,26 @@ impl CalendarSource for DeviceSource {
                     if self.requested_range == Some(range) {
                         self.loaded_range = Some(range);
                     }
-                    for item in &items {
+                    self.unsynced_events.clear();
+                    for (item, sync) in &items {
                         if let Some(id) = parse_calendar(&item.calendar_id) {
                             self.event_calendar.insert(item.event_id.clone(), id);
                         }
+                        if *sync != EventSync::Synced {
+                            self.unsynced_events.insert(item.event_id.clone());
+                        }
                     }
-                    self.occurrences = items.into_iter().filter_map(map_occurrence).collect();
+                    let unsynced = &self.unsynced_events;
+                    self.occurrences = items
+                        .into_iter()
+                        .filter_map(|(item, _)| map_occurrence(item))
+                        .map(|mut occ| {
+                            if unsynced.contains(&occ.event_id) {
+                                occ.title = format!("↻ {}", occ.title);
+                            }
+                            occ
+                        })
+                        .collect();
                 }
                 Msg::Fetched(event) => {
                     self.events_cache.insert(event.id.clone(), (*event).clone());
@@ -491,7 +559,7 @@ impl CalendarSource for DeviceSource {
                 }
                 Msg::Failed(err) => self.error = Some(err),
                 Msg::Connected(res) => {
-                    self.connect_result = Some(res);
+                    self.connect_result = Some(res.map(|id| self.pending_choice = id));
                     calendars_changed = true;
                 }
                 Msg::Removed(res) => {
@@ -533,13 +601,13 @@ impl CalendarSource for DeviceSource {
     fn connect_account(&mut self, request: AccountRequest) {
         let store = self.store.clone();
         self.spawn(async move {
-            Msg::Connected(
-                store
-                    .connect(request.into_store())
-                    .await
-                    .map(|_| ())
-                    .map_err(store_error_text),
-            )
+            Msg::Connected(match store.begin_connect(request.into_store()).await {
+                Ok(ConnectStep::Connected(id) | ConnectStep::NeedsCalendarChoice(id)) => {
+                    Ok(Some(id))
+                }
+                Ok(ConnectStep::BrowserOpened(_)) => Ok(None),
+                Err(err) => Err(store_error_text(err)),
+            })
         });
     }
 
@@ -558,9 +626,82 @@ impl CalendarSource for DeviceSource {
 
     fn remove_account(&mut self, account: AccountId) {
         let store = self.store.clone();
-        self.spawn(
-            async move { Msg::Removed(store.remove(account).await.map_err(store_error_text)) },
-        );
+        self.spawn(async move {
+            Msg::Removed(
+                store
+                    .remove_account(account, true)
+                    .await
+                    .map_err(store_error_text),
+            )
+        });
+    }
+
+    fn take_pending_choice(&mut self) -> Option<String> {
+        self.pending_choice.take().map(|id| id.to_string())
+    }
+
+    fn unsynced_count(&self, calendar_id: &str) -> usize {
+        self.groups
+            .iter()
+            .find(|g| g.calendars.iter().any(|c| c.id == calendar_id))
+            .map_or(0, |g| g.unsynced as usize)
+    }
+
+    fn sync_failure(&self) -> Option<String> {
+        self.groups
+            .iter()
+            .find(|g| g.unsynced > 0 && matches!(g.state, SyncState::Offline | SyncState::Error))
+            .map(|g| {
+                format!(
+                    "Chưa đồng bộ lên {}. Thay đổi được giữ trên máy và sẽ tự thử lại.",
+                    g.label
+                )
+            })
+    }
+
+    fn retry_sync(&mut self) {
+        let ids: Vec<AccountId> = self
+            .groups
+            .iter()
+            .filter(|g| g.unsynced > 0)
+            .filter_map(|g| g.account)
+            .collect();
+        for id in ids {
+            let store = self.store.clone();
+            self.spawn(async move {
+                let _ = store.retry_failed(id).await;
+                Msg::Refreshed
+            });
+        }
+    }
+
+    fn set_calendar_visible(&mut self, calendar_id: &str, visible: bool) {
+        if let Some(id) = parse_calendar(calendar_id) {
+            let store = self.store.clone();
+            self.rt
+                .spawn(async move { store.set_visible(id, visible).await });
+        }
+    }
+
+    fn set_calendar_color(&mut self, calendar_id: &str, hex: &str) {
+        if let Some(id) = parse_calendar(calendar_id) {
+            let store = self.store.clone();
+            let hex = hex.to_string();
+            self.rt
+                .spawn(async move { store.set_color(id, &hex).await });
+        }
+    }
+
+    fn last_used_calendar(&self) -> Option<String> {
+        self.last_used.clone()
+    }
+
+    fn set_last_used_calendar(&mut self, calendar_id: &str) {
+        self.last_used = Some(calendar_id.to_string());
+        if let Some(id) = parse_calendar(calendar_id) {
+            let store = self.store.clone();
+            self.rt.spawn(async move { store.set_last_used(id).await });
+        }
     }
 
     fn take_remove_result(&mut self) -> Option<Result<(), String>> {

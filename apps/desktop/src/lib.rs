@@ -12,5 +12,6 @@ pub mod single_instance;
 pub mod theme;
 pub mod views;
 pub mod widgets;
+pub mod workspace;
 
 pub use app::VietCalendarApp;

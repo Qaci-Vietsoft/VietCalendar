@@ -1,4 +1,4 @@
-use crate::data::{Calendar, CalendarSource, EffectiveRole, format_local_rfc3339};
+use crate::data::{Calendar, CalendarSource, format_local_rfc3339};
 use crate::fonts::font_bold;
 use crate::lunar::solar_to_lunar;
 use crate::people::matches_vi;
@@ -489,6 +489,7 @@ pub fn show_event_editor(
     ctx: &egui::Context,
     tokens: &ThemeTokens,
     calendars: &[Calendar],
+    groups: &[crate::local::AccountGroup],
     source: &mut dyn CalendarSource,
     own_email: &str,
     state: &mut EventEditorState,
@@ -628,36 +629,19 @@ pub fn show_event_editor(
 
                     ui.add_space(8.0);
 
-                    // Calendar
-                    let writable: Vec<&Calendar> = calendars
-                        .iter()
-                        .filter(|c| {
-                            matches!(
-                                c.effective_role,
-                                EffectiveRole::Edit | EffectiveRole::Manage
-                            )
-                        })
-                        .collect();
-                    let cal_name = writable
-                        .iter()
-                        .find(|c| c.id == state.calendar_id)
-                        .map(|c| c.name.as_str())
-                        .unwrap_or("Chọn lịch");
+                    // Calendar (grouped by account; read-only calendars cannot be chosen)
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Lịch:").size(13.0).color(tokens.muted));
-                        let cal_cb = egui::ComboBox::from_id_salt("ed_cal_combo")
-                            .selected_text(cal_name)
-                            .width(220.0)
-                            .show_ui(ui, |ui| {
-                                for c in &writable {
-                                    ui.selectable_value(
-                                        &mut state.calendar_id,
-                                        c.id.clone(),
-                                        &c.name,
-                                    );
-                                }
-                            });
-                        cal_cb.response.widget_info(|| {
+                        let cal_cb = crate::widgets::accounts::calendar_picker(
+                            ui,
+                            tokens,
+                            "ed_cal_combo",
+                            groups,
+                            calendars,
+                            &mut state.calendar_id,
+                            260.0,
+                        );
+                        cal_cb.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Lịch")
                         });
                     });

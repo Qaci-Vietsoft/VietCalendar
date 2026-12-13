@@ -4,13 +4,13 @@
 
 Lịch đó được chia sẻ cho bạn với quyền thấp hơn. Ứng dụng báo **Bạn chỉ có quyền xem lịch này.** Nhờ chủ lịch nâng quyền trong **Sửa và chia sẻ**.
 
-## Vì sao không sửa được sự kiện của lịch Google, iCloud hoặc Outlook?
+## Vì sao không sửa được sự kiện của một lịch?
 
-Các lịch ngoài chỉ đọc: VietCalendar không gửi thay đổi ngược lên nơi gốc. Sửa sự kiện ở ứng dụng gốc, rồi bấm **Làm mới** trong **Cài đặt tài khoản** (hoặc đợi tối đa 15 phút).
+Lịch có biểu tượng khóa là chỉ đọc: liên kết .ics, lịch ngày lễ hoặc lịch được chia sẻ chỉ xem. Lịch Google, Microsoft, Apple của bạn thì sửa được và được gửi lên nơi gốc.
 
 ## Vì sao không thấy mời họp, Tìm người hay đặt phòng?
 
-Các tính năng này cần tài khoản F-Eco. Bấm **Đăng nhập F-Eco** ở thanh bên, hoặc **Tệp → Thêm tài khoản → F-Eco**.
+Các tính năng này cần tài khoản F-Eco. Bấm **Đăng nhập F-Eco** ở thanh bên, hoặc dùng **Lịch người khác** → **+**.
 
 ## Vì sao tôi chỉ thấy “bận” mà không thấy tên sự kiện?
 

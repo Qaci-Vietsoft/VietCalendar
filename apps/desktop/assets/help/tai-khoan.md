@@ -1,26 +1,26 @@
-# Tài khoản và lịch ngoài
+# Thêm lịch Google, Microsoft, Apple
 
-Mục đích: đưa lịch Google, iCloud, Outlook hoặc lịch .ics vào VietCalendar để xem cạnh lịch cá nhân.
+Mục đích: xem và sửa lịch Google, Outlook/Microsoft 365 hoặc Apple ngay trong VietCalendar.
 
-Các lịch ngoài **chỉ đọc**: VietCalendar tải về và hiển thị, không gửi thay đổi ngược lên nơi gốc. Muốn sửa sự kiện, sửa ở Google, iCloud hoặc Outlook; thay đổi xuất hiện sau lần làm mới kế tiếp. VietCalendar tự làm mới mỗi 15 phút khi đang chạy. Dữ liệu đã tải vẫn xem được khi không có mạng.
+## Thêm lịch
 
-## Thêm tài khoản
+Bấm dấu **+** cạnh **Lịch của tôi**, rồi chọn:
 
-Bấm **Thêm tài khoản** ở thanh bên (hoặc **Tệp → Thêm tài khoản**), rồi chọn:
+- **Google**: bấm **Đăng nhập bằng Google**, chọn tài khoản trong cửa sổ trình duyệt rồi quay lại ứng dụng. Chọn các lịch muốn dùng (mặc định chọn hết) và bấm **Xong**.
+- **Microsoft (Outlook)**: bấm **Đăng nhập bằng Microsoft**, tương tự Google.
+- **Apple (iCloud)**: trên máy Mac, cho phép VietCalendar dùng Lịch của máy một lần. Trên Windows và Linux, bấm **Mở trang Apple để tạo mật khẩu**, tạo một mật khẩu riêng cho ứng dụng rồi nhập cùng Tài khoản Apple. Apple không cho đăng nhập lịch bằng một nút.
+- **Khác**: dán một liên kết lịch **.ics**. Lịch này chỉ đọc (có biểu tượng khóa).
 
-- **Google**: trong Google Calendar, mở **Cài đặt** của lịch, phần **Tích hợp lịch**, sao chép **Địa chỉ bí mật ở định dạng iCal** và dán vào ô. Ai có địa chỉ này đều xem được lịch, nên đừng chia sẻ nó.
-- **Apple iCloud**: nhập Tài khoản Apple và một **mật khẩu dành riêng cho ứng dụng** (tạo ở phần Đăng nhập và bảo mật của Tài khoản Apple). Không dùng mật khẩu Apple thường. VietCalendar tìm các lịch iCloud của bạn.
-- **Outlook / Microsoft**: trong Outlook, xuất bản lịch rồi sao chép liên kết **ICS**, dán vào ô **Địa chỉ lịch đã xuất bản**.
-- **Lịch khác**: dán địa chỉ **.ics** (chỉ đọc), hoặc nhập máy chủ **CalDAV** kèm tên đăng nhập và mật khẩu.
-- **F-Eco**: lịch của tổ chức, mời họp và chia sẻ.
+Mật khẩu và khóa đăng nhập được lưu trong kho khóa của hệ điều hành.
 
-Địa chỉ bí mật và mật khẩu được lưu trong kho khóa của hệ điều hành, không nằm trong tệp dữ liệu của ứng dụng.
+## Quản lý
 
-## Quản lý tài khoản
+Mỗi tài khoản là một dòng tiêu đề trong **Lịch của tôi**; bấm mũi tên để thu gọn các lịch của nó. Bấm **⋯** ở dòng tài khoản để **Đồng bộ lại**, **Chọn lịch…** (chọn lịch nào được đồng bộ) hoặc **Gỡ tài khoản**. Bấm **⋯** ở một lịch để đổi màu. Bỏ dấu ở ô vuông để ẩn lịch khỏi lưới.
 
-Bấm **Cài đặt tài khoản** để xem trạng thái đồng bộ từng tài khoản (đã đồng bộ lúc mấy giờ, ngoại tuyến, cần xác thực lại).
+## Tạo và sửa sự kiện
 
-- **Làm mới**: tải lại ngay. Nếu lần làm mới lỗi, lịch đã tải vẫn hiển thị.
-- **Gỡ**: xóa tài khoản cùng dữ liệu đã tải của tài khoản đó khỏi máy. Sự kiện trong **Thiết bị này** và các tài khoản khác không bị ảnh hưởng. Ứng dụng hỏi lại trước khi gỡ.
+Trong hộp **Lịch** khi tạo sự kiện, các lịch được nhóm theo tài khoản; mặc định là lịch bạn dùng lần trước. Lịch chỉ đọc (ngày lễ, lịch được chia sẻ chỉ xem, liên kết .ics) hiện mờ với biểu tượng khóa và không chọn được.
+
+Sự kiện tạo hoặc sửa ở lịch Google, Microsoft, Apple được gửi lên nơi gốc. Nếu chưa gửi được (mất mạng), sự kiện vẫn được giữ trên máy với dấu **↻** và nhãn **chưa đồng bộ**, rồi tự gửi lại; bấm **Thử lại ngay** để gửi sớm. Khi có thay đổi trùng, VietCalendar tải lại bản mới nhất, áp lại chỉnh sửa của bạn và thử lại một lần; chỉnh sửa của bạn không bao giờ bị bỏ.
 
 Tiếp theo: [Tạo và sửa sự kiện](/help/su-kien)

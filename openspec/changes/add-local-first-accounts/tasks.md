@@ -15,12 +15,12 @@
 
 Owner of `apps/desktop/**`; no edits to `crates/vietcal-store`.
 
-- [ ] F1. Open the device calendar before authentication and retain launcher handover.
-- [ ] F2. Build the sidebar: Lịch của tôi with account header rows (collapse, … menu: sync now, choose calendars, remove), calendar checkbox rows with colour and lock, Lịch người khác, hover menus.
-- [ ] F3. Build the + chooser, sign-in buttons, calendar checklist, Apple flows per platform and the Khác field.
-- [ ] F4. Build the event dialog calendar dropdown grouped by account (last used default, read-only disabled) and route create/edit/delete to the chosen calendar.
-- [ ] F5. Show "chưa đồng bộ" marks, the retry toast and the account re-sign-in prompt.
-- [ ] F6. Add other people's calendars, the F-Eco entry and collaboration gating; remove the old account and sync screens; verify imports and reminders on desktop.
+- [x] F1. Open the device calendar before authentication and retain launcher handover.
+- [x] F2. Build the sidebar: Lịch của tôi with account header rows (collapse, … menu: sync now, choose calendars, remove), calendar checkbox rows with colour and lock, Lịch người khác, hover menus.
+- [x] F3. Build the + chooser, sign-in buttons, calendar checklist, Apple flows per platform and the Khác field.
+- [x] F4. Build the event dialog calendar dropdown grouped by account (last used default, read-only disabled) and route create/edit/delete to the chosen calendar.
+- [x] F5. Show "chưa đồng bộ" marks, the retry toast and the account re-sign-in prompt.
+- [x] F6. Add other people's calendars, the F-Eco entry and collaboration gating; remove the old account and sync screens; verify imports and reminders on desktop.
 
 ## Backend (two-way accounts)
 

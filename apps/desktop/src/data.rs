@@ -307,6 +307,29 @@ pub trait CalendarSource {
         true
     }
 
+    // Optional F-Eco server workspace layered on the device workspace
+    fn attach_feco(&mut self, _source: Box<dyn CalendarSource>) {}
+    fn detach_feco(&mut self) {}
+
+    // Two-way sync state (events waiting to be sent to their provider)
+    fn unsynced_count(&self, _calendar_id: &str) -> usize {
+        0
+    }
+    fn sync_failure(&self) -> Option<String> {
+        None
+    }
+    fn retry_sync(&mut self) {}
+    fn set_calendar_visible(&mut self, _calendar_id: &str, _visible: bool) {}
+    fn set_calendar_color(&mut self, _calendar_id: &str, _hex: &str) {}
+    fn last_used_calendar(&self) -> Option<String> {
+        None
+    }
+    fn set_last_used_calendar(&mut self, _calendar_id: &str) {}
+    /// Account whose calendar checklist should open after a connect step, if any.
+    fn take_pending_choice(&mut self) -> Option<String> {
+        None
+    }
+
     // Linked accounts (device-first workspace)
     fn connect_account(&mut self, _request: crate::local::AccountRequest) {}
     fn take_connect_result(&mut self) -> Option<Result<(), String>> {

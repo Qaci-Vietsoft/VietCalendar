@@ -7,11 +7,11 @@ Mục đích: làm quen với màn hình chính và các nút dùng hằng ngày
 3. Chọn chế độ xem ở góc trên bên phải: **Ngày**, **Tuần**, **Tháng**, **Năm** hoặc **Lịch biểu**.
 4. Bấm **Hôm nay** để về ngày hiện tại. Bấm **Trước** và **Sau** để chuyển khoảng thời gian.
 5. Bấm **Tạo** để thêm sự kiện.
-6. Bấm **Tệp** để **Thêm tài khoản**, mở **Cài đặt tài khoản** hoặc **Nhập / xuất .ics**.
+6. Bấm **Cài đặt** (bánh răng) để mở **Nhập / xuất .ics** và các tùy chọn khác. Bấm dấu **+** cạnh **Lịch của tôi** để thêm lịch Google, Microsoft, Apple hoặc liên kết .ics.
 
-Thanh bên trái nhóm lịch theo tài khoản: **Thiết bị này**, rồi từng tài khoản bạn đã thêm. Bấm ô vuông cạnh tên lịch để hiện hoặc ẩn lịch đó.
+Thanh bên trái liệt kê lịch của bạn: **Cá nhân** (lưu trên máy), rồi mỗi tài khoản đã thêm một dòng tiêu đề với các lịch của nó bên dưới. Bấm ô vuông cạnh tên lịch để hiện hoặc ẩn lịch đó trên lưới; mỗi lịch có màu riêng.
 
-Mời đồng nghiệp, chia sẻ lịch, **Tìm người**, đặt phòng và trang đặt lịch cần tài khoản **F-Eco**. Bấm **Đăng nhập F-Eco** ở thanh bên (hoặc **Tệp → Thêm tài khoản → F-Eco**) khi cần. Khi mở từ F-Launcher, ứng dụng tự đăng nhập F-Eco giúp bạn; nếu không đăng nhập được, lịch trên máy vẫn dùng bình thường.
+Mời đồng nghiệp, chia sẻ lịch, **Tìm người**, đặt phòng và trang đặt lịch cần tài khoản **F-Eco**. Bấm **Đăng nhập F-Eco** ở cuối thanh bên khi cần. Khi mở từ F-Launcher, ứng dụng tự đăng nhập F-Eco giúp bạn; nếu không đăng nhập được, lịch trên máy vẫn dùng bình thường.
 
 Tài khoản dùng thử của máy chủ cục bộ có chung mật khẩu `VietCalendarDemo` (đăng nhập ở **Đăng nhập nội bộ (Dev)** trong bước F-Eco):
 

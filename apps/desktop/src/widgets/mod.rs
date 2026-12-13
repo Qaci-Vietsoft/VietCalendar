@@ -8,7 +8,7 @@ pub mod vs;
 use crate::data::{Calendar, CalendarGroup};
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
-use crate::local::{AccountGroup, sync_status_text};
+use crate::local::AccountGroup;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{
     FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonOverlay, matches_vi, next_free_color_index,
@@ -16,6 +16,7 @@ use crate::people::{
 };
 use crate::theme::{ThemeMode, ThemeTokens, ds};
 use crate::views::{CalendarView, month_grid_days, shift_months};
+use crate::widgets::accounts::MenuTarget;
 use crate::widgets::vs::vs_menu_frame;
 use chrono::{Datelike, NaiveDate};
 use egui::{
@@ -34,8 +35,6 @@ pub struct HeaderAction {
     pub toggle_theme: bool,
     pub set_lunar_mode: Option<LunarDisplayMode>,
     pub sign_out: bool,
-    pub open_add_account: bool,
-    pub open_account_settings: bool,
     pub refresh: bool,
     pub open_manual: Option<&'static str>,
     pub open_shortcuts: bool,
@@ -61,8 +60,6 @@ impl Default for HeaderAction {
             toggle_theme: false,
             set_lunar_mode: None,
             sign_out: false,
-            open_add_account: false,
-            open_account_settings: false,
             refresh: false,
             open_manual: None,
             open_shortcuts: false,
@@ -89,7 +86,6 @@ pub struct HeaderState<'a> {
     /// Device-first workspace: show the storage badge and the File menu, hide the server field.
     pub device_mode: bool,
     pub context_label: Option<&'a str>,
-    pub file_menu_open: &'a mut bool,
     pub view_menu_open: &'a mut bool,
     pub settings_menu_open: &'a mut bool,
     pub help_menu_open: &'a mut bool,
@@ -114,7 +110,6 @@ pub fn show_header(
         is_authenticated,
         device_mode,
         context_label,
-        file_menu_open,
         view_menu_open,
         settings_menu_open,
         help_menu_open,
@@ -128,7 +123,6 @@ pub fn show_header(
     let mut settings_btn_rect = Rect::NOTHING;
     let mut help_btn_rect = Rect::NOTHING;
     let mut bell_btn_rect = Rect::NOTHING;
-    let mut file_btn_rect = Rect::NOTHING;
 
     Frame::new()
         .fill(tokens.card)
@@ -164,28 +158,6 @@ pub fn show_header(
                             .color(tokens.heading),
                     ),
                 );
-
-                // Tệp menu (accounts + import/export), device-first workspace
-                if device_mode {
-                    let file_resp = ui.add(
-                        egui::Button::new(
-                            RichText::new("Tệp")
-                                .font(font_bold(ds::TEXT_SMALL))
-                                .color(tokens.heading),
-                        )
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(ds::RADIUS_SM)
-                        .min_size(vec2(56.0, 40.0)),
-                    );
-                    file_btn_rect = file_resp.rect;
-                    if file_resp.clicked() {
-                        *file_menu_open = !*file_menu_open;
-                        *view_menu_open = false;
-                        *settings_menu_open = false;
-                        *help_menu_open = false;
-                    }
-                }
 
                 // Hôm nay button (r-sm 8px, 40px height)
                 let today_btn = egui::Button::new(
@@ -543,56 +515,6 @@ pub fn show_header(
         }
     }
 
-    // File menu: accounts and import/export
-    if *file_menu_open {
-        let pos = pos2(file_btn_rect.left(), file_btn_rect.bottom() + 4.0);
-        let area_resp = egui::Area::new(ui.scope_id().with("file_dropdown_popup"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(pos)
-            .show(ui.ctx(), |ui| {
-                vs_menu_frame(tokens).show(ui, |ui| {
-                    ui.set_width(228.0);
-                    let item = |ui: &mut egui::Ui, label: &str| {
-                        ui.add(
-                            egui::Button::new(
-                                RichText::new(label)
-                                    .font(font_medium(ds::TEXT_SMALL))
-                                    .color(tokens.fg),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(ds::RADIUS_SM)
-                            .min_size(vec2(220.0, 36.0)),
-                        )
-                        .clicked()
-                    };
-                    if item(ui, "Thêm tài khoản…") {
-                        action.open_add_account = true;
-                        *file_menu_open = false;
-                    }
-                    if item(ui, "Cài đặt tài khoản…") {
-                        action.open_account_settings = true;
-                        *file_menu_open = false;
-                    }
-                    ui.separator();
-                    if item(ui, "Nhập / xuất .ics…") {
-                        action.open_ics_dialog = true;
-                        *file_menu_open = false;
-                    }
-                    if item(ui, "Nhập thời khóa biểu…") {
-                        action.open_timetable_dialog = true;
-                        *file_menu_open = false;
-                    }
-                });
-            });
-        if ui.input(|i| i.pointer.any_click())
-            && !area_resp.response.hovered()
-            && !file_btn_rect.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
-        {
-            *file_menu_open = false;
-        }
-    }
-
     // Settings popup (Theme toggle + Lunar mode)
     if *settings_menu_open {
         let pos = pos2(
@@ -914,9 +836,8 @@ pub struct SidebarState<'a> {
     /// Device-first workspace: calendars grouped by account (empty for legacy server-only mode).
     pub account_groups: &'a [AccountGroup],
     pub collapsed_groups: &'a mut HashSet<String>,
-    /// `true` while the device/linked-account group is active; `false` for the F-Eco server context.
-    pub device_active: bool,
-    pub feco_label: Option<&'a str>,
+    /// Name of the signed-in F-Eco user, if any.
+    pub session_name: Option<&'a str>,
 }
 
 pub struct SidebarResult {
@@ -926,11 +847,12 @@ pub struct SidebarResult {
     pub open_contacts: bool,
     pub create_btn_rect: Rect,
     pub people_box_rect: Rect,
-    pub add_account: bool,
-    pub open_account_settings: bool,
-    pub sign_in_feco: bool,
-    /// `Some(true)` = switch to the device group, `Some(false)` = switch to F-Eco.
-    pub switch_context: Option<bool>,
+    /// Anchor under the + of Lịch của tôi when it was clicked.
+    pub add_anchor: Option<egui::Pos2>,
+    /// A … menu was requested.
+    pub menu: Option<(MenuTarget, egui::Pos2)>,
+    pub add_person: bool,
+    pub open_feco: bool,
 }
 
 impl Default for SidebarResult {
@@ -942,10 +864,10 @@ impl Default for SidebarResult {
             open_contacts: false,
             create_btn_rect: Rect::NOTHING,
             people_box_rect: Rect::NOTHING,
-            add_account: false,
-            open_account_settings: false,
-            sign_in_feco: false,
-            switch_context: None,
+            add_anchor: None,
+            menu: None,
+            add_person: false,
+            open_feco: false,
         }
     }
 }
@@ -1196,14 +1118,9 @@ fn show_sidebar_contents(
 
             ui.add_space(16.0);
 
-            // F-Eco context: one tap back to the device group and linked accounts.
-            if !state.account_groups.is_empty() && !state.device_active {
-                ui.add_space(6.0);
-                if account_group_header(ui, tokens, "Thiết bị này & tài khoản khác", Some(false))
-                    .clicked()
-                {
-                    result.switch_context = Some(true);
-                }
+            if !state.account_groups.is_empty() {
+                show_grouped_body(ui, tokens, state, result);
+                return;
             }
 
             // Mini month header
@@ -1335,7 +1252,7 @@ fn show_sidebar_contents(
 
             ui.add_space(10.0);
 
-            let server_features = state.account_groups.is_empty() || !state.device_active;
+            let server_features = true;
             if server_features {
             // Tìm người box (VietSoft TextField: vs-bg fill, 1px vs-border, r-sm 8px)
             let people_frame = Frame::new()
@@ -1567,10 +1484,7 @@ fn show_sidebar_contents(
 
             }
 
-            if !state.account_groups.is_empty() && state.device_active {
-                ui.add_space(6.0);
-                show_account_groups(ui, tokens, state, result);
-            } else {
+            {
             // Lịch của tôi
             show_calendar_group(
                 ui,
@@ -1659,159 +1573,401 @@ fn show_sidebar_contents(
             );
             }
 
-            if !state.account_groups.is_empty() {
-                show_account_footer(ui, tokens, state, result);
-            }
         });
 }
 
-fn account_group_header(
+fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
+    s
+}
+
+const ROW_W: f32 = 224.0;
+
+/// Section title ("Lịch của tôi") with a round + button; returns the + rect when clicked.
+fn section_title(ui: &mut egui::Ui, tokens: &ThemeTokens, title: &str) -> Option<Rect> {
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(title)
+                .font(font_bold(13.5))
+                .color(tokens.heading),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let resp = icon_button(
+                ui,
+                28.0,
+                Icon::Plus,
+                tokens.muted_fg,
+                tokens.muted_bg,
+                &format!("Thêm {}", title.to_lowercase()),
+            );
+            if resp.clicked() {
+                clicked = Some(resp.rect);
+            }
+        });
+    });
+    clicked
+}
+
+/// One checkbox row: colour box, name, optional lock, and a … button on hover.
+fn grouped_calendar_row(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
-    title: &str,
-    open: Option<bool>,
-) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(224.0, 30.0), egui::Sense::click());
-    if resp.hovered() {
+    cal: &mut Calendar,
+    indent: f32,
+    locked: bool,
+    menu: &mut Option<(MenuTarget, egui::Pos2)>,
+) {
+    let color = tokens.resolve_calendar_color(&cal.color);
+    let (row_rect, row_resp) = ui.allocate_exact_size(vec2(ROW_W, 30.0), egui::Sense::click());
+    let more_rect = Rect::from_center_size(
+        pos2(row_rect.right() - 14.0, row_rect.center().y),
+        vec2(24.0, 24.0),
+    );
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let on_more = pointer.is_some_and(|p| more_rect.contains(p));
+    if row_resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(4), tokens.muted_bg);
+            .rect_filled(row_rect, CornerRadius::same(6), tokens.muted_bg);
     }
-    if let Some(open) = open {
+    let cb_rect = Rect::from_min_size(
+        pos2(row_rect.left() + 6.0 + indent, row_rect.center().y - 8.0),
+        vec2(16.0, 16.0),
+    );
+    if cal.visible {
+        ui.painter()
+            .rect_filled(cb_rect, CornerRadius::same(3), color);
         paint_icon(
             ui.painter(),
-            Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(14.0, 14.0)),
-            if open {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            },
-            tokens.muted_fg,
+            cb_rect.shrink(1.0),
+            Icon::Check,
+            Color32::WHITE,
+        );
+    } else {
+        ui.painter().rect_stroke(
+            cb_rect,
+            CornerRadius::same(3),
+            Stroke::new(2.0, color),
+            egui::StrokeKind::Inside,
         );
     }
     ui.painter().text(
-        pos2(rect.left() + 28.0, rect.center().y),
+        pos2(cb_rect.right() + 10.0, row_rect.center().y),
         Align2::LEFT_CENTER,
-        title,
-        font_bold(13.5),
-        tokens.heading,
+        &cal.name,
+        FontId::proportional(13.5),
+        tokens.ink,
     );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.to_string()));
-    resp
+    if locked {
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                pos2(row_rect.right() - 36.0, row_rect.center().y),
+                vec2(13.0, 13.0),
+            ),
+            Icon::Lock,
+            tokens.muted_fg,
+        );
+    }
+    if row_resp.hovered() {
+        ui.painter().text(
+            more_rect.center(),
+            Align2::CENTER_CENTER,
+            "⋯",
+            font_bold(16.0),
+            tokens.muted_fg,
+        );
+    }
+    let label = cal.name.clone();
+    row_resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, cal.visible, label.clone())
+    });
+    if row_resp.clicked() {
+        if on_more {
+            *menu = Some((
+                MenuTarget::Calendar(cal.id.clone()),
+                pos2(row_rect.right() - 8.0, row_rect.bottom()),
+            ));
+        } else {
+            cal.visible = !cal.visible;
+        }
+    }
 }
 
-/// Sidebar groups for the device workspace: device first, then each linked account.
-fn show_account_groups(
+/// Account header: collapse arrow, provider badge, name, optional unsynced mark, … menu.
+fn account_header_row(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    group: &AccountGroup,
+    open: bool,
+    menu: &mut Option<(MenuTarget, egui::Pos2)>,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ROW_W, 32.0), egui::Sense::click());
+    let more_rect =
+        Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(24.0, 24.0));
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), tokens.muted_bg);
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(12.0, 12.0)),
+        if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        tokens.muted_fg,
+    );
+    let badge = Rect::from_center_size(pos2(rect.left() + 34.0, rect.center().y), vec2(20.0, 20.0));
+    let badge_color = match group.kind {
+        crate::local::ProviderKind::Google => Color32::from_rgb(66, 133, 244),
+        crate::local::ProviderKind::Microsoft => Color32::from_rgb(0, 120, 212),
+        crate::local::ProviderKind::Apple => Color32::from_rgb(85, 85, 85),
+        crate::local::ProviderKind::FEco => tokens.cta,
+        _ => Color32::from_rgb(156, 163, 175),
+    };
+    ui.painter()
+        .rect_filled(badge, CornerRadius::same(5), badge_color);
+    ui.painter().text(
+        badge.center(),
+        Align2::CENTER_CENTER,
+        group.kind.badge(),
+        font_bold(11.0),
+        Color32::WHITE,
+    );
+    let unsynced = group.unsynced > 0;
+    ui.painter().text(
+        pos2(rect.left() + 50.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &group.label,
+        font_bold(13.0),
+        tokens.heading,
+    );
+    if unsynced {
+        // Amber dot: this account has changes waiting to be sent (details in the retry toast).
+        ui.painter().circle_filled(
+            pos2(more_rect.left() - 8.0, rect.center().y),
+            4.0,
+            tokens.warn_line,
+        );
+    }
+    ui.painter().text(
+        more_rect.center(),
+        Align2::CENTER_CENTER,
+        "⋯",
+        font_bold(16.0),
+        tokens.muted_fg,
+    );
+    let label = group.label.clone();
+    let label = if unsynced {
+        format!("{label} · chưa đồng bộ")
+    } else {
+        label
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    let on_more = ui
+        .input(|i| i.pointer.hover_pos())
+        .is_some_and(|p| more_rect.contains(p));
+    if resp.clicked() {
+        if on_more {
+            *menu = Some((
+                MenuTarget::Account(group.key.clone()),
+                pos2(rect.right() - 8.0, rect.bottom()),
+            ));
+            return false;
+        }
+        return true;
+    }
+    false
+}
+
+/// Google-Calendar-style sidebar body: Lịch của tôi (grouped by account), Lịch người khác, F-Eco.
+fn show_grouped_body(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
     state: &mut SidebarState<'_>,
     result: &mut SidebarResult,
 ) {
+    if let Some(r) = section_title(ui, tokens, "Lịch của tôi") {
+        result.add_anchor = Some(pos2(r.left() - 160.0, r.bottom() + 4.0));
+    }
+    ui.add_space(2.0);
+    let mut grouped_ids: HashSet<String> = HashSet::new();
     for group in state.account_groups {
-        let key = group.id.to_string();
-        let open = !state.collapsed_groups.contains(&key);
-        if account_group_header(ui, tokens, &group.label, Some(open)).clicked() {
+        for c in &group.calendars {
+            grouped_ids.insert(c.id.clone());
+        }
+        let header = !group.is_device();
+        let open = !state.collapsed_groups.contains(&group.key);
+        if header && account_header_row(ui, tokens, group, open, &mut result.menu) {
             if open {
-                state.collapsed_groups.insert(key.clone());
+                state.collapsed_groups.insert(group.key.clone());
             } else {
-                state.collapsed_groups.remove(&key);
+                state.collapsed_groups.remove(&group.key);
             }
         }
-        if !open {
+        if header && !open {
             continue;
         }
-        if !group.is_device() && group.state != crate::local::AccountSyncState::Idle {
-            let status = sync_status_text(group);
-            ui.horizontal(|ui| {
-                ui.add_space(28.0);
-                ui.label(
-                    RichText::new(status)
-                        .font(font_medium(11.5))
-                        .color(tokens.muted_fg),
+        for gc in &group.calendars {
+            if let Some(cal) = state.calendars.iter_mut().find(|c| c.id == gc.id) {
+                grouped_calendar_row(
+                    ui,
+                    tokens,
+                    cal,
+                    if header { 14.0 } else { 0.0 },
+                    !gc.writable && !group.is_device(),
+                    &mut result.menu,
                 );
-            });
-        }
-        for id in &group.calendar_ids {
-            if let Some(cal) = state.calendars.iter_mut().find(|c| &c.id == id) {
-                show_calendar_row(ui, tokens, cal);
             }
         }
-        ui.add_space(4.0);
     }
-    if let Some(label) = state.feco_label {
-        let title = format!("F-Eco · {label}");
-        if account_group_header(ui, tokens, &title, Some(false)).clicked() {
-            result.switch_context = Some(false);
+
+    // Lịch người khác: shared / organization calendars and followed colleagues (F-Eco only).
+    let has_others = state
+        .calendars
+        .iter()
+        .any(|c| c.group == CalendarGroup::Other && !grouped_ids.contains(&c.id))
+        || !state.followed_people.is_empty();
+    if state.session_name.is_some() || has_others {
+        ui.add_space(8.0);
+        if section_title(ui, tokens, "Lịch người khác").is_some() {
+            result.add_person = true;
+        }
+        ui.add_space(2.0);
+        for cal in state
+            .calendars
+            .iter_mut()
+            .filter(|c| c.group == CalendarGroup::Other && !grouped_ids.contains(&c.id))
+        {
+            let locked = cal.effective_role != crate::data::EffectiveRole::Edit
+                && cal.effective_role != crate::data::EffectiveRole::Manage;
+            grouped_calendar_row(ui, tokens, cal, 0.0, locked, &mut result.menu);
+        }
+        let mut removed: Option<String> = None;
+        for person in state.followed_people.iter_mut() {
+            let color = person_color(tokens, person.color_index);
+            let (row, resp) = ui.allocate_exact_size(vec2(ROW_W, 30.0), egui::Sense::click());
+            if resp.hovered() {
+                ui.painter()
+                    .rect_filled(row, CornerRadius::same(6), tokens.muted_bg);
+            }
+            let cb = Rect::from_min_size(
+                pos2(row.left() + 6.0, row.center().y - 8.0),
+                vec2(16.0, 16.0),
+            );
+            if person.shown {
+                ui.painter().rect_filled(cb, CornerRadius::same(3), color);
+                paint_icon(ui.painter(), cb.shrink(1.0), Icon::Check, Color32::WHITE);
+            } else {
+                ui.painter().rect_stroke(
+                    cb,
+                    CornerRadius::same(3),
+                    Stroke::new(2.0, color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            ui.painter().text(
+                pos2(cb.right() + 10.0, row.center().y),
+                Align2::LEFT_CENTER,
+                &person.name,
+                FontId::proportional(13.5),
+                tokens.ink,
+            );
+            let name = person.name.clone();
+            resp.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::CheckBox, true, person.shown, name.clone())
+            });
+            let x_rect =
+                Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(22.0, 22.0));
+            let on_x = ui
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|p| x_rect.contains(p));
+            if resp.hovered() {
+                paint_icon(
+                    ui.painter(),
+                    x_rect.shrink(5.0),
+                    Icon::Close,
+                    tokens.muted_fg,
+                );
+            }
+            if resp.clicked() {
+                if on_x {
+                    removed = Some(person.id.clone());
+                } else {
+                    person.shown = !person.shown;
+                    *state.people_changed = true;
+                }
+            }
+        }
+        if let Some(id) = removed {
+            state.followed_people.retain(|p| p.id != id);
+            *state.people_changed = true;
         }
     }
-}
 
-fn show_account_footer(
-    ui: &mut egui::Ui,
-    tokens: &ThemeTokens,
-    state: &SidebarState<'_>,
-    result: &mut SidebarResult,
-) {
-    ui.add_space(8.0);
-    let (line, _) = ui.allocate_exact_size(vec2(224.0, 1.0), egui::Sense::hover());
+    // F-Eco entry: small, at the end of the list.
+    ui.add_space(16.0);
+    let (line, _) = ui.allocate_exact_size(vec2(ROW_W, 1.0), egui::Sense::hover());
     ui.painter().line_segment(
         [line.left_center(), line.right_center()],
         Stroke::new(1.0, tokens.border),
     );
-    ui.add_space(6.0);
-    let link = |ui: &mut egui::Ui, icon: Icon, text: &str| -> bool {
-        let (rect, resp) = ui.allocate_exact_size(vec2(224.0, 34.0), egui::Sense::click());
-        if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(4), tokens.muted_bg);
-        }
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(16.0, 16.0)),
-            icon,
-            tokens.active_nav_fg(),
-        );
-        ui.painter().text(
-            pos2(rect.left() + 30.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            text,
-            font_medium(13.5),
-            tokens.active_nav_fg(),
-        );
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text.to_string()));
-        resp.clicked()
+    ui.add_space(8.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ROW_W, 46.0), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), tokens.muted_bg);
+    }
+    let av = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(32.0, 32.0));
+    ui.painter()
+        .rect_filled(av, CornerRadius::same(10), tokens.info_bg);
+    let (initials, title, sub) = match state.session_name {
+        Some(name) => (
+            name.split_whitespace()
+                .filter_map(|w| w.chars().next())
+                .take(2)
+                .collect::<String>()
+                .to_uppercase(),
+            name.to_string(),
+            "F-Eco · đã kết nối".to_string(),
+        ),
+        None => (
+            String::new(),
+            "Đăng nhập F-Eco".to_string(),
+            "VietMail, VietMeet và tổ chức".to_string(),
+        ),
     };
-    if link(ui, Icon::Plus, "Thêm tài khoản") {
-        result.add_account = true;
-    }
-    if link(ui, Icon::Settings, "Cài đặt tài khoản") {
-        result.open_account_settings = true;
-    }
-    if state.device_active && state.feco_label.is_none() {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new("Tìm người, mời họp, chia sẻ lịch và đặt phòng cần đăng nhập F-Eco.")
-                .font(font_medium(11.5))
-                .color(tokens.muted_fg),
+    if initials.is_empty() {
+        paint_icon(ui.painter(), av.shrink(7.0), Icon::People, tokens.info_fg);
+    } else {
+        ui.painter().text(
+            av.center(),
+            Align2::CENTER_CENTER,
+            initials,
+            font_bold(12.0),
+            tokens.info_fg,
         );
-        if ui
-            .add(
-                egui::Button::new(
-                    RichText::new("Đăng nhập F-Eco")
-                        .font(font_bold(12.5))
-                        .color(tokens.active_nav_fg()),
-                )
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::NONE),
-            )
-            .clicked()
-        {
-            result.sign_in_feco = true;
-        }
     }
-}
-
-fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
-    s
+    ui.painter().text(
+        pos2(av.right() + 10.0, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        &title,
+        font_bold(13.0),
+        tokens.heading,
+    );
+    ui.painter().text(
+        pos2(av.right() + 10.0, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        &sub,
+        font_medium(11.0),
+        tokens.muted_fg,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.clone()));
+    if resp.clicked() {
+        result.open_feco = true;
+    }
 }
 
 fn show_calendar_group(
