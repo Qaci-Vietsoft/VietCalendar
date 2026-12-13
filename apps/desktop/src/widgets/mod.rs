@@ -19,7 +19,7 @@ use chrono::{Datelike, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
-use vietcal_client::{Department, User};
+use vietcal_client::{Department, EventKind as ApiEventKind, User};
 
 pub struct HeaderAction {
     pub toggle_sidebar: bool,
@@ -775,11 +775,13 @@ pub struct SidebarState<'a> {
     pub show_birthdays: &'a mut bool,
     pub calendars: &'a mut [Calendar],
     pub status_hint: &'a mut Option<String>,
+    pub create_menu_open: &'a mut bool,
 }
 
 pub struct SidebarResult {
     pub picked_date: Option<NaiveDate>,
-    pub create_clicked: bool,
+    pub create_kind: Option<ApiEventKind>,
+    pub create_appointment: bool,
     pub open_contacts: bool,
     pub create_btn_rect: Rect,
     pub people_box_rect: Rect,
@@ -789,7 +791,8 @@ impl Default for SidebarResult {
     fn default() -> Self {
         Self {
             picked_date: None,
-            create_clicked: false,
+            create_kind: None,
+            create_appointment: false,
             open_contacts: false,
             create_btn_rect: Rect::NOTHING,
             people_box_rect: Rect::NOTHING,
@@ -815,23 +818,64 @@ pub fn show_sidebar(
         .show(ui, |ui| {
             ui.set_width(228.0);
 
-            // Primary CTA button: "+ Tạo" (48px height, r-sm 8px, vs-primary-strong / vs-on-primary)
-            let create_rect = ui
-                .allocate_exact_size(vec2(228.0, ds::CONTROL_HEIGHT), egui::Sense::click())
-                .0;
-            let create_resp = ui.interact(
-                create_rect,
+            // Primary split CTA button: "+ Tạo sự kiện | ▾" (48px height, r-sm 8px, vs-cta / vs-on-cta)
+            // Allocate space once and bind two non-overlapping interactive regions so widgets never overlap.
+            let (_, create_rect) = ui.allocate_space(vec2(228.0, ds::CONTROL_HEIGHT));
+            let arrow_w = ds::TAP_TARGET;
+            let main_rect = Rect::from_min_max(
+                create_rect.min,
+                pos2(create_rect.right() - arrow_w, create_rect.bottom()),
+            );
+            let arrow_rect = Rect::from_min_max(
+                pos2(create_rect.right() - arrow_w, create_rect.top()),
+                create_rect.max,
+            );
+            let main_resp = ui.interact(
+                main_rect,
                 ui.scope_id().with("create_btn"),
                 egui::Sense::click(),
             );
-            let create_bg = if create_resp.hovered() {
-                tokens.cta_hover
-            } else {
-                tokens.cta
-            };
+            let arrow_resp = ui.interact(
+                arrow_rect,
+                ui.scope_id().with("create_menu_btn"),
+                egui::Sense::click(),
+            );
+
             ui.painter()
-                .rect_filled(create_rect, ds::RADIUS_SM, create_bg);
-            if create_resp.has_focus() {
+                .rect_filled(create_rect, ds::RADIUS_SM, tokens.cta);
+            if main_resp.hovered() {
+                ui.painter().rect_filled(
+                    main_rect,
+                    CornerRadius {
+                        nw: ds::R_SM,
+                        sw: ds::R_SM,
+                        ne: 0,
+                        se: 0,
+                    },
+                    tokens.cta_hover,
+                );
+            }
+            if arrow_resp.hovered() || *state.create_menu_open {
+                ui.painter().rect_filled(
+                    arrow_rect,
+                    CornerRadius {
+                        nw: 0,
+                        sw: 0,
+                        ne: ds::R_SM,
+                        se: ds::R_SM,
+                    },
+                    tokens.cta_hover,
+                );
+            }
+            // Subtle 1px divider between primary CTA and dropdown arrow
+            ui.painter().line_segment(
+                [
+                    pos2(arrow_rect.left(), create_rect.top() + 8.0),
+                    pos2(arrow_rect.left(), create_rect.bottom() - 8.0),
+                ],
+                Stroke::new(1.0, tokens.on_cta.gamma_multiply(0.28)),
+            );
+            if main_resp.has_focus() || arrow_resp.has_focus() {
                 ui.painter().rect_stroke(
                     create_rect.expand(2.0),
                     ds::RADIUS_SM,
@@ -842,23 +886,148 @@ pub fn show_sidebar(
             paint_icon(
                 ui.painter(),
                 Rect::from_center_size(
-                    pos2(create_rect.center().x - 28.0, create_rect.center().y),
+                    pos2(main_rect.left() + 26.0, main_rect.center().y),
                     vec2(18.0, 18.0),
                 ),
                 Icon::Plus,
                 tokens.on_cta,
             );
             ui.painter().text(
-                pos2(create_rect.center().x - 12.0, create_rect.center().y),
+                pos2(main_rect.left() + 44.0, main_rect.center().y),
                 Align2::LEFT_CENTER,
-                "Tạo",
+                "Tạo sự kiện",
                 font_bold(ds::TEXT_LABEL),
                 tokens.on_cta,
             );
-            create_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo"));
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(arrow_rect.center(), vec2(16.0, 16.0)),
+                Icon::ChevronDown,
+                tokens.on_cta,
+            );
+
+            main_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo sự kiện")
+            });
+            arrow_resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Chọn loại cần tạo")
+            });
             result.create_btn_rect = create_rect;
-            if create_resp.on_hover_text("Tạo sự kiện nhanh (C)").clicked() {
-                result.create_clicked = true;
+            if main_resp.on_hover_text("Tạo sự kiện nhanh (C)").clicked() {
+                *state.create_menu_open = false;
+                result.create_kind = Some(ApiEventKind::Event);
+            }
+            let arrow_hovered = arrow_resp.hovered();
+            if arrow_resp
+                .on_hover_text(
+                    "Chọn loại mục cần tạo (Sự kiện, Giờ tập trung, Vắng mặt, Lịch hẹn)",
+                )
+                .clicked()
+            {
+                *state.create_menu_open = !*state.create_menu_open;
+            }
+
+            if *state.create_menu_open {
+                let menu_pos = pos2(create_rect.left(), create_rect.bottom() + 4.0);
+                let menu_area = egui::Area::new(ui.scope_id().with("create_menu_popup"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(menu_pos)
+                    .show(ui.ctx(), |ui| {
+                        vs_menu_frame(tokens).show(ui, |ui| {
+                            ui.set_width(228.0);
+                            let items: [(Icon, &str, &str, Option<ApiEventKind>); 4] = [
+                                (
+                                    Icon::Plus,
+                                    "Sự kiện",
+                                    "Cuộc họp, công việc có thời gian",
+                                    Some(ApiEventKind::Event),
+                                ),
+                                (
+                                    Icon::Clock,
+                                    "Giờ tập trung",
+                                    "Chặn lịch để làm việc sâu",
+                                    Some(ApiEventKind::Focus),
+                                ),
+                                (
+                                    Icon::Moon,
+                                    "Vắng mặt",
+                                    "Nghỉ phép hoặc đi công tác",
+                                    Some(ApiEventKind::OutOfOffice),
+                                ),
+                                (
+                                    Icon::People,
+                                    "Lịch hẹn",
+                                    "Trang đặt lịch cho người khác",
+                                    None,
+                                ),
+                            ];
+                            for (idx, (icon, title, subtitle, kind)) in items.iter().enumerate() {
+                                let (row_rect, row_resp) = ui.allocate_exact_size(
+                                    vec2(228.0, 48.0),
+                                    egui::Sense::click(),
+                                );
+                                if row_resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        row_rect,
+                                        ds::RADIUS_SM,
+                                        tokens.muted_bg,
+                                    );
+                                }
+                                paint_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(
+                                        pos2(row_rect.left() + 18.0, row_rect.center().y),
+                                        vec2(18.0, 18.0),
+                                    ),
+                                    *icon,
+                                    tokens.primary_strong,
+                                );
+                                ui.painter().text(
+                                    pos2(row_rect.left() + 36.0, row_rect.top() + 16.0),
+                                    Align2::LEFT_CENTER,
+                                    title,
+                                    font_bold(ds::TEXT_SMALL),
+                                    tokens.heading,
+                                );
+                                ui.painter().text(
+                                    pos2(row_rect.left() + 36.0, row_rect.top() + 34.0),
+                                    Align2::LEFT_CENTER,
+                                    subtitle,
+                                    font_medium(11.5),
+                                    tokens.muted_fg,
+                                );
+                                row_resp.widget_info(|| {
+                                    egui::WidgetInfo::labeled(egui::Role::Button, true, *title)
+                                });
+                                if row_resp.clicked() {
+                                    *state.create_menu_open = false;
+                                    match kind {
+                                        Some(k) => result.create_kind = Some(*k),
+                                        None => result.create_appointment = true,
+                                    }
+                                }
+                                if idx == 2 {
+                                    ui.add_space(4.0);
+                                    let (sep, _) = ui.allocate_exact_size(
+                                        vec2(228.0, 1.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().line_segment(
+                                        [sep.left_center(), sep.right_center()],
+                                        Stroke::new(1.0, tokens.border),
+                                    );
+                                    ui.add_space(4.0);
+                                }
+                            }
+                        });
+                    });
+                let click_outside = ui.ctx().input(|i| i.pointer.any_click())
+                    && !menu_area.response.hovered()
+                    && !arrow_hovered;
+                let esc = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+                if click_outside || esc {
+                    *state.create_menu_open = false;
+                }
             }
 
             ui.add_space(16.0);

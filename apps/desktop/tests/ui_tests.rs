@@ -1141,3 +1141,105 @@ fn subscription_dialog_adds_read_only_calendar() {
             .contains("Đã đăng ký")
     );
 }
+
+#[test]
+fn create_event_button_can_be_pressed_repeatedly_with_tour_and_close_cycles() {
+    let mut app = test_app();
+    app.tour.open = true;
+    app.tour.step = 0;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| app);
+    harness.run();
+
+    for _ in 0..4 {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Tạo sự kiện")
+            .click();
+        harness.run();
+        assert!(harness.state().has_quick_create());
+    }
+
+    // Close via Escape and reopen twice.
+    for _ in 0..2 {
+        harness.key_press(egui::Key::Escape);
+        harness.run();
+        assert!(!harness.state().has_quick_create());
+
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Tạo sự kiện")
+            .click();
+        harness.run();
+        assert!(harness.state().has_quick_create());
+    }
+}
+
+#[test]
+fn create_split_menu_lists_clear_event_kinds_and_opens_selected_kind() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+    harness.run();
+
+    harness.get_by_label("Chọn loại cần tạo").click();
+    harness.run();
+
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, "Sự kiện")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, "Giờ tập trung")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, "Vắng mặt")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(egui::accesskit::Role::Button, "Lịch hẹn")
+            .is_some()
+    );
+
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Giờ tập trung")
+        .click();
+    harness.run();
+    assert!(harness.state().has_quick_create());
+    assert_eq!(
+        harness.state().quick_create_kind(),
+        Some(vietcal_client::EventKind::Focus)
+    );
+
+    // Reopen split menu and pick Vắng mặt.
+    harness.get_by_label("Chọn loại cần tạo").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Vắng mặt")
+        .click();
+    harness.run();
+    assert_eq!(
+        harness.state().quick_create_kind(),
+        Some(vietcal_client::EventKind::OutOfOffice)
+    );
+
+    // Reopen split menu and pick Lịch hẹn.
+    harness.get_by_label("Chọn loại cần tạo").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Lịch hẹn")
+        .click();
+    harness.run();
+    assert!(
+        harness
+            .state()
+            .status_hint
+            .as_deref()
+            .unwrap_or("")
+            .contains("lịch hẹn")
+    );
+}

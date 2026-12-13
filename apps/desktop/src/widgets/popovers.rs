@@ -26,6 +26,7 @@ pub struct QuickCreateState {
     pub calendar_id: String,
     pub kind: ApiEventKind,
     pub focus_requested: bool,
+    pub just_opened: bool,
     pub phrase: Option<String>,
     pub phrase_error: Option<&'static str>,
 }
@@ -49,6 +50,7 @@ impl QuickCreateState {
             calendar_id: default_calendar_id,
             kind: ApiEventKind::Event,
             focus_requested: false,
+            just_opened: true,
             phrase: None,
             phrase_error: None,
         }
@@ -341,6 +343,9 @@ pub fn show_quick_create_popover(
                 });
         });
 
+    let was_just_opened = state.just_opened;
+    state.just_opened = false;
+
     if matches!(action, QuickCreateAction::None) {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             action = QuickCreateAction::Cancel;
@@ -350,7 +355,8 @@ pub fn show_quick_create_popover(
             } else {
                 QuickCreateAction::Save
             };
-        } else if ctx.input(|i| i.pointer.any_click())
+        } else if !was_just_opened
+            && ctx.input(|i| i.pointer.any_click())
             && !area_resp.response.hovered()
             && !ctx.egui_is_using_pointer()
         {
@@ -1026,17 +1032,26 @@ fn min_to_dt(day: NaiveDate, minutes: i32) -> NaiveDateTime {
 }
 
 fn clamp_popover_pos(anchor: Rect, w: f32, h: f32, screen: Rect) -> Pos2 {
+    let min_x = screen.left() + 8.0;
+    let max_x = (screen.right() - w - 8.0).max(min_x);
+    let min_y = screen.top() + 8.0;
+    let max_y = (screen.bottom() - h - 8.0).max(min_y);
+
+    if !anchor.is_finite() {
+        let cx = (screen.center().x - w * 0.5).clamp(min_x, max_x);
+        let cy = (screen.center().y - h * 0.5).clamp(min_y, max_y);
+        return pos2(cx, cy);
+    }
+
     let x = if anchor.right() + 10.0 + w <= screen.right() - 8.0 {
         anchor.right() + 10.0
     } else if anchor.left() - 10.0 - w >= screen.left() + 8.0 {
         anchor.left() - 10.0 - w
     } else {
-        (screen.center().x - w * 0.5)
-            .clamp(screen.left() + 8.0, (screen.right() - w - 8.0).max(8.0))
-    };
-    let y = anchor
-        .top()
-        .clamp(screen.top() + 8.0, (screen.bottom() - h - 8.0).max(8.0));
+        screen.center().x - w * 0.5
+    }
+    .clamp(min_x, max_x);
+    let y = anchor.top().clamp(min_y, max_y);
     pos2(x, y)
 }
 
@@ -1066,4 +1081,28 @@ fn build_proposal_timed(date_str: &str, start_str: &str, end_str: &str) -> Optio
         end: format_local_rfc3339(e_dt),
         timezone: "Asia/Ho_Chi_Minh".to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clamp_popover_pos_handles_compact_offset_screen_and_nothing_anchor() {
+        let compact_offset = Rect::from_min_size(pos2(24.0, 64.0), vec2(320.0, 260.0));
+        let anchor = Rect::from_min_size(pos2(40.0, 80.0), vec2(228.0, 48.0));
+        let pos = clamp_popover_pos(anchor, 408.0, 330.0, compact_offset);
+        assert!(
+            pos.x.is_finite() && pos.y.is_finite(),
+            "non-finite pos: {pos:?}"
+        );
+
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));
+        let nothing_pos = clamp_popover_pos(Rect::NOTHING, 408.0, 330.0, screen);
+        assert!(
+            nothing_pos.x.is_finite() && nothing_pos.y.is_finite(),
+            "Rect::NOTHING produced non-finite pos: {nothing_pos:?}"
+        );
+        assert!(screen.contains(nothing_pos));
+    }
 }
