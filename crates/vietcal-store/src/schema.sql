@@ -37,3 +37,8 @@ CREATE TABLE IF NOT EXISTS revision (
     PRIMARY KEY(calendar,event,number),
     FOREIGN KEY(calendar,event) REFERENCES event(calendar,id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS setting (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

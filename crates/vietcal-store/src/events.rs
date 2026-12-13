@@ -227,8 +227,84 @@ fn ensure_writable(db: &Connection, calendar: CalendarId) -> Result<(), StoreErr
 }
 
 impl Store {
-    /// Read the event definition, or its effective fields at a selected recurrence key.
     pub async fn event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+    ) -> Result<(Event, Revision, EventSync), StoreError> {
+        let (snapshot, number, saved_at) = self.db()?.query_row(
+            "SELECT e.snapshot,e.revision,COALESCE(r.saved_at,'') FROM event e LEFT JOIN revision r
+            ON (r.calendar,r.event,r.number)=(e.calendar,e.id,e.revision)
+            WHERE e.calendar=?1 AND e.id=?2 AND e.deleted=0",
+            params![calendar.to_string(), id],
+            |row| Ok((row.get::<_, String>(0)?,row.get(1)?,row.get(2)?)),
+        ).optional()?.ok_or(StoreError::InvalidSource)?;
+        let event = serde_json::from_str::<Snapshot>(&snapshot)?.event(id)?;
+        Ok((
+            event.clone(),
+            Revision {
+                number,
+                event,
+                deleted: false,
+                saved_at,
+            },
+            EventSync::Synced,
+        ))
+    }
+
+    pub async fn create_event(
+        &self,
+        calendar: CalendarId,
+        input: EventInput,
+    ) -> Result<Revision, StoreError> {
+        self.mutate(calendar, EventMutation::Create(input)).await
+    }
+
+    pub async fn update_event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        input: EventInput,
+        scope: Scope,
+        instance: Option<&str>,
+    ) -> Result<Revision, StoreError> {
+        let (_, revision, _) = self.event(calendar, id).await?;
+        self.mutate(
+            calendar,
+            EventMutation::Update {
+                event_id: id.into(),
+                expected_revision: revision.number,
+                input,
+                scope,
+                instance_key: instance.map(str::to_owned),
+            },
+        )
+        .await
+    }
+
+    pub async fn delete_event(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        scope: Scope,
+        instance: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let (_, revision, _) = self.event(calendar, id).await?;
+        self.mutate(
+            calendar,
+            EventMutation::Delete {
+                event_id: id.into(),
+                expected_revision: revision.number,
+                scope,
+                instance_key: instance.map(str::to_owned),
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Read the event definition, or its effective fields at a selected recurrence key.
+    pub async fn event_at(
         &self,
         calendar: CalendarId,
         id: &str,
@@ -271,7 +347,7 @@ impl Store {
         &self,
         calendar: CalendarId,
         range: Range,
-    ) -> Result<Vec<Occurrence>, StoreError> {
+    ) -> Result<Vec<(Occurrence, EventSync)>, StoreError> {
         let start = time::instant(&range.start)?;
         let end = time::instant(&range.end)?;
         if start >= end {
@@ -298,7 +374,10 @@ impl Store {
         occurrences.sort_by(|(a, x), (b, y)| {
             (a, &x.event_id, &x.instance_key).cmp(&(b, &y.event_id, &y.instance_key))
         });
-        Ok(occurrences.into_iter().map(|(_, item)| item).collect())
+        Ok(occurrences
+            .into_iter()
+            .map(|(_, item)| (item, EventSync::Synced))
+            .collect())
     }
 
     pub async fn history(
@@ -490,7 +569,7 @@ impl Store {
             .checked_add_signed(chrono::Duration::minutes(time::MAX_REMINDER_MINUTES))
             .ok_or(StoreError::InvalidSource)?;
         let mut due = Vec::new();
-        for item in self
+        for (item, _) in self
             .occurrences(
                 calendar,
                 Range {

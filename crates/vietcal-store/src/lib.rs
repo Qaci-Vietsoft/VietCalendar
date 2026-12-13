@@ -1,5 +1,6 @@
 //! Local calendar data, account credentials, and provider synchronization.
 
+mod accounts;
 mod events;
 pub mod legacy;
 mod providers;
@@ -7,6 +8,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
+pub use accounts::ConnectStep;
 pub use events::{EventMutation, ReminderDue, Revision, almanac};
 pub use providers::{ConnectRequest, Secret};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -39,6 +41,7 @@ macro_rules! id {
 }
 id!(AccountId);
 id!(CalendarId);
+id!(AttemptId);
 
 pub const DEVICE_ACCOUNT: AccountId = AccountId(Uuid::from_u128(1));
 pub const DEVICE_CALENDAR: CalendarId = CalendarId(Uuid::from_u128(2));
@@ -47,36 +50,32 @@ pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
     Device,
-    Feed,
-    GoogleFeed,
-    OutlookFeed,
-    CalDav,
-    ICloud,
+    Google,
+    Microsoft,
+    Apple,
+    Ics,
 }
 
 impl Provider {
     fn key(self) -> &'static str {
         match self {
             Self::Device => "device",
-            Self::Feed => "feed",
-            Self::GoogleFeed => "google-feed",
-            Self::OutlookFeed => "outlook-feed",
-            Self::CalDav => "caldav",
-            Self::ICloud => "icloud",
+            Self::Google => "google",
+            Self::Microsoft => "microsoft",
+            Self::Apple => "icloud",
+            Self::Ics => "feed",
         }
     }
+
     fn parse(key: &str) -> Result<Self, StoreError> {
-        [
-            Self::Device,
-            Self::Feed,
-            Self::GoogleFeed,
-            Self::OutlookFeed,
-            Self::CalDav,
-            Self::ICloud,
-        ]
-        .into_iter()
-        .find(|provider| provider.key() == key)
-        .ok_or(StoreError::Storage)
+        match key {
+            "device" => Ok(Self::Device),
+            "google" => Ok(Self::Google),
+            "microsoft" => Ok(Self::Microsoft),
+            "icloud" | "caldav" => Ok(Self::Apple),
+            "feed" | "google-feed" | "outlook-feed" => Ok(Self::Ics),
+            _ => Err(StoreError::Storage),
+        }
     }
 }
 
@@ -84,7 +83,7 @@ impl Provider {
 pub enum SyncState {
     Local,
     Idle,
-    Refreshing,
+    Syncing,
     Offline,
     ReauthRequired,
     KeychainLocked,
@@ -96,29 +95,47 @@ pub struct AccountView {
     pub id: AccountId,
     pub label: String,
     pub provider: Provider,
-    pub sync_state: SyncState,
-    pub last_success: Option<String>,
+    pub sync: SyncState,
+    pub last_success: Option<chrono::DateTime<chrono::Utc>>,
+    pub unsynced: u32,
 }
 
 #[derive(Clone, Debug)]
 pub struct CalendarView {
     pub id: CalendarId,
     pub account: AccountId,
-    pub label: String,
+    pub name: String,
+    pub color: String,
     pub writable: bool,
-    pub selected: bool,
+    pub visible: bool,
+    pub synced: bool,
 }
 
 #[derive(Clone, Debug)]
 pub enum StoreChange {
     Account(AccountId),
     Calendar(CalendarId),
+    Sync(AccountId),
+    Connect(AttemptId, Result<ConnectStep, StoreError>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventSync {
+    Synced,
+    Pending,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum StoreError {
     #[error("Calendar is read-only")]
     ReadOnly,
+    #[error("Tài khoản có thay đổi chưa đồng bộ")]
+    PendingChanges,
+    #[error("Nhà cung cấp chưa cấu hình")]
+    NotConfigured,
+    #[error("Đã hủy kết nối")]
+    Cancelled,
     #[error("The event has changed locally")]
     StaleRevision,
     #[error("The source is offline")]
@@ -191,6 +208,7 @@ impl Store {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?;
         let tx = db.transaction()?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        accounts::migrate(&tx)?;
         tx.execute("INSERT OR IGNORE INTO account(id,provider,label,identity) VALUES (?1,'device','Thiết bị','device')", [DEVICE_ACCOUNT.to_string()])?;
         tx.execute("INSERT OR IGNORE INTO calendar(id,account,label,locator,writable) VALUES (?1,?2,'Lịch cá nhân','device',1)", params![DEVICE_CALENDAR.to_string(),DEVICE_ACCOUNT.to_string()])?;
         tx.commit()?;
@@ -227,7 +245,7 @@ impl Store {
                     row.get::<_, String>(0)?,
                     row.get(1)?,
                     row.get::<_, String>(2)?,
-                    row.get(3)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
@@ -240,8 +258,9 @@ impl Store {
                     id,
                     label,
                     provider: Provider::parse(&provider)?,
-                    last_success,
-                    sync_state: self.sync_state(id)?,
+                    last_success: last_success.and_then(|timestamp| timestamp.parse().ok()),
+                    sync: self.sync_state(id)?,
+                    unsynced: 0,
                 })
             })
             .collect()
@@ -249,23 +268,27 @@ impl Store {
 
     pub async fn calendars(&self, account: AccountId) -> Result<Vec<CalendarView>, StoreError> {
         let db = self.db()?;
-        let mut stmt = db.prepare("SELECT id,label,writable,selected FROM calendar WHERE account=?1 AND active=1 ORDER BY label,id")?;
+        let mut stmt = db.prepare("SELECT id,COALESCE(custom_name,label),writable,selected,color,visible AND selected FROM calendar WHERE account=?1 AND active=1 ORDER BY label,id")?;
         stmt.query_map([account.to_string()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get(1)?,
                 row.get(2)?,
                 row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
             ))
         })?
         .map(|row| {
-            let (id, label, writable, selected) = row?;
+            let (id, name, writable, synced, color, visible) = row?;
             Ok(CalendarView {
                 id: id.parse()?,
                 account,
-                label,
+                name,
+                color,
                 writable,
-                selected,
+                visible,
+                synced,
             })
         })
         .collect()
@@ -277,7 +300,7 @@ impl Store {
         account: AccountId,
         selected: &[CalendarId],
     ) -> Result<(), StoreError> {
-        if !matches!(self.provider(account)?, Provider::CalDav | Provider::ICloud) {
+        if matches!(self.provider(account)?, Provider::Device | Provider::Ics) {
             return Err(StoreError::InvalidSource);
         }
         let lock = self.sync_lock(account)?;

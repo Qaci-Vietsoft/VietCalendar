@@ -28,7 +28,7 @@ impl Store {
         }
         let lock = self.sync_lock(id)?;
         let Ok(state) = lock.try_lock() else {
-            return Ok(SyncState::Refreshing);
+            return Ok(SyncState::Syncing);
         };
         Ok(match state.result {
             Some(Ok(())) => SyncState::Idle,

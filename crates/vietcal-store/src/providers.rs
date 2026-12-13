@@ -16,26 +16,15 @@ impl Secret {
 }
 
 pub enum ConnectRequest {
-    GoogleFeed {
-        label: String,
-        url: Secret,
-    },
-    OutlookFeed {
-        label: String,
-        url: Secret,
-    },
-    Feed {
-        label: String,
-        url: Secret,
-    },
-    ICloud {
-        username: String,
+    Google,
+    Microsoft,
+    AppleSystem,
+    AppleCalDav {
+        apple_id: String,
         app_password: Secret,
     },
-    CalDav {
-        server: Secret,
-        username: String,
-        password: Secret,
+    Ics {
+        url: Secret,
     },
 }
 
@@ -178,41 +167,7 @@ async fn feed_snapshot(response: Response) -> Result<Subscription, StoreError> {
 }
 
 impl Store {
-    pub async fn connect(&self, request: ConnectRequest) -> Result<AccountId, StoreError> {
-        match request {
-            ConnectRequest::GoogleFeed { label, url } => {
-                self.connect_feed(Provider::GoogleFeed, label, url).await
-            }
-            ConnectRequest::OutlookFeed { label, url } => {
-                self.connect_feed(Provider::OutlookFeed, label, url).await
-            }
-            ConnectRequest::Feed { label, url } => {
-                self.connect_feed(Provider::Feed, label, url).await
-            }
-            ConnectRequest::ICloud {
-                username,
-                app_password,
-            } => {
-                self.connect_dav(
-                    Provider::ICloud,
-                    Secret::new("https://caldav.icloud.com/"),
-                    username,
-                    app_password,
-                )
-                .await
-            }
-            ConnectRequest::CalDav {
-                server,
-                username,
-                password,
-            } => {
-                self.connect_dav(Provider::CalDav, server, username, password)
-                    .await
-            }
-        }
-    }
-
-    async fn connect_feed(
+    pub(super) async fn connect_feed(
         &self,
         provider: Provider,
         label: String,
@@ -246,7 +201,7 @@ impl Store {
         .await
     }
 
-    async fn connect_dav(
+    pub(super) async fn connect_dav(
         &self,
         provider: Provider,
         server: Secret,
@@ -359,7 +314,11 @@ impl Store {
         Ok(account)
     }
 
-    pub async fn remove(&self, account: AccountId) -> Result<(), StoreError> {
+    pub async fn remove_account(
+        &self,
+        account: AccountId,
+        _discard_unsynced: bool,
+    ) -> Result<(), StoreError> {
         if account == DEVICE_ACCOUNT {
             return Err(StoreError::ReadOnly);
         }

@@ -68,7 +68,7 @@ async fn first_offline_launch_reopens_recurring_events_and_reminders() {
     let store = Store::open(profile.0.clone()).await.unwrap();
     let occurrences = store.occurrences(DEVICE_CALENDAR, range()).await.unwrap();
     assert_eq!(occurrences.len(), 3);
-    assert_eq!(occurrences[0].event_id, created.event.id);
+    assert_eq!(occurrences[0].0.event_id, created.event.id);
     let start = "2026-12-13T01:40:00Z".parse().unwrap();
     let end = "2026-12-13T02:00:00Z".parse().unwrap();
     let reminders = store.reminders(DEVICE_CALENDAR, start, end).await.unwrap();
@@ -83,7 +83,7 @@ async fn first_offline_launch_reopens_recurring_events_and_reminders() {
         event_id: created.event.id.clone(),
         expected_revision,
         scope: Scope::This,
-        instance_key: Some(occurrences[1].instance_key.clone()),
+        instance_key: Some(occurrences[1].0.instance_key.clone()),
     };
     assert!(matches!(
         store.mutate(DEVICE_CALENDAR, delete(0)).await,
@@ -153,7 +153,9 @@ async fn invalid_ics_keeps_existing_events() {
         Err(StoreError::InvalidSource)
     ));
     assert!(matches!(
-        store.occurrences(DEVICE_CALENDAR, range()).await.unwrap()[0].when,
+        store.occurrences(DEVICE_CALENDAR, range()).await.unwrap()[0]
+            .0
+            .when,
         When::AllDay(_)
     ));
 }
@@ -193,6 +195,7 @@ async fn linked_snapshot_is_read_only_and_replaces_only_its_source() {
     install("Original");
     let calendar = store.calendars(account).await.unwrap()[0].id;
     let id = store.occurrences(calendar, range()).await.unwrap()[0]
+        .0
         .event_id
         .clone();
     assert!(matches!(
@@ -207,10 +210,12 @@ async fn linked_snapshot_is_read_only_and_replaces_only_its_source() {
         .unwrap();
     install("Updated");
     let items = store.occurrences(calendar, range()).await.unwrap();
-    assert_eq!(items[0].event_id, id);
-    assert_eq!(items[0].title, "Updated");
+    assert_eq!(items[0].0.event_id, id);
+    assert_eq!(items[0].0.title, "Updated");
     assert_eq!(
-        store.occurrences(DEVICE_CALENDAR, range()).await.unwrap()[0].title,
+        store.occurrences(DEVICE_CALENDAR, range()).await.unwrap()[0]
+            .0
+            .title,
         "Device"
     );
 }
@@ -228,7 +233,7 @@ async fn removing_an_account_does_not_need_the_keychain() {
         )
         .unwrap();
     }
-    store.remove(account).await.unwrap();
+    store.remove_account(account, false).await.unwrap();
     let accounts = store.accounts().await.unwrap();
     assert!(accounts.iter().all(|a| a.id != account));
     assert!(accounts.iter().any(|a| a.id == DEVICE_ACCOUNT));
