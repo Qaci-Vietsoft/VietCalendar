@@ -125,9 +125,7 @@ pub fn store_error_text(err: StoreError) -> String {
     match err {
         StoreError::ReadOnly => "Lịch này chỉ đọc.".to_string(),
         StoreError::PendingChanges => "Tài khoản còn thay đổi chưa đồng bộ.".to_string(),
-        StoreError::NotConfigured => {
-            "Đăng nhập này chưa được cấu hình trong bản này. Xem docs/oauth-setup.md.".to_string()
-        }
+        StoreError::NotConfigured => "Đăng nhập này chưa được cấu hình trong bản này.".to_string(),
         StoreError::Cancelled => "Đã hủy kết nối.".to_string(),
         StoreError::StaleRevision => "Sự kiện đã thay đổi, hãy mở lại.".to_string(),
         StoreError::Offline => "Không kết nối được. Kiểm tra mạng rồi thử lại.".to_string(),

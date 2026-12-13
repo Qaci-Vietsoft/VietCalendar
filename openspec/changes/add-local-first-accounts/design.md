@@ -50,7 +50,7 @@ Mockups live in `docs/mockups/accounts/`: index, accounts-collapsed, account-men
 
 System browser, authorization-code flow, PKCE (S256), random state and an ephemeral loopback redirect on `127.0.0.1`. Cancellation, timeout or a state mismatch adds nothing. Scopes: Google `https://www.googleapis.com/auth/calendar` (read and write events; `calendar.events` plus `calendar.readonly` is an acceptable narrower pair) with `openid email`; Microsoft `Calendars.ReadWrite offline_access openid email`. Refresh tokens only in the OS keychain keyed by account ID; access tokens in memory. A rejected refresh token marks the account "cần đăng nhập lại", keeps cached events and keeps the outbox for after re-sign-in.
 
-**App registrations (owner action).** See `docs/oauth-setup.md`. Google needs a Cloud project with Calendar API, a consent screen and a Desktop-app OAuth client; Microsoft needs an Entra app registration with public client redirect `http://localhost` and delegated `Calendars.ReadWrite`, no secret. Values come from build-time configuration `VIETCAL_GOOGLE_CLIENT_ID` and `VIETCAL_MS_CLIENT_ID` (Google's client secret, if issued, is non-confidential). Without a client ID that provider's button is hidden.
+**App registrations.** The app reads `VIETCAL_GOOGLE_CLIENT_ID` and `VIETCAL_MS_CLIENT_ID` from the environment; without a client ID that provider's button is hidden.
 
 ## Backend and frontend contract
 
