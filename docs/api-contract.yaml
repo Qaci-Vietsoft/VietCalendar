@@ -1928,6 +1928,33 @@ paths:
         required: true
         schema:
           type: string
+  /invites/import-ics:
+    post:
+      operationId: postInvitesImportIcs
+      tags:
+      - invites
+      summary: Import an iMIP .ics invitation (REQUEST/CANCEL) or response (REPLY)
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IcsInviteImportResult'
+        default:
+          $ref: '#/components/responses/Error'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '422':
+          $ref: '#/components/responses/Error422'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IcsInviteImportInput'
   /invites/{token}:
     get:
       operationId: getInvitesToken
@@ -3195,6 +3222,30 @@ components:
       - validCount
       - invalidCount
       - entries
+    IcsInviteImportInput:
+      type: object
+      properties:
+        ics:
+          type: string
+        calendarId:
+          type: string
+      additionalProperties: false
+      required:
+      - ics
+    IcsInviteImportResult:
+      type: object
+      properties:
+        method:
+          type: string
+        imported:
+          type: integer
+        updated:
+          type: integer
+      additionalProperties: false
+      required:
+      - method
+      - imported
+      - updated
   responses:
     Error:
       description: 400 invalid input, 401 session required, 403 forbidden, 404 unknown

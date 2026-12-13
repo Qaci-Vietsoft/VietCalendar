@@ -23,25 +23,48 @@ pub fn public_url(path: &str) -> Result<String> {
 fn calendar(m: &Value, recipient: &str) -> Result<String> {
     let body = &m["body"];
     let method = text(&m["method"]);
-    let head = [
+    let zone = m["zone"]
+        .as_str()
+        .unwrap_or_else(|| text(&body["when"]["timezone"]));
+    let attendee_line = if method == "REPLY" {
+        let partstat = match m["partstat"].as_str() {
+            Some("yes") => "ACCEPTED",
+            Some("no") => "DECLINED",
+            Some("maybe") => "TENTATIVE",
+            _ => "NEEDS-ACTION",
+        };
+        let guest = m["attendee"].as_str().unwrap_or(recipient);
+        format!("ATTENDEE;PARTSTAT={partstat}:mailto:{guest}")
+    } else if method == "CANCEL" {
+        format!("ATTENDEE;PARTSTAT=DECLINED:mailto:{recipient}")
+    } else {
+        format!(
+            "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{recipient}"
+        )
+    };
+    let mut head = vec![
         "BEGIN:VEVENT".into(),
         format!("UID:{}", ics::escape(text(&m["uid"]))),
         format!("SEQUENCE:{}", int(&m["sequence"])),
         format!("DTSTAMP:{}", ics::utc_stamp(Utc::now().timestamp_millis())),
         format!("ORGANIZER:mailto:{}", text(&m["organizer"])),
-        format!("ATTENDEE:mailto:{recipient}"),
+        attendee_line,
     ];
+    if method == "REQUEST" {
+        head.push("STATUS:CONFIRMED".into());
+    }
     let mut out = vec![
         "BEGIN:VCALENDAR".into(),
         "VERSION:2.0".into(),
         "PRODID:-//VietCalendar//EN".into(),
+        "CALSCALE:GREGORIAN".into(),
         format!("METHOD:{method}"),
     ];
+    if let Some(vtz) = vietcal_core::ics::vtimezone_block(zone) {
+        out.extend(vtz);
+    }
     out.extend(head.clone());
     ics::describe(body, &mut out)?;
-    let zone = m["zone"]
-        .as_str()
-        .unwrap_or_else(|| text(&body["when"]["timezone"]));
     let stop = m["stop"].as_str();
     let exceptions: Vec<_> = m["exceptions"]
         .as_object()
@@ -115,8 +138,11 @@ fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Messa
         content.push('\n');
         content.push_str(&public_url(&link)?);
     }
-    let media = ContentType::parse(&format!("text/calendar; charset=utf-8; method={method}"))
-        .map_err(internal)?;
+    let calendar_type =
+        ContentType::parse(&format!("text/calendar; charset=utf-8; method={method}"))
+            .map_err(internal)?;
+    let attachment_type =
+        ContentType::parse("application/ics; name=\"invite.ics\"").map_err(internal)?;
     Message::builder()
         .from(match sender {
             Some(sender) => sender.clone(),
@@ -126,8 +152,16 @@ fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Messa
         .subject(title)
         .multipart(
             MultiPart::mixed()
-                .singlepart(SinglePart::plain(content))
-                .singlepart(Attachment::new("event.ics".into()).body(calendar, media)),
+                .multipart(
+                    MultiPart::alternative()
+                        .singlepart(SinglePart::plain(content))
+                        .singlepart(
+                            SinglePart::builder()
+                                .header(calendar_type)
+                                .body(calendar.clone()),
+                        ),
+                )
+                .singlepart(Attachment::new("invite.ics".into()).body(calendar, attachment_type)),
         )
         .map_err(internal)
 }
@@ -385,5 +419,62 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn outbound_imip_request_and_reply_match_gmail_requirements() {
+        let req_payload = serde_json::json!({
+            "uid": "vc-gmail-test-1",
+            "sequence": 1,
+            "organizer": "linh@vietcalendar.local",
+            "method": "REQUEST",
+            "zone": "Asia/Ho_Chi_Minh",
+            "token": "abc123",
+            "body": {
+                "title": "Họp với đối tác Gmail",
+                "when": {
+                    "start": "2026-12-20T02:00:00Z",
+                    "end": "2026-12-20T03:00:00Z",
+                    "timezone": "Asia/Ho_Chi_Minh"
+                },
+                "busy": true,
+                "kind": "event"
+            }
+        });
+        let cal_req = calendar(&req_payload, "guest@gmail.com")
+            .unwrap()
+            .replace("\r\n ", "");
+        assert!(cal_req.contains("METHOD:REQUEST"));
+        assert!(cal_req.contains("BEGIN:VTIMEZONE"));
+        assert!(cal_req.contains("TZID:Asia/Ho_Chi_Minh"));
+        assert!(cal_req.contains("ORGANIZER:mailto:linh@vietcalendar.local"));
+        assert!(cal_req.contains(
+            "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:guest@gmail.com"
+        ));
+        assert!(cal_req.contains("STATUS:CONFIRMED"));
+
+        let mime = String::from_utf8_lossy(
+            &message(&req_payload, "guest@gmail.com", None)
+                .unwrap()
+                .formatted(),
+        )
+        .into_owned();
+        assert!(mime.contains("multipart/alternative"));
+        assert!(mime.contains("text/calendar; charset=utf-8; method=REQUEST"));
+        assert!(mime.contains("invite.ics"));
+
+        let reply_payload = serde_json::json!({
+            "uid": "gcal-123@google.com",
+            "sequence": 0,
+            "organizer": "alice@gmail.com",
+            "attendee": "linh@vietcalendar.local",
+            "partstat": "yes",
+            "method": "REPLY",
+            "zone": "Asia/Ho_Chi_Minh",
+            "body": req_payload["body"]
+        });
+        let cal_reply = calendar(&reply_payload, "alice@gmail.com").unwrap();
+        assert!(cal_reply.contains("METHOD:REPLY"));
+        assert!(cal_reply.contains("ATTENDEE;PARTSTAT=ACCEPTED:mailto:linh@vietcalendar.local"));
     }
 }

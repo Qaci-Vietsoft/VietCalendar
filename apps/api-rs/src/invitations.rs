@@ -9,7 +9,7 @@ pub async fn invitation(
     input: &Value,
     user: Option<&str>,
 ) -> Result<Value> {
-    let base = "SELECT a.*,e.body,u.email AS organizer FROM attendee a JOIN event e ON e.id=a.event_id JOIN app_user u ON u.id=e.organizer_id WHERE";
+    let base = "SELECT a.*,e.body,e.uid,e.sequence,u.email AS organizer FROM attendee a JOIN event e ON e.id=a.event_id JOIN app_user u ON u.id=e.organizer_id WHERE";
     let public = path.starts_with("/invites/");
     let mut guest = required(if public {
         q!(db, format!("{base} (a.event_id,a.email) IN (SELECT event_id,email FROM invitation_link WHERE digest=digest($1::text,'sha256'))"), id)
@@ -38,6 +38,25 @@ pub async fn invitation(
         );
         guest["answer"] = input["answer"].clone();
         guest["note"] = input["note"].clone();
+        if let Some(ext_org) = guest["body"]["externalOrganizer"].as_str()
+            && !ext_org.is_empty()
+        {
+            q!(
+                db,
+                "INSERT INTO invitation_outbox(recipient,payload) VALUES($1,$2)",
+                ext_org,
+                json!({
+                    "uid": guest["uid"],
+                    "sequence": guest["sequence"],
+                    "organizer": ext_org,
+                    "attendee": guest["email"],
+                    "partstat": input["answer"],
+                    "body": guest["body"],
+                    "method": "REPLY",
+                    "zone": guest["body"]["when"]["timezone"],
+                })
+            );
+        }
     } else if path.ends_with("/proposal") {
         let mut body = strip(guest["body"].clone(), &["repeat"]);
         body["when"] = input.clone();
@@ -256,6 +275,145 @@ pub async fn reject(db: &mut Db, id: &str, user: &str) -> Result<Value> {
     Ok(json!({
         "eventId": row["event_id"],
         "approvalStatus": "rejected",
+    }))
+}
+
+pub async fn import_ics(db: &mut Db, user: &str, input: &Value) -> Result<Value> {
+    let source = text(&input["ics"]).to_owned();
+    let user_row = required(
+        q!(
+            db,
+            "SELECT u.email, COALESCE(u.settings->>'timezone', 'Asia/Ho_Chi_Minh') AS zone, c.id AS primary_cal
+             FROM app_user u
+             LEFT JOIN calendar c ON c.owner_id = u.id AND c.is_primary
+             WHERE u.id = $1",
+            user
+        )
+        .first(),
+        "User unavailable",
+    )?;
+    let user_email = text(&user_row["email"]).to_owned();
+    let zone = text(&user_row["zone"]).to_owned();
+    let cal_id = if let Some(c) = input["calendarId"].as_str()
+        && !c.is_empty()
+    {
+        access(db, user, c, 3).await?;
+        c.to_owned()
+    } else {
+        text(&user_row["primary_cal"]).to_owned()
+    };
+    if cal_id.is_empty() {
+        return Err(error(404, "Primary calendar unavailable"));
+    }
+
+    let cal_clone = cal_id.clone();
+    let zone_clone = zone.clone();
+    let imip = tokio::task::spawn_blocking(move || {
+        vietcal_core::ics::parse_imip(&source, &cal_clone, &zone_clone, token)
+    })
+    .await
+    .map_err(internal)??;
+
+    let mut imported: i64 = 0;
+    let mut updated: i64 = 0;
+
+    match imip.method.as_str() {
+        "REPLY" => {
+            for ev in imip.events {
+                let Some(event_row) = q!(
+                    db,
+                    "SELECT e.id FROM event e
+                     JOIN calendar c ON c.id = e.calendar_id
+                     WHERE e.uid = $1 AND (e.organizer_id = $2 OR c.owner_id = $2)
+                     LIMIT 1",
+                    ev.uid,
+                    user
+                )
+                .first() else {
+                    continue;
+                };
+                for att in ev.attendees {
+                    let note = att.comment.unwrap_or_default();
+                    let res = q!(
+                        db,
+                        "UPDATE attendee SET answer = $3, note = CASE WHEN $4 <> '' THEN $4 ELSE note END
+                         WHERE event_id = $1 AND lower(email) = lower($2)
+                         RETURNING email",
+                        event_row["id"],
+                        att.email,
+                        att.answer,
+                        note
+                    );
+                    if !res.rows.is_empty() {
+                        updated += 1;
+                    }
+                }
+            }
+        }
+        "CANCEL" => {
+            for ev in imip.events {
+                let res = q!(
+                    db,
+                    "DELETE FROM event WHERE calendar_id = $1 AND uid = $2",
+                    cal_id,
+                    ev.uid
+                );
+                updated += res.count as i64;
+            }
+        }
+        _ => {
+            for ev in imip.events {
+                let Some(mut body) = ev.body else {
+                    continue;
+                };
+                if let Some(org) = &ev.organizer {
+                    body["externalOrganizer"] = json!(org);
+                }
+                let inserted = q!(
+                    db,
+                    "INSERT INTO event(calendar_id, organizer_id, uid, body)
+                     VALUES($1, $2, $3, $4)
+                     ON CONFLICT (calendar_id, uid) DO UPDATE
+                       SET body = excluded.body, sequence = event.sequence + 1
+                     RETURNING id",
+                    cal_id,
+                    user,
+                    ev.uid,
+                    body
+                )
+                .first()
+                .unwrap();
+                let event_id = text(&inserted["id"]);
+                for (key, replacement) in ev.exceptions {
+                    q!(
+                        db,
+                        "INSERT INTO event_exception(event_id, instance_key, replacement)
+                         VALUES($1, $2, nullif($3, 'null'::jsonb))
+                         ON CONFLICT (event_id, instance_key) DO UPDATE
+                           SET replacement = excluded.replacement",
+                        event_id,
+                        key,
+                        replacement
+                    );
+                }
+                q!(
+                    db,
+                    "INSERT INTO attendee(event_id, email, user_id)
+                     VALUES($1, lower($2), $3)
+                     ON CONFLICT (event_id, email) DO NOTHING",
+                    event_id,
+                    user_email,
+                    user
+                );
+                imported += 1;
+            }
+        }
+    }
+
+    Ok(json!({
+        "method": imip.method,
+        "imported": imported,
+        "updated": updated,
     }))
 }
 
@@ -518,5 +676,144 @@ mod tests {
                 .iter()
                 .any(|o| o["eventId"] == ev2_id)
         );
+    }
+
+    #[tokio::test]
+    async fn gmail_imip_reply_updates_attendee_and_request_imports_event() {
+        let Ok(database) = std::env::var("VIETCAL_TEST_DATABASE_URL") else {
+            return;
+        };
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&database)
+            .await
+            .unwrap();
+        crate::db::migrate(&pool, true).await.unwrap();
+        let app = router(ApiState {
+            pool: pool.clone(),
+            feco: None,
+            local_auth: true,
+            secure: false,
+        })
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let suffix = crate::db::token()[..8].to_string();
+        let org_id = format!("org-gm-{suffix}");
+        let user_id = format!("u-gm-{suffix}");
+        let user_email = format!("linh-{suffix}@vietcalendar.local");
+        let cal_id = format!("cal-gm-{suffix}");
+        let tok = crate::db::token();
+
+        let mut tx = pool.begin().await.unwrap();
+        let db = &mut *tx;
+        sqlx::query("INSERT INTO organization(id,name) VALUES($1,'Gmail Test Org')")
+            .bind(&org_id)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO app_user(id,org_id,email,name,password_hash) VALUES($1,$2,$3,'Linh','')",
+        )
+        .bind(&user_id)
+        .bind(&org_id)
+        .bind(&user_email)
+        .execute(&mut *db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO calendar(id,owner_id,name,color,org_default,is_primary) VALUES($1,$2,'Main','#4338ca','busy',true)")
+            .bind(&cal_id)
+            .bind(&user_id)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO session(token,user_id) VALUES(digest($1::text,'sha256'),$2)")
+            .bind(&tok)
+            .bind(&user_id)
+            .execute(&mut *db)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let client = reqwest::Client::new();
+        let cookie = format!("vc_session={tok}");
+
+        // 1. Create an event inviting a Gmail guest
+        let (st, ev) = call_api(
+            &client,
+            &base,
+            reqwest::Method::POST,
+            "/api/v1/events",
+            &cookie,
+            Some(json!({
+                "calendarId": cal_id,
+                "title": "Sync with Gmail Guest",
+                "kind": "event",
+                "busy": true,
+                "when": { "start": "2026-12-21T02:00:00Z", "end": "2026-12-21T03:00:00Z", "timezone": "Asia/Ho_Chi_Minh" },
+                "guests": [{ "email": "partner@gmail.com" }],
+                "resourceIds": [],
+                "reminders": []
+            })),
+        )
+        .await;
+        assert_eq!(st, 200, "create event failed: {ev}");
+        let ev_id = ev["id"].as_str().unwrap();
+        let uid: String = sqlx::query_scalar("SELECT uid FROM event WHERE id=$1")
+            .bind(ev_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        // 2. Ingest Gmail METHOD=REPLY (PARTSTAT=ACCEPTED)
+        let reply_ics = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:{uid}\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:partner@gmail.com\r\nCOMMENT:Joined from Gmail\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let (st, res) = call_api(
+            &client,
+            &base,
+            reqwest::Method::POST,
+            "/api/v1/invites/import-ics",
+            &cookie,
+            Some(json!({ "ics": reply_ics })),
+        )
+        .await;
+        assert_eq!(st, 200, "import reply failed: {res}");
+        assert_eq!(res["method"], "REPLY");
+        assert_eq!(res["updated"], 1);
+
+        let (st, attendees) = call_api(
+            &client,
+            &base,
+            reqwest::Method::GET,
+            &format!("/api/v1/events/{ev_id}/attendees"),
+            &cookie,
+            None,
+        )
+        .await;
+        assert_eq!(st, 200);
+        assert_eq!(attendees[0]["answer"], "yes");
+        assert_eq!(attendees[0]["note"], "Joined from Gmail");
+
+        // 3. Import Google Calendar METHOD=REQUEST .ics
+        let gcal_req = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:gcal-ext-{suffix}@google.com\r\nDTSTART;TZID=Asia/Ho_Chi_Minh:20261222T090000\r\nDTEND;TZID=Asia/Ho_Chi_Minh:20261222T100000\r\nORGANIZER:mailto:alice@gmail.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:{user_email}\r\nSUMMARY:Google Calendar Invite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let (st, res) = call_api(
+            &client,
+            &base,
+            reqwest::Method::POST,
+            "/api/v1/invites/import-ics",
+            &cookie,
+            Some(json!({ "ics": gcal_req, "calendarId": cal_id })),
+        )
+        .await;
+        assert_eq!(st, 200, "import request failed: {res}");
+        assert_eq!(res["method"], "REQUEST");
+        assert_eq!(res["imported"], 1);
     }
 }

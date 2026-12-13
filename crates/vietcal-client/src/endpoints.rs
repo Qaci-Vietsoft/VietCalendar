@@ -239,6 +239,19 @@ impl Client {
         Ok(())
     }
 
+    pub async fn import_invite_ics(
+        &self,
+        ics: &str,
+        calendar_id: Option<&str>,
+    ) -> Result<IcsInviteImportResult, Error> {
+        let request = self.request(Method::POST, &["invites", "import-ics"]);
+        Self::json(request.json(&IcsInviteImportInput {
+            ics: ics.to_owned(),
+            calendar_id: calendar_id.map(str::to_owned),
+        }))
+        .await
+    }
+
     pub async fn subscriptions(&self) -> Result<Vec<CalendarSubscription>, Error> {
         let request = self.request(Method::GET, &["subscriptions"]);
         Self::json(request).await
