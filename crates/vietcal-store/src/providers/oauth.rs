@@ -31,21 +31,30 @@ fn configured(runtime: &str, built: Option<&str>) -> Result<String, StoreError> 
 
 impl Config {
     fn new(provider: Provider) -> Result<Self, StoreError> {
-        let (authorize, token, scope, client_id) = match provider {
+        let client_id = match provider {
+            Provider::Google => configured(
+                "VIETCAL_GOOGLE_CLIENT_ID",
+                option_env!("VIETCAL_GOOGLE_CLIENT_ID"),
+            )?,
+            Provider::Microsoft => {
+                configured("VIETCAL_MS_CLIENT_ID", option_env!("VIETCAL_MS_CLIENT_ID"))?
+            }
+            _ => return Err(StoreError::InvalidSource),
+        };
+        Self::for_client(provider, client_id)
+    }
+
+    fn for_client(provider: Provider, client_id: String) -> Result<Self, StoreError> {
+        let (authorize, token, scope) = match provider {
             Provider::Google => (
                 "https://accounts.google.com/o/oauth2/v2/auth",
                 "https://oauth2.googleapis.com/token",
                 "https://www.googleapis.com/auth/calendar openid email",
-                configured(
-                    "VIETCAL_GOOGLE_CLIENT_ID",
-                    option_env!("VIETCAL_GOOGLE_CLIENT_ID"),
-                )?,
             ),
             Provider::Microsoft => (
                 "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
                 "https://login.microsoftonline.com/common/oauth2/v2.0/token",
                 "https://graph.microsoft.com/Calendars.ReadWrite offline_access openid email",
-                configured("VIETCAL_MS_CLIENT_ID", option_env!("VIETCAL_MS_CLIENT_ID"))?,
             ),
             _ => return Err(StoreError::InvalidSource),
         };
@@ -370,6 +379,26 @@ mod tests {
     use super::*;
     use crate::providers::cloud::tests::mock;
     use tokio::net::TcpStream;
+
+    #[test]
+    fn authorization_requests_calendar_write_scopes() {
+        let redirect = Url::parse("http://localhost:1234/").unwrap();
+        for (provider, expected) in [
+            (
+                Provider::Google,
+                "https://www.googleapis.com/auth/calendar openid email",
+            ),
+            (
+                Provider::Microsoft,
+                "https://graph.microsoft.com/Calendars.ReadWrite offline_access openid email",
+            ),
+        ] {
+            let config = Config::for_client(provider, "test-client".into()).unwrap();
+            let url = config.authorization(&redirect, "verifier", "state");
+            let (_, scope) = url.query_pairs().find(|(name, _)| name == "scope").unwrap();
+            assert_eq!(scope, expected);
+        }
+    }
 
     #[tokio::test]
     async fn loopback_pkce_and_code_exchange() {

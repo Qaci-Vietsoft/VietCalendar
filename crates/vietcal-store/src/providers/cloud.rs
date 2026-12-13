@@ -183,7 +183,31 @@ impl Session {
             }
             StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => Ok(WriteResult::Conflict),
             StatusCode::NOT_FOUND | StatusCode::GONE => Ok(WriteResult::Missing),
-            StatusCode::FORBIDDEN => Err(StoreError::ReadOnly),
+            StatusCode::FORBIDDEN => {
+                let insufficient_scope = response
+                    .headers()
+                    .get(reqwest::header::WWW_AUTHENTICATE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.contains(r#"error="insufficient_scope""#));
+                if insufficient_scope {
+                    return Err(StoreError::ReauthRequired);
+                }
+                if self.provider == Provider::Google
+                    && let Ok(body) = json_response_body::<Value>(response).await
+                    && (body["error"]["errors"].as_array().is_some_and(|errors| {
+                        errors
+                            .iter()
+                            .any(|error| error["reason"] == "insufficientPermissions")
+                    }) || body["error"]["details"].as_array().is_some_and(|details| {
+                        details
+                            .iter()
+                            .any(|detail| detail["reason"] == "ACCESS_TOKEN_SCOPE_INSUFFICIENT")
+                    }))
+                {
+                    return Err(StoreError::ReauthRequired);
+                }
+                Err(StoreError::ReadOnly)
+            }
             status if status.is_success() => {
                 let result = if edit.snapshot.is_none() {
                     None
