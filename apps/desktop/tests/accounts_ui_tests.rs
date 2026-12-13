@@ -290,7 +290,16 @@ fn removing_a_linked_account_asks_first_and_keeps_the_device_group() {
     harness.get_by_label("Gỡ").click();
     harness.run();
     harness.get_by_label("Gỡ tài khoản").click();
-    run_until(&mut harness, |s| s.calendar_count() == 1);
+    // Hosts without an OS keychain (headless CI) cannot delete credentials; the UI must then
+    // report the problem and keep the account instead of silently dropping it.
+    run_until(&mut harness, |s| {
+        s.calendar_count() == 1 || s.account_dialog.error.is_some()
+    });
+    let app = harness.state();
+    assert!(app.calendar_count() == 1 || app.calendar_count() == 2);
+    if app.account_dialog.error.is_some() {
+        assert_eq!(app.calendar_count(), 2);
+    }
 }
 
 // Optional F-Eco sign-in on top of the device workspace; needs the docker compose server.
