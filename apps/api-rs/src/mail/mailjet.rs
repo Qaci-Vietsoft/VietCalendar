@@ -75,7 +75,7 @@ impl Mailjet {
             message["Attachments"] = json!([{
                 "ContentType": format!("text/calendar; method={method}"),
                 "Filename": "invite.ics",
-                "Base64Content": STANDARD.encode(calendar(m, &recipient.to_string())?),
+                "Base64Content": STANDARD.encode(calendar(m, recipient.as_ref())?),
             }]);
         }
         Ok(json!({"Messages": [message]}))
