@@ -7,6 +7,7 @@ pub mod icons;
 pub mod local;
 pub mod lunar;
 pub mod notifications;
+pub mod org;
 pub mod people;
 pub mod single_instance;
 pub mod theme;

@@ -1,19 +1,17 @@
 # Phòng và thiết bị
 
-Mục đích: đặt phòng họp hoặc thiết bị cho sự kiện, và tránh trùng giờ với người khác.
+Mục đích: đặt phòng họp hoặc thiết bị của Tổ chức VietCalendar cho sự kiện (tách riêng với ô Địa điểm), và tránh trùng giờ với người khác.
 
-1. Ở cột bên trái, bấm **Phòng và thiết bị** để xem danh sách.
-2. Bấm **Lọc phòng**, rồi chọn **Tầng** (hoặc **Mọi tầng**), **Sức chứa tối thiểu** và **Trang bị** như TV, Bảng trắng, Họp trực tuyến hoặc Cổng HDMI.
-3. Xem trạng thái: **Trống** hoặc **Đã đặt**. Bấm **Xem lịch {tên}** để xem lịch của phòng đó.
-4. Khi tạo sự kiện, bấm **Đặt phòng, thiết bị** và chọn phòng hoặc thiết bị.
-5. Bấm **Lưu**. Nếu đã có người đặt, ứng dụng báo **Đã có người đặt … trong giờ này**. Hãy chọn giờ hoặc phòng khác.
-6. Sự kiện lặp lại có đặt phòng phải có ngày kết thúc, và không quá 366 ngày.
+1. Khi tạo hoặc sửa sự kiện, mở mục **Đặt phòng · Tổ chức VietCalendar**.
+2. Chọn nhanh phòng họp trong danh sách (hiển thị trạng thái **Trống** hoặc **Đang bận**), hoặc bấm **+ Chọn phòng** để lọc theo tên phòng, tầng và trang bị.
+3. Bấm **Lưu** hoặc **Lưu và gửi lời mời**. Nếu đã có người đặt trong khung giờ đó, ứng dụng hiển thị cảnh báo trùng phòng.
+4. Sự kiện lặp lại có đặt phòng phải có ngày kết thúc, và không quá 366 ngày.
 
 | Trạng thái | Ý nghĩa                                         |
 | ---------- | ----------------------------------------------- |
 | Trống      | Phòng hoặc thiết bị còn rảnh trong giờ đã chọn. |
-| Đã đặt     | Đã có sự kiện khác dùng trong giờ đó.           |
+| Đang bận   | Đã có sự kiện khác dùng trong giờ đó.           |
 
-> Mẹo: bấm **Ẩn danh sách phòng** để gọn màn hình khi không cần đặt phòng.
+> Mẹo: ô **Địa điểm** dùng cho địa chỉ tự do (như quán cà phê hoặc địa chỉ đối tác), còn **Đặt phòng · Tổ chức VietCalendar** dùng để giữ phòng họp nội bộ.
 
 Tiếp theo: [Lịch âm và ngày lễ](/help/lich-am)

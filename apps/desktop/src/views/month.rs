@@ -189,26 +189,50 @@ pub fn show_month_view(
             false
         };
 
-        // Day events (all-day first, then timed) — own + detailed colleague events
-        let mut day_occs: Vec<(&Occurrence, Option<egui::Color32>)> = occurrences
+        // Day events (all-day first, then timed) — own + detailed colleague events + grey busy blocks
+        enum MonthItem<'a> {
+            Event(&'a Occurrence, Option<egui::Color32>),
+            Busy {
+                person_id: &'a str,
+                idx: usize,
+                start_min: u32,
+            },
+        }
+        let mut day_items: Vec<MonthItem<'_>> = occurrences
             .iter()
             .filter(|o| o.intersects_day(day))
-            .map(|o| (o, None))
+            .map(|o| MonthItem::Event(o, None))
             .collect();
-        for ov in overlays
-            .iter()
-            .filter(|ov| ov.person.shown && ov.access == PersonAccess::Details)
-        {
-            let col = person_color(tokens, ov.person.color_index);
-            for o in &ov.events {
-                if o.intersects_day(day) {
-                    day_occs.push((o, Some(col)));
+        let day_start = day.and_hms_opt(0, 0, 0).unwrap();
+        let day_end = (day + chrono::Duration::days(1))
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        for ov in overlays.iter().filter(|ov| ov.person.shown) {
+            if ov.access == PersonAccess::Details {
+                let col = person_color(tokens, ov.person.color_index);
+                for o in &ov.events {
+                    if o.intersects_day(day) {
+                        day_items.push(MonthItem::Event(o, Some(col)));
+                    }
+                }
+            }
+            for (b_idx, &(bs, be)) in ov.busy.iter().enumerate() {
+                if be > day_start && bs < day_end {
+                    let cs = bs.max(day_start);
+                    day_items.push(MonthItem::Busy {
+                        person_id: ov.person.id.as_str(),
+                        idx: b_idx,
+                        start_min: cs.hour() * 60 + cs.minute(),
+                    });
                 }
             }
         }
-        day_occs.sort_by_key(|(o, _)| match &o.when {
-            When::AllDay { .. } => (0, 0),
-            When::Timed { start, .. } => (1, start.hour() * 60 + start.minute()),
+        day_items.sort_by_key(|item| match item {
+            MonthItem::Event(o, _) => match &o.when {
+                When::AllDay { .. } => (0, 0),
+                When::Timed { start, .. } => (1, start.hour() * 60 + start.minute()),
+            },
+            MonthItem::Busy { start_min, .. } => (1, *start_min),
         });
 
         let item_h = 20.0;
@@ -216,75 +240,98 @@ pub fn show_month_view(
         let max_slots = ((cell_rect.height() - 32.0) / (item_h + 2.0))
             .floor()
             .max(1.0) as usize;
-        let has_overflow = day_occs.len() > max_slots;
+        let has_overflow = day_items.len() > max_slots;
         let visible_count = if has_overflow {
             max_slots.saturating_sub(1)
         } else {
-            day_occs.len()
+            day_items.len()
         };
 
+        let busy_bg = egui::Color32::from_rgb(0x64, 0x74, 0x8b);
         let cell_clip = p.with_clip_rect(cell_rect.shrink2(vec2(2.0, 2.0)));
         let mut event_clicked_in_cell = false;
-        for (slot, (occ, override_color)) in day_occs.iter().take(visible_count).enumerate() {
+        for (slot, item) in day_items.iter().take(visible_count).enumerate() {
             let y = start_y + slot as f32 * (item_h + 2.0);
-            let bg = override_color.unwrap_or_else(|| {
-                calendars
-                    .get(occ.calendar_id.as_str())
-                    .map(|cal| tokens.resolve_calendar_color(&cal.color))
-                    .unwrap_or(tokens.cal_jade)
-            });
             let item_rect = Rect::from_min_size(
                 pos2(cell_rect.left() + 4.0, y),
                 vec2((col_w - 10.0).max(12.0), item_h),
             );
-
-            if occ.is_all_day() {
-                cell_clip.rect_filled(item_rect, CornerRadius::same(4), bg);
-                cell_clip.text(
-                    pos2(item_rect.left() + 6.0, item_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &occ.title,
-                    FontId::proportional(11.5),
-                    chip_text_color(bg),
-                );
-            } else {
-                let cy = y + item_h * 0.5;
-                cell_clip.circle_filled(pos2(cell_rect.left() + 10.0, cy), 4.0, bg);
-                let time_str = match &occ.when {
-                    When::Timed { start, .. } => {
-                        format!("{:02}:{:02} ", start.hour(), start.minute())
+            match item {
+                MonthItem::Event(occ, override_color) => {
+                    let bg = override_color.unwrap_or_else(|| {
+                        calendars
+                            .get(occ.calendar_id.as_str())
+                            .map(|cal| tokens.resolve_calendar_color(&cal.color))
+                            .unwrap_or(tokens.cal_jade)
+                    });
+                    if occ.is_all_day() {
+                        cell_clip.rect_filled(item_rect, CornerRadius::same(4), bg);
+                        cell_clip.text(
+                            pos2(item_rect.left() + 6.0, item_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            &occ.title,
+                            FontId::proportional(11.5),
+                            chip_text_color(bg),
+                        );
+                    } else {
+                        let cy = y + item_h * 0.5;
+                        cell_clip.circle_filled(pos2(cell_rect.left() + 10.0, cy), 4.0, bg);
+                        let time_str = match &occ.when {
+                            When::Timed { start, .. } => {
+                                format!("{:02}:{:02} ", start.hour(), start.minute())
+                            }
+                            _ => String::new(),
+                        };
+                        let label = format!("{time_str}{}", occ.title);
+                        cell_clip.text(
+                            pos2(cell_rect.left() + 18.0, cy),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(11.5),
+                            tokens.ink,
+                        );
                     }
-                    _ => String::new(),
-                };
-                let label = format!("{time_str}{}", occ.title);
-                cell_clip.text(
-                    pos2(cell_rect.left() + 18.0, cy),
-                    Align2::LEFT_CENTER,
-                    label,
-                    FontId::proportional(11.5),
-                    tokens.ink,
-                );
-            }
-            let item_resp = ui.interact(
-                item_rect,
-                ui.scope_id().with((
-                    "month_occ",
-                    day,
-                    &occ.calendar_id,
-                    &occ.event_id,
-                    &occ.instance_key,
-                    slot,
-                )),
-                egui::Sense::click(),
-            );
-            if item_resp.clicked() {
-                result.clicked_event = Some(((*occ).clone(), item_rect));
-                event_clicked_in_cell = true;
+                    let item_resp = ui.interact(
+                        item_rect,
+                        ui.scope_id().with((
+                            "month_occ",
+                            day,
+                            &occ.calendar_id,
+                            &occ.event_id,
+                            &occ.instance_key,
+                            slot,
+                        )),
+                        egui::Sense::click(),
+                    );
+                    if item_resp.clicked() {
+                        result.clicked_event = Some(((*occ).clone(), item_rect));
+                        event_clicked_in_cell = true;
+                    }
+                }
+                MonthItem::Busy { person_id, idx, .. } => {
+                    cell_clip.rect_filled(item_rect, CornerRadius::same(4), busy_bg);
+                    cell_clip.text(
+                        pos2(item_rect.left() + 6.0, item_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Bận",
+                        FontId::proportional(11.5),
+                        egui::Color32::WHITE,
+                    );
+                    let resp = ui.interact(
+                        item_rect,
+                        ui.scope_id().with(("month_busy", day, *person_id, *idx)),
+                        egui::Sense::hover(),
+                    );
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Bận"));
+                    if resp.hovered() {
+                        resp.on_hover_text("Bận");
+                    }
+                }
             }
         }
 
         if has_overflow {
-            let hidden = day_occs.len() - visible_count;
+            let hidden = day_items.len() - visible_count;
             let y = start_y + visible_count as f32 * (item_h + 2.0);
             cell_clip.text(
                 pos2(cell_rect.left() + 10.0, y + item_h * 0.5),

@@ -4,13 +4,17 @@
 use crate::cache::{EventRevision, QueuedMutation};
 use crate::data::{Calendar, CalendarGroup, CalendarSource, MutationOutcome, Occurrence};
 use crate::local::{AccountGroup, AccountRequest, DeviceSource, GroupCalendar, ProviderKind};
+use crate::org::{
+    AddPersonOutcome, OrgPerson, OrgProvider, OrgSearchGroup, OrgSearchStatus, OrgSource,
+    SubjectAvailability, is_personal_google_email, is_personal_microsoft_email,
+};
 use crate::people::{FollowedPerson, PersonOverlay};
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 use std::collections::HashMap;
 use vietcal_client::{
     Attendee, AvailabilityInput, Busy, CalendarSubscription, CalendarSubscriptionInput, Contact,
-    ContactInput, Department, Event as ApiEvent, EventInput, Group, ImportResult, Invitation,
-    Range, Resource, Response, Scope, Timed as ApiTimed, TimetableImportInput,
+    ContactInput, Department, Event as ApiEvent, EventInput, Grant, Group, ImportResult,
+    Invitation, Range, Resource, Response, Scope, Timed as ApiTimed, TimetableImportInput,
     TimetableImportResult, User,
 };
 use vietcal_store::AccountId;
@@ -302,6 +306,119 @@ impl CalendarSource for Workspace {
     }
     fn searched_people(&self) -> Option<&[User]> {
         self.feco.as_ref().and_then(|f| f.searched_people())
+    }
+    fn org_search_people(&mut self, query: &str, ctx: &egui::Context) {
+        if let Some(f) = &mut self.feco {
+            f.org_search_people(query, ctx);
+        }
+    }
+    fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        let mut groups = Vec::new();
+        if let Some(f) = &self.feco {
+            groups.extend(f.org_search_groups(query));
+        }
+        for acc in self.device.account_groups() {
+            match acc.kind {
+                ProviderKind::Google => {
+                    let status = if is_personal_google_email(&acc.label) {
+                        OrgSearchStatus::PersonalUnsupported {
+                            account_email: acc.label.clone(),
+                        }
+                    } else if matches!(acc.state, vietcal_store::SyncState::Offline) {
+                        OrgSearchStatus::Offline
+                    } else {
+                        OrgSearchStatus::ConsentRequired
+                    };
+                    groups.push(OrgSearchGroup {
+                        source: OrgSource::google_workspace(acc.key),
+                        label: OrgProvider::GoogleWorkspace.display_label().to_string(),
+                        status,
+                        people: Vec::new(),
+                    });
+                }
+                ProviderKind::Microsoft => {
+                    let status = if is_personal_microsoft_email(&acc.label) {
+                        OrgSearchStatus::PersonalUnsupported {
+                            account_email: acc.label.clone(),
+                        }
+                    } else if matches!(acc.state, vietcal_store::SyncState::Offline) {
+                        OrgSearchStatus::Offline
+                    } else {
+                        OrgSearchStatus::ConsentRequired
+                    };
+                    groups.push(OrgSearchGroup {
+                        source: OrgSource::microsoft_365(acc.key),
+                        label: OrgProvider::Microsoft365.display_label().to_string(),
+                        status,
+                        people: Vec::new(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        if groups.is_empty() {
+            groups.push(OrgSearchGroup {
+                source: OrgSource::vietcalendar("signed-out"),
+                label: OrgProvider::VietCalendar.display_label().to_string(),
+                status: OrgSearchStatus::ConsentRequired,
+                people: Vec::new(),
+            });
+        }
+        groups
+    }
+    fn org_add_person(
+        &mut self,
+        source: &OrgSource,
+        person: &OrgPerson,
+        ctx: &egui::Context,
+    ) -> Option<AddPersonOutcome> {
+        if let Some(f) = &mut self.feco {
+            f.org_add_person(source, person, ctx)
+        } else {
+            None
+        }
+    }
+    fn org_request_consent(&mut self, source: &OrgSource, ctx: &egui::Context) {
+        if let Some(f) = &mut self.feco {
+            f.org_request_consent(source, ctx);
+        }
+    }
+    fn org_free_busy(
+        &mut self,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        subjects: &[String],
+        ctx: &egui::Context,
+    ) {
+        if let Some(f) = &mut self.feco {
+            f.org_free_busy(start, end, subjects, ctx);
+        }
+    }
+    fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
+        self.feco.as_mut().and_then(|f| f.org_take_free_busy())
+    }
+    fn fetch_calendar_grants(&mut self, calendar_id: &str, ctx: &egui::Context) {
+        if let Some(f) = &mut self.feco {
+            f.fetch_calendar_grants(calendar_id, ctx);
+        }
+    }
+    fn get_calendar_grants(&self, calendar_id: &str) -> Option<Result<&[Grant], &str>> {
+        self.feco
+            .as_ref()
+            .and_then(|f| f.get_calendar_grants(calendar_id))
+    }
+    fn update_calendar_grants(
+        &mut self,
+        calendar_id: &str,
+        grants: Vec<Grant>,
+        ctx: &egui::Context,
+    ) {
+        if let Some(f) = &mut self.feco {
+            f.update_calendar_grants(calendar_id, grants, ctx);
+        }
+    }
+    fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
+        self.feco.as_mut().and_then(|f| f.take_grants_feedback())
     }
     fn fetch_attendees(&mut self, event_id: &str, ctx: &egui::Context) {
         if let Some(f) = &mut self.feco {

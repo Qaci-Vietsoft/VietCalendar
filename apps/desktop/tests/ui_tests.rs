@@ -587,7 +587,7 @@ fn tim_nguoi_overlay_details_and_busy() {
     harness.get_by_label("Lê Quang Minh · Kỹ thuật").click();
     harness.run();
     assert_eq!(harness.state().followed_people.len(), 2);
-    assert!(harness.query_by_label("Lê Quang Minh · Bận").is_some());
+    assert!(harness.query_all_by_label("Bận").next().is_some());
 
     // Remove Lê Quang Minh
     harness.get_by_label("Bỏ Lê Quang Minh").click();

@@ -1,14 +1,15 @@
 use crate::data::{Calendar, CalendarSource, format_local_rfc3339};
-use crate::fonts::font_bold;
+use crate::fonts::{font_bold, font_medium};
 use crate::lunar::solar_to_lunar;
+use crate::org::{OrgPerson, SubjectAvailability};
 use crate::people::matches_vi;
 use crate::theme::{ThemeTokens, ds};
-use crate::views::format_dd_mm_yyyy;
+use crate::views::{format_dd_mm_yyyy, weekday_full_vi};
 use crate::widgets::popovers::QuickCreateState;
 use crate::widgets::vs::{
     VsButtonVariant, VsTone, vs_badge, vs_button, vs_dialog_frame, vs_message,
 };
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use egui::{Align2, Color32, CornerRadius, Frame, Key, Margin, RichText, ScrollArea, Stroke, vec2};
 use std::collections::HashMap;
 use vietcal_client::{
@@ -223,6 +224,7 @@ impl RepeatForm {
 #[derive(Debug, Clone)]
 pub struct EventEditorState {
     pub phrase_preview: bool,
+    pub meeting_with_name: Option<String>,
     pub editing_event_id: Option<String>,
     pub instance_key: Option<String>,
     pub had_repeat_originally: bool,
@@ -252,6 +254,8 @@ pub struct EventEditorState {
     pub suggestions: Vec<Range>,
     pub suggestions_loading: bool,
     pub suggestions_error: Option<String>,
+    pub guest_availability: HashMap<String, SubjectAvailability>,
+    pub guest_avail_key: String,
     pub reminders: Vec<Reminder>,
     pub repeat: RepeatForm,
     pub error: Option<String>,
@@ -269,6 +273,7 @@ impl EventEditorState {
         let end_rem = qc.end_min % (24 * 60);
         Self {
             phrase_preview: false,
+            meeting_with_name: None,
             editing_event_id: None,
             instance_key: None,
             had_repeat_originally: false,
@@ -286,17 +291,19 @@ impl EventEditorState {
             location: qc.location.clone(),
             meeting_url: String::new(),
             description: String::new(),
-            guests: Vec::new(),
+            guests: qc.guests.clone(),
             guest_query: String::new(),
             resource_ids: Vec::new(),
             room_picker_open: false,
             room_filter: String::new(),
             room_conflicts: HashMap::new(),
             room_check_key: String::new(),
-            suggestions_open: false,
+            suggestions_open: qc.open_find_time,
             suggestions: Vec::new(),
             suggestions_loading: false,
             suggestions_error: None,
+            guest_availability: HashMap::new(),
+            guest_avail_key: String::new(),
             reminders: vec![Reminder {
                 channel: ReminderChannel::InApp,
                 minutes_before: 10,
@@ -305,6 +312,30 @@ impl EventEditorState {
             error: None,
             focus_requested: false,
         }
+    }
+
+    /// Prefilled meeting draft launched from `Họp với…` on a sidebar search result.
+    pub fn for_meeting_with(
+        person: &OrgPerson,
+        day: NaiveDate,
+        default_calendar_id: String,
+    ) -> Self {
+        let mut qc = QuickCreateState::new(
+            day,
+            10 * 60,
+            10 * 60 + 30,
+            egui::Rect::NOTHING,
+            default_calendar_id,
+        );
+        qc.title = format!("Họp với {}", person.name);
+        qc.guests = vec![Guest {
+            email: person.email.clone(),
+            name: Some(person.name.clone()),
+        }];
+        qc.open_find_time = true;
+        let mut ed = Self::from_quick_create(&qc);
+        ed.meeting_with_name = Some(person.name.clone());
+        ed
     }
 
     pub fn from_phrase(qc: &QuickCreateState, draft: vietcal_core::quick_create::Draft) -> Self {
@@ -378,6 +409,7 @@ impl EventEditorState {
         };
         Self {
             phrase_preview: false,
+            meeting_with_name: None,
             editing_event_id: Some(ev.id.clone()),
             instance_key,
             had_repeat_originally: ev.repeat.is_some(),
@@ -406,6 +438,8 @@ impl EventEditorState {
             suggestions: Vec::new(),
             suggestions_loading: false,
             suggestions_error: None,
+            guest_availability: HashMap::new(),
+            guest_avail_key: String::new(),
             reminders: ev.reminders.clone(),
             repeat: RepeatForm::from_repeat(ev.repeat.as_ref(), s_date),
             error: None,
@@ -496,11 +530,13 @@ pub fn show_event_editor(
 ) -> EventEditorAction {
     let mut action = EventEditorAction::None;
     let window_title = if state.editing_event_id.is_some() {
-        "Chỉnh sửa sự kiện"
+        "Chỉnh sửa sự kiện".to_string()
+    } else if let Some(name) = &state.meeting_with_name {
+        format!("Họp với {name}")
     } else if state.phrase_preview {
-        "Xem trước sự kiện"
+        "Xem trước sự kiện".to_string()
     } else {
-        "Tạo sự kiện mới"
+        "Tạo sự kiện mới".to_string()
     };
 
     egui::Window::new(window_title)
@@ -682,28 +718,28 @@ pub fn show_event_editor(
 
                     ui.add_space(8.0);
 
-                    if source.collaboration_enabled() {
-                        // Guests (directory autocomplete + Vietnamese-name-aware matching)
-                        show_guest_picker(ui, tokens, source, own_email, state);
-
-                        ui.add_space(8.0);
-
-                        // Scheduling assistant ("Tìm giờ chung")
-                        show_slot_suggestions(ctx, ui, tokens, source, state);
-
-                        ui.add_space(8.0);
-
-                        // Rooms / resources with conflict check
-                        show_room_picker(ctx, ui, tokens, source, state);
-                    } else {
+                    // Guests (directory autocomplete + Vietnamese-name-aware matching)
+                    show_guest_picker(ui, tokens, source, own_email, state);
+                    if !source.collaboration_enabled() {
+                        ui.add_space(4.0);
                         ui.label(
                             RichText::new(
-                                "Mời họp, chia sẻ lịch và đặt phòng cần đăng nhập F-Eco.",
+                                "Tài khoản Tổ chức VietCalendar (F-Eco) hỗ trợ gửi lời mời và đặt phòng tổ chức.",
                             )
-                            .size(12.5)
-                            .color(tokens.muted),
+                            .size(11.5)
+                            .color(tokens.muted_fg),
                         );
                     }
+
+                    ui.add_space(8.0);
+
+                    // Scheduling assistant ("Tìm giờ chung" with per-guest comparison)
+                    show_slot_suggestions(ctx, ui, tokens, source, state);
+
+                    ui.add_space(8.0);
+
+                    // Rooms / resources booking — separate from free-text location
+                    show_room_picker(ctx, ui, tokens, source, state);
 
                     ui.add_space(8.0);
 
@@ -922,11 +958,11 @@ pub fn show_event_editor(
 
                     ui.add_space(8.0);
 
-                    // Location
+                    // Location (free-text address/place, separate from room booking)
                     ui.label(RichText::new("Địa điểm").size(12.5).color(tokens.muted));
                     ui.add(
                         egui::TextEdit::singleline(&mut state.location)
-                            .hint_text("Thêm phòng hoặc địa điểm")
+                            .hint_text("Thêm địa điểm (tùy chọn)")
                             .desired_width(480.0),
                     );
 
@@ -959,7 +995,16 @@ pub fn show_event_editor(
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if vs_button(ui, tokens, "Lưu", VsButtonVariant::Primary, 92.0, true).clicked()
+                    let is_invite = state.editing_event_id.is_none()
+                        && (!state.guests.is_empty() || state.meeting_with_name.is_some());
+                    let save_label = if is_invite {
+                        "Lưu và gửi lời mời"
+                    } else {
+                        "Lưu"
+                    };
+                    let save_w = if is_invite { 164.0 } else { 92.0 };
+                    if vs_button(ui, tokens, save_label, VsButtonVariant::Primary, save_w, true)
+                        .clicked()
                     {
                         match state.build_event_input() {
                             Ok(input) => {
@@ -1250,29 +1295,272 @@ fn show_slot_suggestions(
         }
     }
 
+    // Collect multi-source org_free_busy results if available
+    if let Some(map) = source.org_take_free_busy() {
+        for (k, v) in map {
+            state.guest_availability.insert(k.to_lowercase(), v);
+        }
+    }
+
+    // Collect VietCalendar server availability results for guests
+    if let Some(Ok(busy_list)) = source.take_availability("editor_guests") {
+        let people = source.directory_people();
+        for b in busy_list {
+            let email = people
+                .iter()
+                .find(|p| p.id == b.subject_id)
+                .map(|p| p.email.to_lowercase())
+                .unwrap_or_else(|| b.subject_id.to_lowercase());
+            let intervals: Vec<(NaiveDateTime, NaiveDateTime)> = b
+                .intervals
+                .iter()
+                .map(|iv| {
+                    (
+                        parse_rfc3339_or_naive(&iv.start),
+                        parse_rfc3339_or_naive(&iv.end),
+                    )
+                })
+                .collect();
+            state
+                .guest_availability
+                .insert(email, SubjectAvailability::Known(intervals));
+        }
+    }
+
+    let base_date =
+        parse_date_flexible(state.start_date.trim()).unwrap_or_else(|| Local::now().date_naive());
+
     ui.horizontal(|ui| {
-        let label = if state.suggestions_open {
-            "Ẩn gợi ý giờ chung"
-        } else {
-            "Tìm giờ chung"
-        };
-        let btn = egui::Button::new(RichText::new(label).size(12.5).color(tokens.accent))
-            .fill(tokens.accent_soft)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(6));
-        if ui.add(btn).clicked() {
-            state.suggestions_open = !state.suggestions_open;
-            if state.suggestions_open {
+        let heading = format!(
+            "Tìm giờ chung · {}, {:02}/{:02}",
+            weekday_full_vi(base_date.weekday()),
+            base_date.day(),
+            base_date.month()
+        );
+        ui.label(
+            RichText::new(heading)
+                .font(font_bold(13.0))
+                .color(tokens.heading),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = if state.suggestions_open {
+                "Thu gọn"
+            } else {
+                "Mở tìm giờ chung"
+            };
+            let btn = egui::Button::new(RichText::new(label).size(12.0).color(tokens.accent))
+                .fill(tokens.accent_soft)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(6));
+            if ui.add(btn).clicked() {
+                state.suggestions_open = !state.suggestions_open;
+                if state.suggestions_open {
+                    state.guest_avail_key.clear();
+                    trigger_suggestions(ctx, source, state);
+                }
+            }
+            if state.suggestions_open && ui.button("Làm mới").clicked() {
+                state.guest_avail_key.clear();
                 trigger_suggestions(ctx, source, state);
             }
-        }
-        if state.suggestions_open && ui.button("Làm mới gợi ý").clicked() {
-            trigger_suggestions(ctx, source, state);
-        }
+        });
     });
 
     if !state.suggestions_open {
         return;
+    }
+
+    // Auto-fetch per-guest availability whenever date or guest list changes
+    let guest_emails: Vec<String> = state
+        .guests
+        .iter()
+        .map(|g| g.email.to_lowercase())
+        .collect();
+    let avail_key = format!("{}|{}", state.start_date, guest_emails.join(","));
+    if !guest_emails.is_empty() && state.guest_avail_key != avail_key {
+        state.guest_avail_key = avail_key;
+        let day_start = base_date.and_hms_opt(0, 0, 0).unwrap();
+        let day_end = (base_date + Duration::days(1))
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        source.org_free_busy(day_start, day_end, &guest_emails, ctx);
+
+        let people = source.directory_people();
+        let user_ids: Vec<String> = state
+            .guests
+            .iter()
+            .filter_map(|g| {
+                people
+                    .iter()
+                    .find(|p| p.email.eq_ignore_ascii_case(&g.email))
+                    .map(|p| p.id.clone())
+            })
+            .collect();
+        if !user_ids.is_empty() {
+            source.check_availability(
+                AvailabilityInput {
+                    user_ids,
+                    resource_ids: Vec::new(),
+                    range: Range {
+                        start: format_local_rfc3339(day_start),
+                        end: format_local_rfc3339(day_end),
+                    },
+                    duration_minutes: 1,
+                },
+                "editor_guests".to_string(),
+                ctx,
+            );
+        }
+        if !state.suggestions_loading && state.suggestions.is_empty() {
+            trigger_suggestions(ctx, source, state);
+        }
+    }
+
+    ui.add_space(4.0);
+    // Timeline ruler bar matching docs/mockups/org/meeting.png
+    let (bar_rect, _) = ui.allocate_exact_size(vec2(480.0, 28.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(bar_rect, CornerRadius::same(6), tokens.info_bg);
+    ui.painter().rect_filled(
+        egui::Rect::from_min_max(
+            bar_rect.min,
+            egui::pos2(bar_rect.left() + 4.0, bar_rect.bottom()),
+        ),
+        CornerRadius::same(3),
+        tokens.cta,
+    );
+    ui.painter().text(
+        egui::pos2(bar_rect.left() + 14.0, bar_rect.center().y),
+        Align2::LEFT_CENTER,
+        "Giờ Việt Nam",
+        font_medium(12.0),
+        tokens.info_fg,
+    );
+    for (idx, hour) in ["09:00", "10:00", "11:00", "14:00", "15:00"]
+        .iter()
+        .enumerate()
+    {
+        ui.painter().text(
+            egui::pos2(
+                bar_rect.left() + 140.0 + idx as f32 * 64.0,
+                bar_rect.center().y,
+            ),
+            Align2::LEFT_CENTER,
+            *hour,
+            font_medium(11.5),
+            tokens.info_fg,
+        );
+    }
+
+    // Per-guest availability comparison rows
+    if state.guests.is_empty() {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Thêm khách mời để so sánh lịch bận/rảnh.")
+                .size(12.0)
+                .color(tokens.muted_fg),
+        );
+    } else {
+        ui.add_space(4.0);
+        let overlays = source.get_overlays();
+        for g in &state.guests {
+            let display = g.name.as_deref().unwrap_or(&g.email);
+            let email_key = g.email.to_lowercase();
+            // Resolve availability: prefer explicit org_free_busy / server check, fallback to active overlays
+            let avail = state
+                .guest_availability
+                .get(&email_key)
+                .cloned()
+                .or_else(|| {
+                    overlays
+                        .iter()
+                        .find(|ov| ov.person.email.eq_ignore_ascii_case(&g.email))
+                        .map(|ov| match ov.access {
+                            crate::people::PersonAccess::None => SubjectAvailability::Denied,
+                            crate::people::PersonAccess::Busy
+                            | crate::people::PersonAccess::Details => {
+                                let mut ivs: Vec<(NaiveDateTime, NaiveDateTime)> = ov
+                                    .busy
+                                    .iter()
+                                    .copied()
+                                    .filter(|(s, _)| s.date() == base_date)
+                                    .collect();
+                                for ev in &ov.events {
+                                    if let crate::data::When::Timed { start, end } = ev.when
+                                        && start.date() == base_date
+                                    {
+                                        ivs.push((start, end));
+                                    }
+                                }
+                                ivs.sort_by_key(|(s, _)| *s);
+                                SubjectAvailability::Known(ivs)
+                            }
+                        })
+                });
+
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    vec2(128.0, 24.0),
+                    egui::Label::new(
+                        RichText::new(display)
+                            .font(font_medium(12.5))
+                            .color(tokens.heading),
+                    )
+                    .truncate(),
+                );
+                match avail {
+                    Some(SubjectAvailability::Known(intervals)) if intervals.is_empty() => {
+                        vs_badge(ui, tokens, "Trống cả ngày", VsTone::Ok);
+                    }
+                    Some(SubjectAvailability::Known(intervals)) => {
+                        ui.horizontal_wrapped(|ui| {
+                            for (s, e) in intervals.iter().take(4) {
+                                let label = format!(
+                                    "{:02}:{:02}–{:02}:{:02} · Bận",
+                                    s.hour(),
+                                    s.minute(),
+                                    e.hour(),
+                                    e.minute()
+                                );
+                                Frame::new()
+                                    .fill(tokens.muted_bg)
+                                    .stroke(Stroke::new(1.0, tokens.border))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::symmetric(8, 3))
+                                    .show(ui, |ui| {
+                                        ui.label(
+                                            RichText::new(label)
+                                                .font(font_bold(11.5))
+                                                .color(tokens.heading),
+                                        );
+                                    });
+                            }
+                        });
+                    }
+                    Some(SubjectAvailability::Denied) => {
+                        vs_badge(ui, tokens, "Không xem được lịch", VsTone::Warn);
+                    }
+                    Some(SubjectAvailability::Unavailable(reason)) => {
+                        let resp = ui.label(
+                            RichText::new("Không rõ lịch")
+                                .font(font_medium(12.0))
+                                .color(tokens.muted_fg),
+                        );
+                        if !reason.is_empty() {
+                            resp.on_hover_text(reason);
+                        }
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new("Không rõ lịch")
+                                .font(font_medium(12.0))
+                                .color(tokens.muted_fg),
+                        );
+                    }
+                }
+            });
+            ui.add_space(2.0);
+        }
     }
 
     if state.suggestions_loading {
@@ -1283,13 +1571,13 @@ fn show_slot_suggestions(
         );
     } else if let Some(err) = &state.suggestions_error {
         ui.label(RichText::new(err).size(12.0).color(tokens.now));
-    } else if state.suggestions.is_empty() {
+    } else if !state.suggestions.is_empty() {
+        ui.add_space(4.0);
         ui.label(
-            RichText::new("Không tìm thấy khung giờ trống phù hợp.")
-                .size(12.0)
-                .color(tokens.muted),
+            RichText::new("Gợi ý giờ trống chung:")
+                .size(11.5)
+                .color(tokens.muted_fg),
         );
-    } else {
         ui.horizontal_wrapped(|ui| {
             for slot in state.suggestions.iter().take(6) {
                 let s_dt = parse_rfc3339_or_naive(&slot.start);
@@ -1371,7 +1659,30 @@ fn show_room_picker(
     state: &mut EventEditorState,
 ) {
     let resources: Vec<Resource> = source.resources().to_vec();
+    if !source.collaboration_enabled() {
+        ui.label(
+            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+                .font(font_bold(12.5))
+                .color(tokens.heading),
+        );
+        ui.label(
+            RichText::new("Đăng nhập tài khoản Tổ chức VietCalendar để đặt phòng họp.")
+                .size(12.0)
+                .color(tokens.muted_fg),
+        );
+        return;
+    }
     if resources.is_empty() {
+        ui.label(
+            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+                .font(font_bold(12.5))
+                .color(tokens.heading),
+        );
+        ui.label(
+            RichText::new("Tổ chức chưa có phòng họp nào được cấu hình.")
+                .size(12.0)
+                .color(tokens.muted_fg),
+        );
         return;
     }
 
@@ -1410,7 +1721,9 @@ fn show_room_picker(
         }
     }
 
-    let wanted = state.room_picker_open || !state.resource_ids.is_empty();
+    let wanted = state.room_picker_open
+        || !state.resource_ids.is_empty()
+        || state.meeting_with_name.is_some();
     let check_key = format!(
         "{}|{}|{}|{}|{}|{}",
         state.all_day, state.start_date, state.start_time, state.end_date, state.end_time, wanted
@@ -1437,9 +1750,9 @@ fn show_room_picker(
 
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Phòng & thiết bị")
-                .size(12.5)
-                .color(tokens.muted),
+            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+                .font(font_bold(12.5))
+                .color(tokens.heading),
         );
         let toggle_label = if state.room_picker_open {
             "Ẩn danh sách phòng"
@@ -1456,6 +1769,59 @@ fn show_room_picker(
         {
             state.room_picker_open = !state.room_picker_open;
         }
+    });
+
+    // Quick room dropdown matching docs/mockups/org/meeting.png ("Sen · Trống")
+    let selected_room_text = if let Some(first_id) = state.resource_ids.first() {
+        resources
+            .iter()
+            .find(|r| r.id == *first_id)
+            .map(|r| {
+                let status = if state.room_conflicts.contains_key(&r.id) {
+                    "Đang bận"
+                } else {
+                    "Trống"
+                };
+                format!("{} · {}", r.name, status)
+            })
+            .unwrap_or_else(|| "Chọn phòng họp…".to_string())
+    } else {
+        "Không đặt phòng".to_string()
+    };
+    let room_cb = egui::ComboBox::from_id_salt("ed_room_quick_combo")
+        .selected_text(selected_room_text)
+        .width(480.0)
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(state.resource_ids.is_empty(), "Không đặt phòng")
+                .clicked()
+            {
+                state.resource_ids.clear();
+            }
+            for res in &resources {
+                let conflict = state.room_conflicts.contains_key(&res.id);
+                let label = format!(
+                    "{} · {} ({} chỗ)",
+                    res.name,
+                    if conflict { "Đang bận" } else { "Trống" },
+                    res.capacity
+                );
+                let selected = state.resource_ids.contains(&res.id);
+                if ui.selectable_label(selected, label).clicked() {
+                    if selected {
+                        state.resource_ids.retain(|id| id != &res.id);
+                    } else {
+                        state.resource_ids.push(res.id.clone());
+                    }
+                }
+            }
+        });
+    room_cb.response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::ComboBox,
+            true,
+            "Đặt phòng · Tổ chức VietCalendar",
+        )
     });
 
     if !state.resource_ids.is_empty() {
