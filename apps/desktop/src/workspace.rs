@@ -4,10 +4,7 @@
 use crate::cache::{EventRevision, QueuedMutation};
 use crate::data::{Calendar, CalendarGroup, CalendarSource, MutationOutcome, Occurrence};
 use crate::local::{AccountGroup, AccountRequest, DeviceSource, GroupCalendar, ProviderKind};
-use crate::org::{
-    AddPersonOutcome, OrgPerson, OrgProvider, OrgSearchGroup, OrgSearchStatus, OrgSource,
-    SubjectAvailability, is_personal_google_email, is_personal_microsoft_email,
-};
+use crate::org::{AddPersonOutcome, OrgPerson, OrgSearchGroup, OrgSource, SubjectAvailability};
 use crate::people::{FollowedPerson, PersonOverlay};
 use chrono::{NaiveDate, NaiveDateTime};
 use std::collections::HashMap;
@@ -308,61 +305,19 @@ impl CalendarSource for Workspace {
         self.feco.as_ref().and_then(|f| f.searched_people())
     }
     fn org_search_people(&mut self, query: &str, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.org_search_people(query, ctx);
-        }
+        self.device.org_search_people(query, ctx);
     }
     fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
-        let mut groups = Vec::new();
-        if let Some(f) = &self.feco {
-            groups.extend(f.org_search_groups(query));
-        }
-        for acc in self.device.account_groups() {
-            match acc.kind {
-                ProviderKind::Google => {
-                    let status = if is_personal_google_email(&acc.label) {
-                        OrgSearchStatus::PersonalUnsupported {
-                            account_email: acc.label.clone(),
-                        }
-                    } else if matches!(acc.state, vietcal_store::SyncState::Offline) {
-                        OrgSearchStatus::Offline
-                    } else {
-                        OrgSearchStatus::ConsentRequired
-                    };
-                    groups.push(OrgSearchGroup {
-                        source: OrgSource::google_workspace(acc.key),
-                        label: OrgProvider::GoogleWorkspace.display_label().to_string(),
-                        status,
-                        people: Vec::new(),
-                    });
-                }
-                ProviderKind::Microsoft => {
-                    let status = if is_personal_microsoft_email(&acc.label) {
-                        OrgSearchStatus::PersonalUnsupported {
-                            account_email: acc.label.clone(),
-                        }
-                    } else if matches!(acc.state, vietcal_store::SyncState::Offline) {
-                        OrgSearchStatus::Offline
-                    } else {
-                        OrgSearchStatus::ConsentRequired
-                    };
-                    groups.push(OrgSearchGroup {
-                        source: OrgSource::microsoft_365(acc.key),
-                        label: OrgProvider::Microsoft365.display_label().to_string(),
-                        status,
-                        people: Vec::new(),
-                    });
-                }
-                _ => {}
-            }
-        }
-        if groups.is_empty() {
-            groups.push(OrgSearchGroup {
+        let groups = self.device.org_search_groups(query);
+        if groups.is_empty() && self.feco.is_none() {
+            return vec![OrgSearchGroup {
                 source: OrgSource::vietcalendar("signed-out"),
-                label: OrgProvider::VietCalendar.display_label().to_string(),
-                status: OrgSearchStatus::ConsentRequired,
+                label: crate::org::OrgProvider::VietCalendar
+                    .display_label()
+                    .to_string(),
+                status: crate::org::OrgSearchStatus::ConsentRequired,
                 people: Vec::new(),
-            });
+            }];
         }
         groups
     }
@@ -372,16 +327,27 @@ impl CalendarSource for Workspace {
         person: &OrgPerson,
         ctx: &egui::Context,
     ) -> Option<AddPersonOutcome> {
-        if let Some(f) = &mut self.feco {
-            f.org_add_person(source, person, ctx)
-        } else {
-            None
-        }
+        self.device.org_add_person(source, person, ctx)
+    }
+    fn take_org_add_result(&mut self) -> Option<AddPersonOutcome> {
+        self.device.take_org_add_result()
+    }
+    fn set_org_session(
+        &mut self,
+        server: &str,
+        user_id: &str,
+        client: Option<vietcal_client::Client>,
+    ) {
+        self.device.set_org_session(server, user_id, client);
+    }
+    fn org_follows(&self) -> Option<Vec<FollowedPerson>> {
+        self.device.org_follows()
+    }
+    fn set_org_follow_visible(&mut self, follow_id: &str, visible: bool) {
+        self.device.set_org_follow_visible(follow_id, visible);
     }
     fn org_request_consent(&mut self, source: &OrgSource, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.org_request_consent(source, ctx);
-        }
+        self.device.org_request_consent(source, ctx);
     }
     fn org_free_busy(
         &mut self,
@@ -390,12 +356,10 @@ impl CalendarSource for Workspace {
         subjects: &[String],
         ctx: &egui::Context,
     ) {
-        if let Some(f) = &mut self.feco {
-            f.org_free_busy(start, end, subjects, ctx);
-        }
+        self.device.org_free_busy(start, end, subjects, ctx);
     }
     fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
-        self.feco.as_mut().and_then(|f| f.org_take_free_busy())
+        self.device.org_take_free_busy()
     }
     fn fetch_calendar_grants(&mut self, calendar_id: &str, ctx: &egui::Context) {
         if let Some(f) = &mut self.feco {
@@ -463,12 +427,11 @@ impl CalendarSource for Workspace {
         with_busy: bool,
         ctx: &egui::Context,
     ) {
-        if let Some(f) = &mut self.feco {
-            f.fetch_overlays(people, start, end, with_busy, ctx);
-        }
+        self.device
+            .fetch_overlays(people, start, end, with_busy, ctx);
     }
     fn get_overlays(&self) -> &[PersonOverlay] {
-        self.feco.as_ref().map_or(&[], |f| f.get_overlays())
+        self.device.get_overlays()
     }
     fn check_availability(&mut self, input: AvailabilityInput, tag: String, ctx: &egui::Context) {
         if let Some(f) = &mut self.feco {

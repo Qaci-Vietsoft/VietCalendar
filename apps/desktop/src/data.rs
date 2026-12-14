@@ -479,6 +479,20 @@ pub trait CalendarSource {
     ) -> Option<AddPersonOutcome> {
         None
     }
+    fn take_org_add_result(&mut self) -> Option<AddPersonOutcome> {
+        None
+    }
+    fn set_org_session(
+        &mut self,
+        _server: &str,
+        _user_id: &str,
+        _client: Option<vietcal_client::Client>,
+    ) {
+    }
+    fn org_follows(&self) -> Option<Vec<FollowedPerson>> {
+        None
+    }
+    fn set_org_follow_visible(&mut self, _follow_id: &str, _visible: bool) {}
     fn org_request_consent(&mut self, _source: &OrgSource, _ctx: &egui::Context) {}
     fn org_free_busy(
         &mut self,

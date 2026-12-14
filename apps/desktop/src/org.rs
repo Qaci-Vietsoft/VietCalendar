@@ -5,6 +5,8 @@
 //! and the real `vietcal-store` facade once landed.
 
 use chrono::NaiveDateTime;
+use std::str::FromStr;
+use vietcal_store::{AccountId, GroupStatus, OrgSource as StoreOrgSource};
 
 /// Provider backing a colleague directory source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,13 +31,29 @@ impl OrgProvider {
 pub struct OrgSource {
     pub provider: OrgProvider,
     pub account_key: String,
+    pub server_url: Option<String>,
+    pub user_id: Option<String>,
 }
 
 impl OrgSource {
     pub fn vietcalendar(user_id: impl Into<String>) -> Self {
+        let uid = user_id.into();
         Self {
             provider: OrgProvider::VietCalendar,
-            account_key: format!("vietcalendar:{}", user_id.into()),
+            account_key: format!("vietcalendar:{uid}"),
+            server_url: None,
+            user_id: Some(uid),
+        }
+    }
+
+    pub fn vietcalendar_session(server: impl Into<String>, user_id: impl Into<String>) -> Self {
+        let server = server.into();
+        let uid = user_id.into();
+        Self {
+            provider: OrgProvider::VietCalendar,
+            account_key: format!("vietcalendar:{server}:{uid}"),
+            server_url: Some(server),
+            user_id: Some(uid),
         }
     }
 
@@ -43,6 +61,8 @@ impl OrgSource {
         Self {
             provider: OrgProvider::GoogleWorkspace,
             account_key: account_key.into(),
+            server_url: None,
+            user_id: None,
         }
     }
 
@@ -50,7 +70,68 @@ impl OrgSource {
         Self {
             provider: OrgProvider::Microsoft365,
             account_key: account_key.into(),
+            server_url: None,
+            user_id: None,
         }
+    }
+
+    pub fn from_store(source: &StoreOrgSource) -> Self {
+        match source {
+            StoreOrgSource::VietCalendar { server, user_id } => {
+                Self::vietcalendar_session(server.clone(), user_id.clone())
+            }
+            StoreOrgSource::Google(id) => Self::google_workspace(id.to_string()),
+            StoreOrgSource::Microsoft(id) => Self::microsoft_365(id.to_string()),
+        }
+    }
+
+    pub fn to_store(&self) -> Option<StoreOrgSource> {
+        match self.provider {
+            OrgProvider::VietCalendar => Some(StoreOrgSource::VietCalendar {
+                server: self.server_url.clone()?,
+                user_id: self.user_id.clone()?,
+            }),
+            OrgProvider::GoogleWorkspace => AccountId::from_str(&self.account_key)
+                .ok()
+                .map(StoreOrgSource::Google),
+            OrgProvider::Microsoft365 => AccountId::from_str(&self.account_key)
+                .ok()
+                .map(StoreOrgSource::Microsoft),
+        }
+    }
+}
+
+/// Convert a `vietcal_store::PeopleGroup` into the UI `OrgSearchGroup`.
+pub fn group_from_store(group: vietcal_store::PeopleGroup) -> OrgSearchGroup {
+    let explanation = group.status.explanation(&group.source).map(str::to_string);
+    let source = OrgSource::from_store(&group.source);
+    let status = match group.status {
+        GroupStatus::Ready => OrgSearchStatus::Ready,
+        GroupStatus::ConsentRequired => OrgSearchStatus::ConsentRequired,
+        GroupStatus::PersonalUnsupported => OrgSearchStatus::PersonalUnsupported {
+            account_email: group.label.clone(),
+        },
+        GroupStatus::AdminRestricted => OrgSearchStatus::AdminRestricted,
+        GroupStatus::Offline => OrgSearchStatus::Offline,
+        GroupStatus::Failed => OrgSearchStatus::Failed(
+            explanation.unwrap_or_else(|| "Chưa tải được danh bạ. Hãy thử lại.".to_string()),
+        ),
+    };
+    let people = group
+        .people
+        .into_iter()
+        .map(|p| OrgPerson {
+            opaque_id: p.opaque_id,
+            name: p.name,
+            email: p.email,
+            department: None,
+        })
+        .collect();
+    OrgSearchGroup {
+        source,
+        label: group.label,
+        status,
+        people,
     }
 }
 
@@ -93,6 +174,8 @@ pub enum OrgFollowMode {
 /// Outcome of an explicit `Thêm` action on a search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddPersonOutcome {
+    /// Async store request started; wait for `take_org_add_result`.
+    Pending,
     Added {
         id: String,
         source: OrgSource,
