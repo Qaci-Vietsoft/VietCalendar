@@ -186,7 +186,7 @@ impl AccountRequest {
 }
 
 enum Msg {
-    Accounts(Vec<(AccountView, Vec<vietcal_store::CalendarView>)>),
+    Accounts(Vec<(AccountView, Vec<vietcal_store::CalendarView>)>, bool),
     Occurrences {
         range: (NaiveDate, NaiveDate),
         items: Vec<(vietcal_client::Occurrence, EventSync)>,
@@ -196,7 +196,7 @@ enum Msg {
     Gone(String),
     Mutated(Box<MutationOutcome>),
     Failed(String),
-    Connected(Result<Option<AccountId>, String>),
+    Connected(Result<AccountId, String>),
     Removed(Result<(), String>),
     Imported(Result<ImportResult, String>),
     Timetable(Result<TimetableImportResult, String>),
@@ -216,6 +216,7 @@ pub struct DeviceSource {
     occurrences: Vec<Occurrence>,
     loaded_range: Option<(NaiveDate, NaiveDate)>,
     requested_range: Option<(NaiveDate, NaiveDate)>,
+    focused: bool,
     events_cache: HashMap<String, ApiEvent>,
     fetched: VecDeque<ApiEvent>,
     mutations: VecDeque<MutationOutcome>,
@@ -263,6 +264,7 @@ impl DeviceSource {
             occurrences: Vec::new(),
             loaded_range: None,
             requested_range: None,
+            focused: ctx.input(|input| input.focused),
             events_cache: HashMap::new(),
             fetched: VecDeque::new(),
             mutations: VecDeque::new(),
@@ -308,28 +310,47 @@ impl DeviceSource {
         let store = self.store.clone();
         let ctx = self.ctx.clone();
         self.rt.spawn(async move {
-            while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
-                changes.recv().await
-            {
+            loop {
+                let first = match changes.recv().await {
+                    Ok(change) => Some(change),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                };
                 // Coalesce bursts, then requery (UI requeries after missed notifications).
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                while let Ok(change) = changes.try_recv() {
-                    if let StoreChange::Connect(_, result) = change {
-                        let _ = tx.send(Msg::Connected(match result {
-                            Ok(ConnectStep::Connected(id)) => Ok(Some(id)),
-                            Ok(ConnectStep::NeedsCalendarChoice(id)) => Ok(Some(id)),
-                            Ok(ConnectStep::BrowserOpened(_)) => Ok(None),
-                            Err(err) => Err(store_error_text(err)),
-                        }));
+                let mut reload_events = first.is_none();
+                let mut connect_results = Vec::new();
+                let mut next = first.map(Ok).unwrap_or_else(|| changes.try_recv());
+                loop {
+                    match next {
+                        Ok(StoreChange::Connect(_, result)) => match result {
+                            Ok(
+                                ConnectStep::Connected(id) | ConnectStep::NeedsCalendarChoice(id),
+                            ) => {
+                                connect_results.push(Ok(id));
+                            }
+                            Ok(ConnectStep::BrowserOpened(_)) => {}
+                            Err(err) => connect_results.push(Err(store_error_text(err))),
+                        },
+                        Ok(StoreChange::Calendar(_) | StoreChange::Account(_))
+                        | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                            reload_events = true;
+                        }
+                        Ok(StoreChange::Sync(_)) => {}
+                        Err(_) => break,
                     }
+                    next = changes.try_recv();
                 }
                 match load_accounts(&store).await {
                     Ok(items) => {
-                        let _ = tx.send(Msg::Accounts(items));
+                        let _ = tx.send(Msg::Accounts(items, reload_events));
                     }
                     Err(err) => {
                         let _ = tx.send(Msg::Failed(store_error_text(err)));
                     }
+                }
+                for result in connect_results {
+                    let _ = tx.send(Msg::Connected(result));
                 }
                 ctx.request_repaint();
             }
@@ -414,6 +435,7 @@ impl DeviceSource {
             start: local_midnight_rfc3339(start),
             end: local_midnight_rfc3339(end.succ_opt().unwrap_or(end)),
         };
+        store.set_visible_range(range.clone());
         self.rt.spawn(async move {
             let mut items = Vec::new();
             for id in ids {
@@ -513,19 +535,30 @@ impl CalendarSource for DeviceSource {
     }
 
     fn poll(&mut self) -> bool {
+        let focused = self.ctx.input(|input| input.focused);
+        if focused && !self.focused {
+            let store = self.store.clone();
+            self.rt.spawn(async move {
+                let _ = store.reconnect().await;
+            });
+        }
+        self.focused = focused;
         let mut calendars_changed = false;
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Accounts(items) => {
+                Msg::Accounts(items, reload_events) => {
                     self.apply_accounts(items);
-                    self.loaded_range = None;
-                    self.requested_range = None;
+                    if reload_events {
+                        self.loaded_range = None;
+                        self.requested_range = None;
+                    }
                     calendars_changed = true;
                 }
                 Msg::Occurrences { range, items } => {
-                    if self.requested_range == Some(range) {
-                        self.loaded_range = Some(range);
+                    if self.requested_range != Some(range) {
+                        continue;
                     }
+                    self.loaded_range = Some(range);
                     self.unsynced_events.clear();
                     for (item, sync) in &items {
                         if let Some(id) = parse_calendar(&item.calendar_id) {
@@ -572,7 +605,7 @@ impl CalendarSource for DeviceSource {
                 }
                 Msg::Failed(err) => self.error = Some(err),
                 Msg::Connected(res) => {
-                    self.connect_result = Some(res.map(|id| self.pending_choice = id));
+                    self.connect_result = Some(res.map(|id| self.pending_choice = Some(id)));
                     calendars_changed = true;
                 }
                 Msg::Removed(res) => {
@@ -617,14 +650,16 @@ impl CalendarSource for DeviceSource {
 
     fn connect_account(&mut self, request: AccountRequest) {
         let store = self.store.clone();
-        self.spawn(async move {
-            Msg::Connected(match store.begin_connect(request.into_store()).await {
-                Ok(ConnectStep::Connected(id) | ConnectStep::NeedsCalendarChoice(id)) => {
-                    Ok(Some(id))
-                }
-                Ok(ConnectStep::BrowserOpened(_)) => Ok(None),
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = match store.begin_connect(request.into_store()).await {
+                Ok(ConnectStep::Connected(id) | ConnectStep::NeedsCalendarChoice(id)) => Ok(id),
+                Ok(ConnectStep::BrowserOpened(_)) => return,
                 Err(err) => Err(store_error_text(err)),
-            })
+            };
+            let _ = tx.send(Msg::Connected(result));
+            ctx.request_repaint();
         });
     }
 
@@ -636,7 +671,7 @@ impl CalendarSource for DeviceSource {
         let store = self.store.clone();
         self.refreshing += 1;
         self.spawn(async move {
-            let _ = store.refresh(account).await;
+            let _ = store.sync_now(account).await;
             Msg::Refreshed
         });
     }

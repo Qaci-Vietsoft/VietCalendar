@@ -85,10 +85,11 @@ impl Session {
         http: &reqwest::Client,
         locator: &str,
         cursor: Option<&str>,
+        range: Option<&Range>,
     ) -> Result<Subscription, StoreError> {
         match self.provider {
             Provider::Google => self.google_pull(http, locator, cursor).await,
-            _ => self.graph_pull(http, locator, cursor).await,
+            _ => self.graph_pull(http, locator, cursor, range).await,
         }
     }
 

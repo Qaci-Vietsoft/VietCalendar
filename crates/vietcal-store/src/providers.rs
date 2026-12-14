@@ -367,7 +367,10 @@ impl Store {
         let mut progress = lock.lock().await;
         let mut db = self.db()?;
         let tx = db.transaction()?;
-        let ready = matches!(&prepared, PreparedLink::Feed(_, _));
+        let ready = match &prepared {
+            PreparedLink::Feed(_, _) => true,
+            PreparedLink::Calendars(calendars) => calendars.len() == 1,
+        };
         tx.execute("INSERT INTO account(id,provider,label,identity,ready) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET label=excluded.label",
             params![account.to_string(),provider.key(),label,identity,ready])?;
         let refreshed = match prepared {
@@ -486,12 +489,13 @@ impl Adapter {
         http: &reqwest::Client,
         locator: &str,
         cursor: Option<&str>,
+        range: Option<&Range>,
     ) -> Result<Subscription, StoreError> {
         match self {
             #[cfg(target_os = "macos")]
             Self::EventKit => eventkit::pull(locator).await,
             Self::Feed(url) => feed(http, url.clone()).await,
-            Self::Cloud(session) => session.pull(http, locator, cursor).await,
+            Self::Cloud(session) => session.pull(http, locator, cursor, range).await,
             Self::CalDav(session) => session.pull(http, locator, cursor).await,
         }
     }

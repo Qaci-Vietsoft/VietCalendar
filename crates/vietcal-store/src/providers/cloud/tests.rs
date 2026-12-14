@@ -9,10 +9,12 @@ use tokio::{
 pub(crate) async fn mock(replies: Vec<(&'static str, String)>) -> (Url, JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let url_for_task = url.clone();
     let task = tokio::spawn(async move {
         tokio::time::timeout(Duration::from_secs(8), async {
             let mut recorded = vec![];
             for (status, body) in replies {
+                let body = body.replace("{mock_base}", url_for_task.as_str());
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut buf = vec![];
                 let mut chunk = [0; 4096];
@@ -131,7 +133,10 @@ async fn edit_and_delete_pulled_event(
         .unwrap()
         .id;
     let adapter = Adapter::Cloud(session);
-    let mut pulled = adapter.pull(&store.0.http, &locator, None).await.unwrap();
+    let mut pulled = adapter
+        .pull(&store.0.http, &locator, None, None)
+        .await
+        .unwrap();
     sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
     let id = &store.occurrences(calendar, range()).await.unwrap()[0]
         .0
@@ -312,7 +317,7 @@ async fn conflict_failure_survives_reopen_and_pull_then_retries() {
         Err(StoreError::StaleRevision)
     );
     let mut snapshot = adapter
-        .pull(&store.0.http, "test@example.com", None)
+        .pull(&store.0.http, "test@example.com", None, None)
         .await
         .unwrap();
     sync::apply_pull(&store.db().unwrap(), calendar, &mut snapshot).unwrap();
@@ -372,7 +377,10 @@ async fn google_discovery_and_expired_sync_token() {
     let calendars = session.discover(&http).await.unwrap();
     assert!(calendars[0].writable);
     assert!(!calendars[1].writable);
-    let pulled = session.pull(&http, "owner", Some("expired")).await.unwrap();
+    let pulled = session
+        .pull(&http, "owner", Some("expired"), None)
+        .await
+        .unwrap();
     assert!(pulled.full);
     assert_eq!(pulled.cursor.as_deref(), Some("now"));
     assert_eq!(pulled.changes.len(), 1);
@@ -383,7 +391,7 @@ async fn google_discovery_and_expired_sync_token() {
 }
 
 #[tokio::test]
-async fn graph_transaction_id_and_stored_delta_link() {
+async fn graph_transaction_id_on_create() {
     let (base, requests) = mock(vec![
         ("200 OK", json!({"value":[{"id":"primary","name":"Calendar","canEdit":true,"isDefaultCalendar":true}]}).to_string()),
         ("201 Created", json!({"id":"created","changeKey":"version"}).to_string()),
@@ -417,45 +425,97 @@ async fn graph_transaction_id_and_stored_delta_link() {
     let requests = requests.await.unwrap();
     assert!(requests[1].starts_with("POST /me/calendars/primary/events "));
     assert!(requests[1].contains(&format!("\"transactionId\":\"{operation}\"")));
+}
 
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-    let cursor = base.join("me/calendarView/delta?$deltatoken=old").unwrap();
-    let next = base.join("me/calendarView/delta?$deltatoken=new").unwrap();
-    let expected = next.to_string();
-    let server = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut bytes = vec![0; 1024];
-        let size = stream.read(&mut bytes).await.unwrap();
-        assert!(
-            std::str::from_utf8(&bytes[..size])
-                .unwrap()
-                .contains("$deltatoken=old")
-        );
-        let body = json!({"value":[],"@odata.deltaLink":next.as_str()}).to_string();
-        stream
-            .write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-    });
+#[tokio::test]
+async fn graph_primary_calendar_loads_events_when_bootstrap_delta_is_rejected() {
+    let item = graph_item();
+    let (base, requests) = mock(vec![
+        ("200 OK", json!({"value":[{"id":"primary","name":"Calendar","canEdit":true,"isDefaultCalendar":true}]}).to_string()),
+        ("400 Bad Request", json!({"error":{"code":"ErrorInvalidRequest"}}).to_string()),
+        ("200 OK", json!({"value":[item]}).to_string()),
+    ]).await;
     let session = Session {
         base,
         token: "fake".into(),
         provider: Provider::Microsoft,
     };
-    let response = session
-        .pull(&http, "default:primary", Some(cursor.as_str()))
+    let http = reqwest::Client::new();
+    let calendars = session.discover(&http).await.unwrap();
+    let pulled = session
+        .pull(&http, &calendars[0].locator, None, Some(&range()))
         .await
         .unwrap();
-    assert!(!response.full);
-    assert_eq!(response.cursor.as_deref(), Some(expected.as_str()));
-    server.await.unwrap();
+    assert!(pulled.full);
+    assert!(pulled.cursor.is_none());
+    assert_eq!(pulled.changes[0].remote_id, "existing");
+    let requests = requests.await.unwrap();
+    assert!(requests[0].starts_with("GET /me/calendars "));
+    assert!(requests[1].starts_with("GET /me/calendarView/delta?"));
+    assert!(requests[1].contains("startDateTime=") && requests[1].contains("endDateTime="));
+    assert!(requests[1].contains(r#"outlook.timezone="UTC""#));
+    assert!(requests[2].starts_with("GET /me/calendars/primary/events "));
+}
+
+fn graph_item() -> Value {
+    json!({
+        "id":"existing", "type":"singleInstance", "changeKey":"current", "subject":"Outlook event",
+        "start":{"dateTime":"2026-12-13T02:00:00","timeZone":"UTC"},
+        "end":{"dateTime":"2026-12-13T03:00:00","timeZone":"UTC"}
+    })
+}
+
+#[tokio::test]
+async fn graph_delta_pages_apply_changes_and_recover_from_expiry() {
+    let (base, requests) = mock(vec![
+        ("200 OK", json!({"value":[], "@odata.deltaLink":"{mock_base}me/calendarView/delta?$deltatoken=first"}).to_string()),
+        ("200 OK", json!({"value":[]}).to_string()),
+        ("200 OK", json!({"value":[], "@odata.nextLink":"{mock_base}me/calendarView/delta?$skiptoken=page"}).to_string()),
+        ("200 OK", json!({"value":[graph_item()], "@odata.deltaLink":"{mock_base}me/calendarView/delta?$deltatoken=second"}).to_string()),
+        ("410 Gone", "{}".into()),
+        ("200 OK", json!({"value":[], "@odata.deltaLink":"{mock_base}me/calendarView/delta?$deltatoken=third"}).to_string()),
+        ("200 OK", json!({"value":[graph_item()]}).to_string()),
+    ]).await;
+    let session = Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Microsoft,
+    };
+    let http = reqwest::Client::new();
+    let range = range();
+    let first = session
+        .pull(&http, "default:primary", None, Some(&range))
+        .await
+        .unwrap();
+    assert!(first.full);
+    let second = session
+        .pull(
+            &http,
+            "default:primary",
+            first.cursor.as_deref(),
+            Some(&range),
+        )
+        .await
+        .unwrap();
+    assert!(!second.full);
+    assert_eq!(second.changes[0].remote_id, "existing");
+    let third = session
+        .pull(
+            &http,
+            "default:primary",
+            second.cursor.as_deref(),
+            Some(&range),
+        )
+        .await
+        .unwrap();
+    assert!(third.full);
+    assert_eq!(third.changes[0].remote_id, "existing");
+    assert!(third.cursor.unwrap().contains("$deltatoken=third"));
+    let requests = requests.await.unwrap();
+    assert!(requests[2].contains("$deltatoken=first"));
+    assert!(requests[3].contains("$skiptoken=page"));
+    assert!(requests[4].contains("$deltatoken=second"));
+    assert!(requests[5].contains("startDateTime="));
 }
 
 #[tokio::test]
@@ -465,7 +525,7 @@ async fn ics_feed_http_pull_is_read_only() {
     )]).await;
     let feed = Adapter::Feed(base);
     let http = reqwest::Client::new();
-    let response = feed.pull(&http, "feed", None).await.unwrap();
+    let response = feed.pull(&http, "feed", None, None).await.unwrap();
     assert_eq!(
         response.changes[0].snapshot.as_ref().unwrap().body.title,
         "Subscribed event"

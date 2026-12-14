@@ -13,6 +13,20 @@ pub(super) struct Refresh {
 }
 
 impl Store {
+    /// Sets the desktop's date window for Graph calendarView delta requests.
+    pub fn set_visible_range(&self, range: Range) {
+        if let Ok(mut visible) = self.0.visible_range.lock() {
+            *visible = Some(range);
+        }
+    }
+
+    pub(super) fn schedule_refresh(&self, account: AccountId, push_only: bool) {
+        let store = self.clone();
+        tokio::spawn(async move {
+            let _ = store.run_sync(account, false, push_only).await;
+        });
+    }
+
     pub(super) fn sync_lock(&self, id: AccountId) -> Result<Arc<AsyncMutex<Refresh>>, StoreError> {
         Ok(self
             .0
@@ -69,10 +83,7 @@ impl Store {
                                             && store.has_pending(account.id)
                                 })
                         {
-                            let store = store.clone();
-                            tokio::spawn(async move {
-                                let _ = store.refresh(account.id).await;
-                            });
+                            store.schedule_refresh(account.id, false);
                         }
                     }
                 }
@@ -80,7 +91,7 @@ impl Store {
         })
     }
 
-    /// Call when connectivity returns. The store checks all linked sources independently.
+    /// Request a refresh for all linked accounts, such as when the app regains focus.
     pub async fn reconnect(&self) -> Result<(), StoreError> {
         for account in self
             .accounts()
@@ -88,10 +99,9 @@ impl Store {
             .into_iter()
             .filter(|account| account.id != DEVICE_ACCOUNT)
         {
-            let store = self.clone();
-            tokio::spawn(async move {
-                let _ = store.refresh(account.id).await;
-            });
+            if self.account_ready(account.id)? {
+                self.schedule_refresh(account.id, false);
+            }
         }
         Ok(())
     }
@@ -124,11 +134,23 @@ impl Store {
         account: AccountId,
         retry_failed: bool,
     ) -> Result<(), StoreError> {
+        self.run_sync(account, retry_failed, false).await
+    }
+
+    async fn run_sync(
+        &self,
+        account: AccountId,
+        retry_failed: bool,
+        push_only: bool,
+    ) -> Result<(), StoreError> {
         if account == DEVICE_ACCOUNT {
             return Ok(());
         }
         let lock = self.sync_lock(account)?;
         let mut progress = lock.lock().await;
+        if push_only && (!self.account_ready(account)? || !self.has_pending(account)) {
+            return Ok(());
+        }
         if let Some(Err(error @ StoreError::RetryAfter(_))) = progress.result
             && progress.after.is_some_and(|after| after > Instant::now())
         {
@@ -138,7 +160,7 @@ impl Store {
             self.reset_failed(account)?;
         }
         self.notify(StoreChange::Sync(account));
-        let mut result = self.sync_account(account).await;
+        let mut result = self.sync_account(account, push_only).await;
         if result == Err(StoreError::ReauthRequired) {
             let had_token = self
                 .0
@@ -148,7 +170,7 @@ impl Store {
                 .remove(&account)
                 .is_some();
             if had_token {
-                result = self.sync_account(account).await;
+                result = self.sync_account(account, push_only).await;
                 if result == Err(StoreError::ReauthRequired) {
                     self.0
                         .access
@@ -157,6 +179,11 @@ impl Store {
                         .remove(&account);
                 }
             }
+        }
+        if push_only && result.is_ok() {
+            drop(progress);
+            self.notify(StoreChange::Sync(account));
+            return result;
         }
         progress.result = Some(result);
         progress.failures = if result.is_ok() {
@@ -185,13 +212,16 @@ impl Store {
         Ok(())
     }
 
-    async fn sync_account(&self, account: AccountId) -> Result<(), StoreError> {
+    async fn sync_account(&self, account: AccountId, push_only: bool) -> Result<(), StoreError> {
         self.provider(account)?;
         if !self.account_ready(account)? {
             return Ok(());
         }
         let adapter = self.adapter(account).await?;
         let pushed = self.push_outbox(account, &adapter).await;
+        if push_only {
+            return pushed;
+        }
         if let Err(
             error @ (StoreError::Offline
             | StoreError::RetryAfter(_)
@@ -214,14 +244,25 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()?
         };
         let mut snapshots = Vec::with_capacity(calendars.len());
+        let range = self
+            .0
+            .visible_range
+            .lock()
+            .map_err(|_| StoreError::Storage)?
+            .clone();
         for (id, locator, cursor) in calendars {
             snapshots.push((
                 id.parse()?,
                 adapter
-                    .pull(&self.0.http, &locator, cursor.as_deref())
+                    .pull(&self.0.http, &locator, cursor.as_deref(), range.as_ref())
                     .await?,
             ));
         }
+        let changed: Vec<_> = snapshots
+            .iter()
+            .filter(|(_, response)| response.full || !response.changes.is_empty())
+            .map(|(id, _)| *id)
+            .collect();
         {
             let mut db = self.db()?;
             let tx = db.transaction()?;
@@ -231,7 +272,7 @@ impl Store {
             mark_success(&tx, account)?;
             tx.commit()?;
         }
-        for (id, _) in snapshots {
+        for id in changed {
             self.notify(StoreChange::Calendar(id));
         }
         pushed

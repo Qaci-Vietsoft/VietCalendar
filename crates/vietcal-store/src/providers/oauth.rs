@@ -318,6 +318,7 @@ impl Store {
         let access = token.access();
         let session = cloud::Session::new(provider, access.token.clone())?;
         let calendars = session.discover(&self.0.http).await?;
+        let single = calendars.len() == 1;
         let refresh_token = token.refresh_token.ok_or(StoreError::ReauthRequired)?;
         let id = self
             .register_source(
@@ -333,7 +334,12 @@ impl Store {
             .lock()
             .map_err(|_| StoreError::Storage)?
             .insert(id, access);
-        Ok(ConnectStep::NeedsCalendarChoice(id))
+        if single {
+            self.schedule_refresh(id, false);
+            Ok(ConnectStep::Connected(id))
+        } else {
+            Ok(ConnectStep::NeedsCalendarChoice(id))
+        }
     }
 
     pub(super) async fn access_token(

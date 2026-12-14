@@ -45,7 +45,7 @@ id!(AttemptId);
 
 pub const DEVICE_ACCOUNT: AccountId = AccountId(Uuid::from_u128(1));
 pub const DEVICE_CALENDAR: CalendarId = CalendarId(Uuid::from_u128(2));
-pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
+pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(45);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -198,6 +198,7 @@ struct Inner {
     attempts: Mutex<HashMap<AttemptId, tokio::sync::oneshot::Sender<()>>>,
     access: Mutex<HashMap<AccountId, providers::oauth::Access>>,
     sync: Mutex<HashMap<AccountId, Arc<AsyncMutex<sync::Refresh>>>>,
+    visible_range: Mutex<Option<Range>>,
 }
 
 impl Store {
@@ -227,6 +228,7 @@ impl Store {
             config,
             changes: broadcast::channel(64).0,
             sync: Mutex::default(),
+            visible_range: Mutex::default(),
             linking: AsyncMutex::new(()),
             attempts: Mutex::default(),
             access: Mutex::default(),
@@ -334,11 +336,14 @@ impl Store {
         )?;
         tx.commit()?;
         progress.after = None;
+        drop(db);
+        drop(progress);
         self.notify(StoreChange::Account(account));
+        self.schedule_refresh(account, false);
         Ok(())
     }
 
-    fn events_changed(&self, calendar: CalendarId) {
+    fn local_events_changed(&self, calendar: CalendarId) {
         self.notify(StoreChange::Calendar(calendar));
         if calendar != DEVICE_CALENDAR
             && let Ok(account) = self.db().and_then(|db| {
@@ -351,6 +356,7 @@ impl Store {
             })
         {
             self.notify(StoreChange::Sync(account));
+            self.schedule_refresh(account, true);
         }
     }
 

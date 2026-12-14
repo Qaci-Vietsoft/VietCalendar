@@ -1739,7 +1739,21 @@ fn account_header_row(
         font_bold(13.0),
         tokens.heading,
     );
-    if unsynced {
+    let sync_error = matches!(
+        group.state,
+        vietcal_store::SyncState::ReauthRequired
+            | vietcal_store::SyncState::Error
+            | vietcal_store::SyncState::KeychainLocked
+    );
+    if sync_error {
+        ui.painter().text(
+            pos2(more_rect.left() - 8.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            "!",
+            font_bold(14.0),
+            tokens.danger_fg,
+        );
+    } else if unsynced {
         // Amber dot: this account has changes waiting to be sent (details in the retry toast).
         ui.painter().circle_filled(
             pos2(more_rect.left() - 8.0, rect.center().y),
@@ -1755,12 +1769,19 @@ fn account_header_row(
         tokens.muted_fg,
     );
     let label = group.label.clone();
-    let label = if unsynced {
+    let label = if sync_error {
+        format!("{label} · {}", crate::local::sync_status_text(group))
+    } else if unsynced {
         format!("{label} · chưa đồng bộ")
     } else {
         label
     };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+    let resp = if sync_error {
+        resp.on_hover_text(crate::local::sync_status_text(group))
+    } else {
+        resp
+    };
     let on_more = ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|p| more_rect.contains(p));

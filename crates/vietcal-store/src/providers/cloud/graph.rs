@@ -40,35 +40,53 @@ impl Session {
         http: &reqwest::Client,
         locator: &str,
         cursor: Option<&str>,
+        range: Option<&Range>,
     ) -> Result<Subscription, StoreError> {
         let mut next_cursor = None;
         if locator.starts_with("default:") {
-            let mut active_cursor = cursor;
-            loop {
-                let url = if let Some(link) = active_cursor {
-                    self.next_link(link)?
-                } else {
-                    let year = Utc::now().year();
-                    let mut url = self.url(&["me", "calendarView", "delta"])?;
-                    url.query_pairs_mut()
-                        .append_pair("startDateTime", &format!("{}-01-01T00:00:00Z", year - 10))
-                        .append_pair("endDateTime", &format!("{}-01-01T00:00:00Z", year + 11));
-                    url
-                };
-                match self.graph_delta(http, url).await? {
-                    Some((changed, link)) => {
-                        if active_cursor.is_some() && !changed {
-                            return Ok(Subscription {
-                                changes: vec![],
-                                cursor: Some(link),
-                                full: false,
-                            });
-                        }
-                        next_cursor = Some(link);
-                        break;
-                    }
-                    None if active_cursor.take().is_some() => continue,
-                    None => return Err(StoreError::InvalidSource),
+            let month = Utc::now()
+                .date_naive()
+                .with_day(1)
+                .expect("valid first day");
+            let fallback = Range {
+                start: format!("{month}T00:00:00Z"),
+                end: format!("{}T00:00:00Z", month + chrono::Days::new(62)),
+            };
+            let range = range.unwrap_or(&fallback);
+            let saved = cursor
+                .and_then(|value| serde_json::from_str::<(String, String, String)>(value).ok())
+                .filter(|(start, end, _)| start == &range.start && end == &range.end);
+            let encode_cursor = |link| serde_json::to_string(&(&range.start, &range.end, link));
+            if let Some((_, _, link)) = saved
+                && let Some((events, link)) = self.graph_delta(http, self.next_link(&link)?).await?
+            {
+                next_cursor = Some(encode_cursor(link)?);
+                // calendarView expands series. Reconcile masters and ambiguous
+                // removals via /events, which also retains events outside this window.
+                if events.iter().all(|item| {
+                    item["type"] == "singleInstance"
+                        && item["@removed"].is_null()
+                        && item["isCancelled"] != true
+                }) {
+                    let changes = events
+                        .iter()
+                        .map(|item| self.graph_change(item))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return Ok(Subscription {
+                        changes,
+                        cursor: next_cursor,
+                        full: false,
+                    });
+                }
+            }
+            if next_cursor.is_none() {
+                let mut url = self.url(&["me", "calendarView", "delta"])?;
+                url.query_pairs_mut()
+                    .append_pair("startDateTime", &range.start)
+                    .append_pair("endDateTime", &range.end);
+                // A mailbox can reject delta while its regular calendar still works.
+                if let Some((_, link)) = self.graph_delta(http, url).await? {
+                    next_cursor = Some(encode_cursor(link)?);
                 }
             }
         }
@@ -83,11 +101,7 @@ impl Session {
                 if item["isCancelled"] == true {
                     continue;
                 }
-                changes.push(RemoteChange {
-                    remote_id: required(item, "id")?.into(),
-                    snapshot: Some(decode(item)?),
-                    version: self.version(item),
-                });
+                changes.push(self.graph_change(item)?);
             }
             let Some(next) = page["@odata.nextLink"].as_str() else {
                 return Ok(Subscription {
@@ -100,26 +114,43 @@ impl Session {
         }
     }
 
+    fn graph_change(&self, item: &Value) -> Result<RemoteChange, StoreError> {
+        Ok(RemoteChange {
+            remote_id: required(item, "id")?.into(),
+            snapshot: Some(decode(item)?),
+            version: self.version(item),
+        })
+    }
+
     async fn graph_delta(
         &self,
         http: &reqwest::Client,
         mut url: Url,
-    ) -> Result<Option<(bool, String)>, StoreError> {
-        let mut changed = false;
+    ) -> Result<Option<(Vec<Value>, String)>, StoreError> {
+        let mut events = Vec::new();
         loop {
             let response = self.get(http, url).await?;
-            if response.status() == StatusCode::GONE || response.status() == StatusCode::BAD_REQUEST
-            {
+            if matches!(
+                response.status(),
+                StatusCode::GONE
+                    | StatusCode::BAD_REQUEST
+                    | StatusCode::NOT_FOUND
+                    | StatusCode::METHOD_NOT_ALLOWED
+            ) {
                 return Ok(None);
             }
-            let page: Value = json_response(response).await?;
-            changed |= !items(&page, "value")?.is_empty();
+            let mut page: Value = json_response(response).await?;
+            events.append(
+                page["value"]
+                    .as_array_mut()
+                    .ok_or(StoreError::InvalidSource)?,
+            );
             if let Some(next) = page["@odata.nextLink"].as_str() {
                 url = self.next_link(next)?;
             } else {
                 let link = required(&page, "@odata.deltaLink")?;
                 self.next_link(link)?;
-                return Ok(Some((changed, link.into())));
+                return Ok(Some((events, link.into())));
             }
         }
     }

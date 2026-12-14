@@ -46,6 +46,12 @@ pub(super) fn migrate(db: &Connection) -> Result<(), StoreError> {
     if !has_ready {
         db.execute_batch("ALTER TABLE account ADD COLUMN ready INTEGER NOT NULL DEFAULT 1")?;
     }
+    // Earlier desktops skipped confirmation for single-calendar accounts.
+    db.execute_batch(
+        "UPDATE account SET ready=1 WHERE ready=0 AND
+         (SELECT COUNT(*) FROM calendar WHERE account=account.id AND active=1 AND selected=1)=1 AND
+         (SELECT COUNT(*) FROM calendar WHERE account=account.id AND active=1)=1",
+    )?;
     Ok(())
 }
 
@@ -139,7 +145,7 @@ impl Store {
     }
 
     pub async fn sync_now(&self, account: AccountId) -> Result<(), StoreError> {
-        self.refresh(account).await
+        self.retry_failed(account).await
     }
 
     pub async fn retry_failed(&self, account: AccountId) -> Result<(), StoreError> {
