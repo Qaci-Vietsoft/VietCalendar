@@ -2,7 +2,7 @@ use crate::{
     db::*,
     events::{busy, expand, merge},
     holidays,
-    routes::access,
+    routes::{access, calendars, rank},
     time::{self, DAY, MINUTE},
 };
 use chrono::NaiveDate;
@@ -40,12 +40,16 @@ pub async fn busy_of(
     start: i64,
     end: i64,
     skip: Option<&str>,
+    readable: Option<&HashSet<String>>,
     budget: &mut time::ExpansionBudget,
 ) -> Result<Vec<Interval>> {
     let mut intervals = Vec::new();
-    for row in q!(db, "SELECT e.id,e.body,e.stop_key FROM event e JOIN calendar c ON c.id=e.calendar_id WHERE
+    for row in q!(db, "SELECT e.id,e.body,e.stop_key,c.id AS calendar_id FROM event e JOIN calendar c ON c.id=e.calendar_id WHERE
         (c.owner_id=$1 OR EXISTS(SELECT FROM attendee WHERE event_id=e.id AND user_id=$1 AND answer='yes' AND approval_status IN ('trusted', 'approved'))) AND e.id IS DISTINCT FROM $2",
         id,skip).rows {
+        if readable.is_some_and(|ids| !ids.contains(text(&row["calendar_id"]))) {
+            continue;
+        }
         expand(db, &row, start..end, budget, |e,_| {
             let (a,b) = time::bounds(&e["when"])?;
             if busy(e) && a < end && b > start { intervals.push((a.max(start),b.min(end))); }
@@ -101,6 +105,12 @@ pub async fn route(
     time::validate_window(start, end)?;
     let mut budget = time::ExpansionBudget::default();
     let kind = day_type(db).await?;
+    let readable: HashSet<_> = calendars(db, user)
+        .await?
+        .into_iter()
+        .filter(|calendar| rank(&calendar["effectiveRole"]) >= 1)
+        .map(|calendar| text(&calendar["id"]).to_owned())
+        .collect();
     let mut subjects = Vec::new();
     let mut seen = HashSet::new();
     for id in items(&input["userIds"])
@@ -134,7 +144,16 @@ pub async fn route(
         };
         subjects.push(Subject {
             id,
-            busy: busy_of(db, id, start, end, None, &mut budget).await?,
+            busy: busy_of(
+                db,
+                id,
+                start,
+                end,
+                None,
+                (id != user).then_some(&readable),
+                &mut budget,
+            )
+            .await?,
             windows,
         });
     }

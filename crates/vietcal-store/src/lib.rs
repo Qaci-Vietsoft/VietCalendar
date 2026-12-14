@@ -3,6 +3,7 @@
 mod accounts;
 mod events;
 pub mod legacy;
+mod org;
 mod providers;
 mod sync;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod tests;
 
 pub use accounts::ConnectStep;
 pub use events::{EventMutation, ReminderDue, Revision, almanac};
+pub use org::*;
 pub use providers::{ConnectRequest, Secret};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
@@ -199,6 +201,8 @@ struct Inner {
     access: Mutex<HashMap<AccountId, providers::oauth::Access>>,
     sync: Mutex<HashMap<AccountId, Arc<AsyncMutex<sync::Refresh>>>>,
     visible_range: Mutex<Option<Range>>,
+    org_session: Mutex<Option<(OrgSource, vietcal_client::Client)>>,
+    oauth_refresh: Mutex<HashMap<AccountId, Arc<AsyncMutex<()>>>>,
 }
 
 impl Store {
@@ -232,7 +236,18 @@ impl Store {
             linking: AsyncMutex::new(()),
             attempts: Mutex::default(),
             access: Mutex::default(),
+            org_session: Mutex::default(),
+            oauth_refresh: Mutex::default(),
         })))
+    }
+
+    fn oauth_lock(&self, account: AccountId) -> Result<Arc<AsyncMutex<()>>, StoreError> {
+        let mut refresh = self
+            .0
+            .oauth_refresh
+            .lock()
+            .map_err(|_| StoreError::Storage)?;
+        Ok(refresh.entry(account).or_default().clone())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<StoreChange> {

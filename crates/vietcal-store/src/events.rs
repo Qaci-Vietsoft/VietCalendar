@@ -104,7 +104,7 @@ impl Snapshot {
         )?)
     }
 
-    fn occurrence(&self, id: &str, key: String, body: &EventInput) -> Occurrence {
+    pub(super) fn occurrence(&self, id: &str, key: String, body: &EventInput) -> Occurrence {
         Occurrence {
             answer: None,
             event_id: id.to_owned(),

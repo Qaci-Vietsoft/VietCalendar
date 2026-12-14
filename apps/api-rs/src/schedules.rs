@@ -131,6 +131,7 @@ async fn slots(
         start - after,
         end + before,
         skip.and_then(|v| v["event_id"].as_str()),
+        None,
         &mut time::ExpansionBudget::default(),
     )
     .await?;

@@ -1,5 +1,5 @@
 mod caldav;
-mod cloud;
+pub(super) mod cloud;
 #[cfg(target_os = "macos")]
 mod eventkit;
 pub(crate) mod oauth;
@@ -323,9 +323,9 @@ impl Store {
                 _ => StoreError::KeychainLocked,
             })?;
         Ok(match serde_json::from_str(&credential)? {
-            Credential::OAuth { refresh_token } => {
+            Credential::OAuth { .. } => {
                 let provider = self.provider(account)?;
-                let token = self.access_token(account, provider, refresh_token).await?;
+                let token = self.access_token(account, provider).await?;
                 Adapter::Cloud(cloud::Session::new(provider, token)?)
             }
             Credential::Feed { url } => Adapter::Feed(https_url(&url)?),
@@ -424,6 +424,8 @@ impl Store {
         let _linking = self.0.linking.lock().await;
         let lock = self.sync_lock(account)?;
         let _guard = lock.lock().await;
+        let oauth_lock = self.oauth_lock(account)?;
+        let _refresh = oauth_lock.lock().await;
         let mut db = self.db()?;
         let tx = db.transaction()?;
         if !discard_unsynced && tx.query_row(
