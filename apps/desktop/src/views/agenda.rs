@@ -41,10 +41,7 @@ pub fn show_agenda_view(
 
                 let is_today = day == today;
                 let lunar = solar_to_lunar(day);
-                let show_lunar = match lunar_mode {
-                    LunarDisplayMode::Hidden => false,
-                    LunarDisplayMode::Mung1AndRam | LunarDisplayMode::EveryDay => true,
-                };
+                let show_lunar = lunar_mode.is_shown();
 
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
@@ -64,11 +61,18 @@ pub fn show_agenda_view(
                         tokens.ink
                     }));
                     if show_lunar {
-                        ui.label(
+                        let mut lunar_rt =
                             RichText::new(format!("· {}", lunar.full_label_with_can_chi()))
                                 .size(12.0)
-                                .color(tokens.faint),
-                        );
+                                .color(if lunar.is_mung_1_or_ram() {
+                                    tokens.accent
+                                } else {
+                                    tokens.muted
+                                });
+                        if lunar.is_mung_1_or_ram() {
+                            lunar_rt = lunar_rt.strong();
+                        }
+                        ui.label(lunar_rt);
                     }
                 });
 

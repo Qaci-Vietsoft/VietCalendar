@@ -1,7 +1,7 @@
 //! Device-first workspace, account groups, add-calendar flow, event calendar picker and the
 //! unsynced mark (change `add-local-first-accounts`).
 
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -513,6 +513,32 @@ fn e2e_optional_feco_sign_in_adds_its_calendars_to_the_list() {
     });
     // The device calendar is still there next to the F-Eco calendars.
     assert_eq!(harness.state().calendar_visible("Cá nhân"), Some(true));
+}
+
+#[test]
+fn grouped_sidebar_shows_mini_calendar_and_navigates() {
+    let mut harness = fake_harness(true, Counters::default());
+    harness.state_mut().view = vietcalendar_desktop::views::CalendarView::Month;
+    harness.run();
+
+    // Mini calendar controls and day buttons are present in the grouped sidebar
+    assert!(harness.query_by_label("Tháng trước").is_some());
+    assert!(harness.query_by_label("Tháng sau").is_some());
+    assert!(harness.query_by_label("Lịch của tôi").is_some());
+
+    // Clicking a date navigates anchor_date while preserving Month view
+    let target_label = format!(
+        "Ngày 15/{:02}/{}",
+        harness.state().mini_month_date.month(),
+        harness.state().mini_month_date.year()
+    );
+    harness.get_by_label(&target_label).click();
+    harness.run();
+    assert_eq!(harness.state().anchor_date.day(), 15);
+    assert_eq!(
+        harness.state().view,
+        vietcalendar_desktop::views::CalendarView::Month
+    );
 }
 
 #[test]

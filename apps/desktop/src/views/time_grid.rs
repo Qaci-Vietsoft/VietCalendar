@@ -1,4 +1,5 @@
 use crate::data::{Calendar, EffectiveRole, Occurrence, When};
+use crate::fonts::font_bold;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
@@ -189,23 +190,29 @@ pub fn show_time_grid(
             );
 
             let lunar = solar_to_lunar(day);
-            let show_lunar = match opts.lunar_mode {
-                LunarDisplayMode::Mung1AndRam => lunar.is_mung_1_or_ram() || days.len() == 1,
-                LunarDisplayMode::EveryDay => true,
-                LunarDisplayMode::Hidden => false,
-            };
-            if show_lunar {
+            if opts.lunar_mode.is_shown() {
                 let lun_text = if days.len() == 1 {
                     lunar.full_label_with_can_chi()
                 } else {
                     lunar.short_label()
                 };
+                let emphasized = lunar.is_mung_1_or_ram();
+                let lun_font = if emphasized {
+                    font_bold(10.5)
+                } else {
+                    FontId::proportional(10.0)
+                };
+                let lun_color = if emphasized {
+                    tokens.accent
+                } else {
+                    tokens.muted
+                };
                 p.text(
                     pos2(col_rect.center().x, col_rect.bottom() - 4.0),
                     Align2::CENTER_BOTTOM,
                     lun_text,
-                    FontId::proportional(10.0),
-                    tokens.faint,
+                    lun_font,
+                    lun_color,
                 );
             }
             ui.interact(
