@@ -1,6 +1,7 @@
 //! Lunar display helpers backed by `vietcal_core::lunar`.
 
 use chrono::NaiveDate;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LunarDate {
@@ -22,6 +23,16 @@ impl LunarDate {
     pub fn short_label(&self) -> String {
         let leap_suffix = if self.leap { "N" } else { "" };
         format!("{}/{}{}", self.day, self.month, leap_suffix)
+    }
+
+    /// Ultra-compact label for tight cells (Year view & sidebar mini calendar):
+    /// `1/11` (or `1/11N`) on mùng 1, otherwise just the lunar day number (`2`..`30`).
+    pub fn mini_label(&self) -> String {
+        if self.day == 1 {
+            self.short_label()
+        } else {
+            self.day.to_string()
+        }
     }
 
     /// Full Vietnamese lunar label (`Mùng 1 tháng 11 âm lịch`, `Rằm tháng 11 âm lịch`, etc.).
@@ -61,23 +72,63 @@ impl LunarDate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LunarDisplayMode {
-    /// Option A (UI v2 default): show only on mùng 1 & rằm.
+    /// On (default): show lunar dates on every day, with mùng 1 & rằm emphasized.
     #[default]
-    Mung1AndRam,
-    /// Option B: show on every day.
     EveryDay,
-    /// Option C: hidden in grids (hover/header only).
+    /// Off: hide lunar dates in calendar views.
     Hidden,
 }
 
 impl LunarDisplayMode {
-    pub fn label(self) -> &'static str {
+    pub fn is_shown(self) -> bool {
+        matches!(self, Self::EveryDay)
+    }
+
+    pub fn toggle(self) -> Self {
         match self {
-            Self::Mung1AndRam => "Mùng 1 và rằm",
-            Self::EveryDay => "Mọi ngày",
-            Self::Hidden => "Ẩn",
+            Self::EveryDay => Self::Hidden,
+            Self::Hidden => Self::EveryDay,
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::EveryDay => "Bật (mọi ngày)",
+            Self::Hidden => "Tắt",
+        }
+    }
+}
+
+pub fn lunar_prefs_path(dir: &Path) -> PathBuf {
+    dir.join("lunar-prefs.txt")
+}
+
+/// Load persisted lunar display preference from `dir`. Defaults to `EveryDay` (on).
+pub fn load_lunar_mode_from(dir: &Path) -> LunarDisplayMode {
+    let path = lunar_prefs_path(dir);
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return LunarDisplayMode::EveryDay;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(val) = trimmed.strip_prefix("lunar=") {
+            return match val.trim() {
+                "off" | "hidden" | "0" | "false" => LunarDisplayMode::Hidden,
+                _ => LunarDisplayMode::EveryDay,
+            };
+        }
+    }
+    LunarDisplayMode::EveryDay
+}
+
+/// Persist lunar display preference under `dir`.
+pub fn save_lunar_mode_to(dir: &Path, mode: LunarDisplayMode) {
+    let path = lunar_prefs_path(dir);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let val = if mode.is_shown() { "on" } else { "off" };
+    let _ = std::fs::write(path, format!("lunar={val}\n"));
 }
 
 /// Convert a solar `NaiveDate` to a Vietnamese (UTC+7) `LunarDate` using `vietcal_core::lunar`.
@@ -182,5 +233,30 @@ mod tests {
                 .any(|l| l.contains("Làm bù"))
         );
         assert_eq!(holiday_day_type(makeup_2027), Some("workingDay"));
+    }
+
+    #[test]
+    fn mini_label_shows_month_on_mung_1_and_day_otherwise() {
+        let mung1 = solar_to_lunar(d(2026, 12, 9));
+        assert_eq!(mung1.mini_label(), "1/11");
+        let mung2 = solar_to_lunar(d(2026, 12, 10));
+        assert_eq!(mung2.mini_label(), "2");
+        let ram = solar_to_lunar(d(2026, 12, 23));
+        assert_eq!(ram.mini_label(), "15");
+    }
+
+    #[test]
+    fn lunar_mode_persists_round_trip() {
+        let dir = std::env::temp_dir().join(format!("vietcal-lunar-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load_lunar_mode_from(&dir), LunarDisplayMode::EveryDay);
+
+        save_lunar_mode_to(&dir, LunarDisplayMode::Hidden);
+        assert_eq!(load_lunar_mode_from(&dir), LunarDisplayMode::Hidden);
+
+        save_lunar_mode_to(&dir, LunarDisplayMode::EveryDay);
+        assert_eq!(load_lunar_mode_from(&dir), LunarDisplayMode::EveryDay);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

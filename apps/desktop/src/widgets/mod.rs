@@ -16,10 +16,10 @@ use crate::people::{
     person_color,
 };
 use crate::theme::{ThemeMode, ThemeTokens, ds};
-use crate::views::{CalendarView, month_grid_days, shift_months};
+use crate::views::{CalendarView, monday_of_week, month_grid_days, shift_months};
 use crate::widgets::accounts::MenuTarget;
 use crate::widgets::vs::{VsButtonVariant, vs_button, vs_menu_frame};
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
@@ -201,7 +201,7 @@ pub fn show_header(
                 }
 
                 ui.add_space(6.0);
-                let mut period_title = format_period_title(current_view, anchor_date);
+                let mut period_title = format_period_title(current_view, anchor_date, lunar_mode);
                 if device_mode {
                     // Keep the right-hand controls clear of the title on narrow windows by
                     // dropping the secondary (lunar) part first.
@@ -400,8 +400,8 @@ pub fn show_header(
                             Some("Tính năng tìm sự kiện đang được hoàn thiện.".to_string());
                     }
 
-                    // Moon toggle for lunar labels + L shortcut
-                    let moon_active = lunar_mode != LunarDisplayMode::Hidden;
+                    // Moon toggle for lunar labels (ON = every day, OFF = hidden) + L shortcut
+                    let moon_active = lunar_mode.is_shown();
                     let moon_color = if moon_active {
                         tokens.active_nav_fg()
                     } else {
@@ -421,8 +421,20 @@ pub fn show_header(
                         "Bật/tắt lịch âm (L)",
                     );
                     if moon_active {
+                        let active_rect = moon_resp.rect.shrink(3.0);
+                        ui.painter().rect_filled(
+                            active_rect,
+                            ds::RADIUS_SM,
+                            tokens.info_bg.gamma_multiply(0.55),
+                        );
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(moon_resp.rect.center(), vec2(20.0, 20.0)),
+                            Icon::Moon,
+                            moon_color,
+                        );
                         ui.painter().rect_stroke(
-                            moon_resp.rect.shrink(3.0),
+                            active_rect,
                             ds::RADIUS_SM,
                             Stroke::new(1.5, tokens.active_nav_indicator()),
                             egui::StrokeKind::Inside,
@@ -566,37 +578,16 @@ pub fn show_header(
                                 .color(tokens.muted_fg),
                         );
                         ui.add_space(4.0);
-                        for mode in [
-                            LunarDisplayMode::Mung1AndRam,
-                            LunarDisplayMode::EveryDay,
-                            LunarDisplayMode::Hidden,
-                        ] {
-                            let active = mode == lunar_mode;
-                            let btn = egui::Button::new(
-                                RichText::new(mode.label())
-                                    .font(if active {
-                                        font_bold(13.0)
-                                    } else {
-                                        font_medium(13.0)
-                                    })
-                                    .color(if active {
-                                        tokens.active_nav_fg()
-                                    } else {
-                                        tokens.fg
-                                    }),
-                            )
-                            .fill(if active {
-                                tokens.muted_bg
+                        let mut lunar_on = lunar_mode.is_shown();
+                        if ui
+                            .checkbox(&mut lunar_on, "Hiển thị ngày âm lịch (mọi ngày)")
+                            .changed()
+                        {
+                            action.set_lunar_mode = Some(if lunar_on {
+                                LunarDisplayMode::EveryDay
                             } else {
-                                Color32::TRANSPARENT
-                            })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(ds::RADIUS_SM)
-                            .min_size(vec2(228.0, 34.0));
-                            if ui.add(btn).clicked() {
-                                action.set_lunar_mode = Some(mode);
-                                *settings_menu_open = false;
-                            }
+                                LunarDisplayMode::Hidden
+                            });
                         }
 
                         ui.add_space(12.0);
@@ -792,32 +783,49 @@ pub fn show_header(
     action
 }
 
-fn format_period_title(view: CalendarView, date: NaiveDate) -> String {
+fn format_period_title(
+    view: CalendarView,
+    date: NaiveDate,
+    lunar_mode: LunarDisplayMode,
+) -> String {
     let lunar = solar_to_lunar(date);
     let leap = if lunar.leap { " nhuận" } else { "" };
     match view {
         CalendarView::Year => format!("Năm {}", date.year()),
-        CalendarView::Day => format!(
-            "{:02}/{:02}/{} · Tháng {}{} âm lịch",
-            date.day(),
-            date.month(),
-            date.year(),
-            lunar.month,
-            leap
-        ),
-        _ => format!(
-            "Tháng {}, {} · Tháng {}{} âm lịch",
-            date.month(),
-            date.year(),
-            lunar.month,
-            leap
-        ),
+        CalendarView::Day => {
+            if lunar_mode.is_shown() {
+                format!(
+                    "{:02}/{:02}/{} · Tháng {}{} âm lịch",
+                    date.day(),
+                    date.month(),
+                    date.year(),
+                    lunar.month,
+                    leap
+                )
+            } else {
+                format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
+            }
+        }
+        _ => {
+            if lunar_mode.is_shown() {
+                format!(
+                    "Tháng {}, {} · Tháng {}{} âm lịch",
+                    date.month(),
+                    date.year(),
+                    lunar.month,
+                    leap
+                )
+            } else {
+                format!("Tháng {}, {}", date.month(), date.year())
+            }
+        }
     }
 }
 
 pub struct SidebarState<'a> {
     pub mini_month_date: &'a mut NaiveDate,
     pub selected_date: &'a mut NaiveDate,
+    pub current_view: CalendarView,
     pub today: NaiveDate,
     pub lunar_mode: LunarDisplayMode,
     pub people_query: &'a mut String,
@@ -1117,141 +1125,23 @@ fn show_sidebar_contents(
                 }
             }
 
-            ui.add_space(16.0);
+            ui.add_space(12.0);
+
+            // Compact mini month calendar between "Tạo sự kiện" and "Lịch của tôi"
+            show_mini_calendar(ui, tokens, state, result);
+
+            ui.add_space(10.0);
+            let (sep, _) = ui.allocate_exact_size(vec2(ROW_W, 1.0), egui::Sense::hover());
+            ui.painter().line_segment(
+                [sep.left_center(), sep.right_center()],
+                Stroke::new(1.0, tokens.border),
+            );
+            ui.add_space(10.0);
 
             if !state.account_groups.is_empty() {
                 show_grouped_body(ui, tokens, state, result);
                 return;
             }
-
-            // Mini month header
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Tháng {}, {}",
-                        state.mini_month_date.month(),
-                        state.mini_month_date.year()
-                    ))
-                    .font(font_bold(14.0))
-                    .color(tokens.heading),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(
-                        ui,
-                        28.0,
-                        Icon::ChevronRight,
-                        tokens.muted_fg,
-                        tokens.muted_bg,
-                        "Tháng sau",
-                    )
-                    .clicked()
-                    {
-                        *state.mini_month_date = shift_months(*state.mini_month_date, 1);
-                    }
-                    if icon_button(
-                        ui,
-                        28.0,
-                        Icon::ChevronLeft,
-                        tokens.muted_fg,
-                        tokens.muted_bg,
-                        "Tháng trước",
-                    )
-                    .clicked()
-                    {
-                        *state.mini_month_date = shift_months(*state.mini_month_date, -1);
-                    }
-                });
-            });
-
-            // Mini month grid (7 cols, Monday start)
-            let mini_w = 224.0;
-            let cell_w = mini_w / 7.0;
-            let cell_h = 24.0;
-            let days = month_grid_days(state.mini_month_date.year(), state.mini_month_date.month());
-            let rows = days.len() / 7;
-            let (mini_rect, _) = ui.allocate_exact_size(
-                vec2(mini_w, cell_h * (rows as f32 + 1.0)),
-                egui::Sense::hover(),
-            );
-            let p = ui.painter_at(mini_rect);
-
-            for (i, wd) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-                .iter()
-                .enumerate()
-            {
-                p.text(
-                    pos2(
-                        mini_rect.left() + (i as f32 + 0.5) * cell_w,
-                        mini_rect.top() + 12.0,
-                    ),
-                    Align2::CENTER_CENTER,
-                    *wd,
-                    FontId::proportional(11.0),
-                    tokens.muted,
-                );
-            }
-
-            for (idx, &day) in days.iter().enumerate() {
-                let r = idx / 7 + 1;
-                let c = idx % 7;
-                let center = pos2(
-                    mini_rect.left() + (c as f32 + 0.5) * cell_w,
-                    mini_rect.top() + (r as f32 + 0.5) * cell_h,
-                );
-                let is_today = day == state.today;
-                let is_selected = day == *state.selected_date && !is_today;
-                let in_month = day.month() == state.mini_month_date.month();
-
-                if is_today {
-                    p.circle_filled(center, 11.0, tokens.accent);
-                } else if is_selected {
-                    p.circle_filled(center, 11.0, tokens.accent_soft);
-                }
-
-                let color = if is_today {
-                    tokens.accent_ink
-                } else if is_selected {
-                    tokens.accent
-                } else if in_month {
-                    tokens.ink
-                } else {
-                    tokens.faint
-                };
-                p.text(
-                    center,
-                    Align2::CENTER_CENTER,
-                    day.day().to_string(),
-                    FontId::proportional(11.0),
-                    color,
-                );
-
-                // Lunar Option A: dotted underline on mùng 1 & rằm
-                if state.lunar_mode != LunarDisplayMode::Hidden {
-                    let lunar = solar_to_lunar(day);
-                    if lunar.is_mung_1_or_ram() {
-                        let y = center.y + 8.5;
-                        for dx in [-4.5_f32, -1.5, 1.5, 4.5] {
-                            p.circle_filled(pos2(center.x + dx, y), 0.8, tokens.faint);
-                        }
-                    }
-                }
-
-                let day_rect = Rect::from_center_size(center, vec2(cell_w, cell_h));
-                let resp = ui
-                    .interact(
-                        day_rect,
-                        ui.scope_id().with(("mini", day)),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_text(solar_to_lunar(day).full_label_with_can_chi());
-                if resp.clicked() {
-                    *state.selected_date = day;
-                    result.picked_date = Some(day);
-                }
-            }
-
-            ui.add_space(10.0);
 
             let server_features = true;
             if server_features {
@@ -1582,6 +1472,257 @@ fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
 }
 
 const ROW_W: f32 = 224.0;
+
+/// Compact VietSoft mini month calendar shown in the left sidebar between
+/// "Tạo sự kiện" and "Lịch của tôi".
+fn show_mini_calendar(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
+    // Month title with ‹ › navigation
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "Tháng {}, {}",
+                state.mini_month_date.month(),
+                state.mini_month_date.year()
+            ))
+            .font(font_bold(13.5))
+            .color(tokens.heading),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icon_button(
+                ui,
+                26.0,
+                Icon::ChevronRight,
+                tokens.muted_fg,
+                tokens.muted_bg,
+                "Tháng sau",
+            )
+            .clicked()
+            {
+                *state.mini_month_date = shift_months(*state.mini_month_date, 1);
+            }
+            if icon_button(
+                ui,
+                26.0,
+                Icon::ChevronLeft,
+                tokens.muted_fg,
+                tokens.muted_bg,
+                "Tháng trước",
+            )
+            .clicked()
+            {
+                *state.mini_month_date = shift_months(*state.mini_month_date, -1);
+            }
+        });
+    });
+
+    ui.add_space(4.0);
+
+    let show_lunar = state.lunar_mode.is_shown();
+    let mini_w = ROW_W;
+    let cell_w = mini_w / 7.0;
+    let header_h = 20.0;
+    let cell_h = if show_lunar { 30.0 } else { 26.0 };
+    let days = month_grid_days(state.mini_month_date.year(), state.mini_month_date.month());
+    let rows = days.len() / 7;
+    let (mini_rect, _) = ui.allocate_exact_size(
+        vec2(mini_w, header_h + cell_h * rows as f32),
+        egui::Sense::hover(),
+    );
+
+    // Precompute the currently viewed range to highlight
+    let viewed_range: (NaiveDate, NaiveDate) = match state.current_view {
+        CalendarView::Week => {
+            let start = monday_of_week(*state.selected_date);
+            (start, start + Duration::days(6))
+        }
+        CalendarView::Day | CalendarView::Month | CalendarView::Agenda | CalendarView::Year => {
+            (*state.selected_date, *state.selected_date)
+        }
+    };
+    let is_range_band = state.current_view == CalendarView::Week;
+
+    // Register interactive day rects first so hover state is available for painting
+    let mut responses = Vec::with_capacity(days.len());
+    for (idx, &day) in days.iter().enumerate() {
+        let r = idx / 7;
+        let c = idx % 7;
+        let cell_rect = Rect::from_min_size(
+            pos2(
+                mini_rect.left() + c as f32 * cell_w,
+                mini_rect.top() + header_h + r as f32 * cell_h,
+            ),
+            vec2(cell_w, cell_h),
+        );
+        let resp = ui.interact(
+            cell_rect,
+            ui.scope_id().with(("mini", day)),
+            egui::Sense::click(),
+        );
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("Ngày {:02}/{:02}/{}", day.day(), day.month(), day.year()),
+            )
+        });
+        responses.push((day, cell_rect, resp));
+    }
+
+    let p = ui.painter_at(mini_rect);
+
+    // Weekday header row (T2..CN)
+    for (i, wd) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+        .iter()
+        .enumerate()
+    {
+        p.text(
+            pos2(
+                mini_rect.left() + (i as f32 + 0.5) * cell_w,
+                mini_rect.top() + header_h * 0.5,
+            ),
+            Align2::CENTER_CENTER,
+            *wd,
+            font_medium(10.5),
+            tokens.muted_fg,
+        );
+    }
+
+    // Paint week range band first (underneath individual day pills)
+    if is_range_band {
+        for r in 0..rows {
+            let row_start = days[r * 7];
+            let row_end = days[r * 7 + 6];
+            if row_end >= viewed_range.0 && row_start <= viewed_range.1 {
+                let first_col = (0..7)
+                    .find(|&c| {
+                        let d = days[r * 7 + c];
+                        d >= viewed_range.0 && d <= viewed_range.1
+                    })
+                    .unwrap_or(0);
+                let last_col = (0..7)
+                    .rev()
+                    .find(|&c| {
+                        let d = days[r * 7 + c];
+                        d >= viewed_range.0 && d <= viewed_range.1
+                    })
+                    .unwrap_or(6);
+                let band_rect = Rect::from_min_max(
+                    pos2(
+                        mini_rect.left() + first_col as f32 * cell_w + 1.0,
+                        mini_rect.top() + header_h + r as f32 * cell_h + 1.5,
+                    ),
+                    pos2(
+                        mini_rect.left() + (last_col + 1) as f32 * cell_w - 1.0,
+                        mini_rect.top() + header_h + (r + 1) as f32 * cell_h - 1.5,
+                    ),
+                );
+                p.rect_filled(band_rect, CornerRadius::same(7), tokens.accent_soft);
+            }
+        }
+    }
+
+    // Paint each day cell
+    for (day, cell_rect, resp) in responses {
+        let center = cell_rect.center();
+        let is_today = day == state.today;
+        let is_selected = day == *state.selected_date;
+        let in_viewed = day >= viewed_range.0 && day <= viewed_range.1;
+        let in_month = day.month() == state.mini_month_date.month()
+            && day.year() == state.mini_month_date.year();
+
+        let pill_rect = cell_rect.shrink2(vec2(1.5, 1.5));
+        if is_today {
+            p.rect_filled(pill_rect, CornerRadius::same(7), tokens.accent);
+        } else if is_selected && !is_range_band {
+            p.rect_filled(pill_rect, CornerRadius::same(7), tokens.accent_soft);
+            p.rect_stroke(
+                pill_rect,
+                CornerRadius::same(7),
+                Stroke::new(1.0, tokens.primary.gamma_multiply(0.55)),
+                egui::StrokeKind::Inside,
+            );
+        } else if resp.hovered() {
+            p.rect_filled(pill_rect, CornerRadius::same(7), tokens.muted_bg);
+        }
+
+        let solar_color = if is_today {
+            tokens.accent_ink
+        } else if is_selected || (is_range_band && in_viewed && in_month) {
+            tokens.info_fg
+        } else if in_month {
+            tokens.ink
+        } else {
+            tokens.muted_fg.gamma_multiply(0.5)
+        };
+        let solar_font = if is_today || is_selected {
+            font_bold(11.5)
+        } else {
+            font_medium(11.0)
+        };
+
+        let lunar = solar_to_lunar(day);
+        if show_lunar {
+            p.text(
+                pos2(center.x, center.y - 5.0),
+                Align2::CENTER_CENTER,
+                day.day().to_string(),
+                solar_font,
+                solar_color,
+            );
+            let emphasized = lunar.is_mung_1_or_ram();
+            let lun_color = if is_today {
+                tokens.accent_ink.gamma_multiply(0.88)
+            } else if emphasized {
+                if in_month {
+                    tokens.accent
+                } else {
+                    tokens.accent.gamma_multiply(0.55)
+                }
+            } else if in_month {
+                tokens.muted_fg
+            } else {
+                tokens.muted_fg.gamma_multiply(0.45)
+            };
+            let lun_font = if emphasized {
+                font_bold(8.5)
+            } else {
+                FontId::proportional(8.5)
+            };
+            p.text(
+                pos2(center.x, center.y + 8.0),
+                Align2::CENTER_CENTER,
+                lunar.mini_label(),
+                lun_font,
+                lun_color,
+            );
+        } else {
+            p.text(
+                center,
+                Align2::CENTER_CENTER,
+                day.day().to_string(),
+                solar_font,
+                solar_color,
+            );
+        }
+
+        let resp = if show_lunar {
+            resp.on_hover_text(lunar.full_label_with_can_chi())
+        } else {
+            resp
+        };
+        if resp.clicked() {
+            *state.selected_date = day;
+            result.picked_date = Some(day);
+        }
+    }
+}
 
 /// Section title ("Lịch của tôi", "Lịch người khác").
 fn section_title(ui: &mut egui::Ui, tokens: &ThemeTokens, title: &str) {

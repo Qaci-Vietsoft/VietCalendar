@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveTime};
 use egui_kittest::{Harness, kittest::Queryable};
 use vietcalendar_desktop::VietCalendarApp;
 use vietcalendar_desktop::lunar::LunarDisplayMode;
@@ -72,29 +72,155 @@ fn theme_toggle_via_settings_menu() {
     assert_eq!(harness.state().theme_mode, ThemeMode::Light);
 }
 
-// OpenSpec Scenario (lunar-holidays): Chuyển mức hiển thị ngày âm
+// OpenSpec Scenario (lunar-holidays): Toggle lunar display on and off
 #[test]
 fn lunar_label_toggle_via_button_and_l_shortcut() {
+    let dir = std::env::temp_dir().join(format!("vietcal-ui-lunar-persist-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
-        .build_eframe(|_cc| test_app());
+        .build_eframe(|_cc| {
+            let mut app = test_app();
+            app.set_prefs_dir(dir.clone());
+            app
+        });
 
-    assert_eq!(harness.state().lunar_mode, LunarDisplayMode::Mung1AndRam);
+    // Default ON: shows lunar dates for every day
+    assert_eq!(harness.state().lunar_mode, LunarDisplayMode::EveryDay);
+    assert!(
+        harness.query_by_label_contains("âm lịch").is_some(),
+        "period title should include lunar month when lunar is ON"
+    );
 
     // Toggle off with L shortcut
     harness.key_press(egui::Key::L);
     harness.run();
     assert_eq!(harness.state().lunar_mode, LunarDisplayMode::Hidden);
+    assert!(
+        harness.query_by_label_contains("âm lịch").is_none(),
+        "period title should hide lunar month when lunar is OFF"
+    );
 
-    // Toggle back on with L shortcut
+    // Persistence: a new app pointing at the same prefs dir loads Hidden
+    {
+        let mut reloaded = test_app();
+        reloaded.set_prefs_dir(dir.clone());
+        assert_eq!(reloaded.lunar_mode, LunarDisplayMode::Hidden);
+    }
+
+    // Toggle back on with L shortcut -> EveryDay
     harness.key_press(egui::Key::L);
     harness.run();
-    assert_eq!(harness.state().lunar_mode, LunarDisplayMode::Mung1AndRam);
+    assert_eq!(harness.state().lunar_mode, LunarDisplayMode::EveryDay);
 
     // Toggle off via Moon button
     harness.get_by_label("Bật/tắt lịch âm (L)").click();
     harness.run();
     assert_eq!(harness.state().lunar_mode, LunarDisplayMode::Hidden);
+
+    // Toggle back on via Moon button -> EveryDay
+    harness.get_by_label("Bật/tắt lịch âm (L)").click();
+    harness.run();
+    assert_eq!(harness.state().lunar_mode, LunarDisplayMode::EveryDay);
+
+    // Verify persistence reloaded as EveryDay
+    {
+        let mut reloaded = test_app();
+        reloaded.set_prefs_dir(dir.clone());
+        assert_eq!(reloaded.lunar_mode, LunarDisplayMode::EveryDay);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lunar_toggle_applies_across_month_week_day_and_year_views() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+
+    for view in [
+        CalendarView::Month,
+        CalendarView::Week,
+        CalendarView::Day,
+        CalendarView::Year,
+        CalendarView::Agenda,
+    ] {
+        harness.state_mut().view = view;
+        harness.state_mut().lunar_mode = LunarDisplayMode::EveryDay;
+        harness.run();
+        assert_eq!(harness.state().lunar_mode, LunarDisplayMode::EveryDay);
+
+        harness.get_by_label("Bật/tắt lịch âm (L)").click();
+        harness.run();
+        assert_eq!(harness.state().lunar_mode, LunarDisplayMode::Hidden);
+
+        harness.get_by_label("Bật/tắt lịch âm (L)").click();
+        harness.run();
+        assert_eq!(harness.state().lunar_mode, LunarDisplayMode::EveryDay);
+    }
+}
+
+// OpenSpec Scenario (egui-desktop-client): Navigate via sidebar mini calendar
+#[test]
+fn sidebar_mini_calendar_navigation_preserves_view_mode() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(|_cc| test_app());
+
+    let dec9 = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    assert_eq!(harness.state().anchor_date, dec9);
+    assert_eq!(harness.state().mini_month_date, dec9);
+
+    // Switch to Month view and click a date in the mini calendar -> stays in Month view
+    harness.state_mut().view = CalendarView::Month;
+    harness.run();
+
+    harness.get_by_label("Ngày 23/12/2026").click();
+    harness.run();
+    assert_eq!(
+        harness.state().anchor_date,
+        NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()
+    );
+    assert_eq!(harness.state().view, CalendarView::Month);
+
+    // Browse next month with › without changing anchor_date yet
+    harness.get_by_label("Tháng sau").click();
+    harness.run();
+    assert_eq!(harness.state().mini_month_date.year(), 2027);
+    assert_eq!(harness.state().mini_month_date.month(), 1);
+    assert_eq!(
+        harness.state().anchor_date,
+        NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()
+    );
+
+    // Switch to Week view and click a date in January 2027 -> navigates & stays in Week view
+    harness.state_mut().view = CalendarView::Week;
+    harness.run();
+    harness.get_by_label("Ngày 15/01/2027").click();
+    harness.run();
+    assert_eq!(
+        harness.state().anchor_date,
+        NaiveDate::from_ymd_opt(2027, 1, 15).unwrap()
+    );
+    assert_eq!(harness.state().view, CalendarView::Week);
+
+    // Browse previous month with ‹ and click a date in Day view -> stays in Day view
+    harness.state_mut().view = CalendarView::Day;
+    harness.run();
+    harness.get_by_label("Tháng trước").click();
+    harness.run();
+    assert_eq!(harness.state().mini_month_date.year(), 2026);
+    assert_eq!(harness.state().mini_month_date.month(), 12);
+
+    harness.get_by_label("Ngày 01/12/2026").click();
+    harness.run();
+    assert_eq!(
+        harness.state().anchor_date,
+        NaiveDate::from_ymd_opt(2026, 12, 1).unwrap()
+    );
+    assert_eq!(harness.state().view, CalendarView::Day);
 }
 
 #[test]

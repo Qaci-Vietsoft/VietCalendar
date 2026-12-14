@@ -11,7 +11,7 @@ use crate::data::{
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::paint_vietcalendar_logo;
 use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
-use crate::lunar::LunarDisplayMode;
+use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
 use crate::notifications::AlarmManager;
 use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
 use crate::single_instance::SingleInstancePrimary;
@@ -124,6 +124,7 @@ pub struct VietCalendarApp {
     device_first: bool,
     device_pending: bool,
     store_root: Option<std::path::PathBuf>,
+    prefs_dir: Option<std::path::PathBuf>,
     activate_feco_on_auth: bool,
     account_groups: Vec<AccountGroup>,
     collapsed_groups: HashSet<String>,
@@ -206,6 +207,21 @@ pub fn parse_deep_link(uri: &str) -> Option<DeepLinkTarget> {
     })
 }
 
+fn startup_view() -> CalendarView {
+    match std::env::var("VIETCALENDAR_INITIAL_VIEW")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "day" => CalendarView::Day,
+        "month" => CalendarView::Month,
+        "year" => CalendarView::Year,
+        "agenda" => CalendarView::Agenda,
+        _ => CalendarView::Week,
+    }
+}
+
 fn startup_deep_link() -> Option<DeepLinkTarget> {
     if let Ok(raw) = std::env::var("VIETCALENDAR_DEEP_LINK")
         && let Some(target) = parse_deep_link(&raw)
@@ -259,12 +275,13 @@ impl VietCalendarApp {
             device_first: false,
             device_pending: false,
             store_root: None,
+            prefs_dir: None,
             activate_feco_on_auth: false,
             account_groups,
             collapsed_groups: HashSet::new(),
             account_dialog: AccountDialogState::default(),
             theme_mode: ThemeMode::Light,
-            lunar_mode: LunarDisplayMode::Mung1AndRam,
+            lunar_mode: LunarDisplayMode::EveryDay,
             view: CalendarView::Week,
             anchor_date: today,
             mini_month_date: today,
@@ -331,6 +348,10 @@ impl VietCalendarApp {
         let mut app = Self::live_with_options(today, now_time, server_url, token_store);
         app.device_first = true;
         app.device_pending = true;
+        if let Some(root) = store_root.as_ref() {
+            app.prefs_dir = Some(root.clone());
+            app.lunar_mode = load_lunar_mode_from(root);
+        }
         app.store_root = store_root;
         app.auth_state = AuthUiState::Local;
         app.source = Box::new(EmptySource);
@@ -384,6 +405,8 @@ impl VietCalendarApp {
             .enable_all()
             .build()
             .expect("create tokio runtime");
+        let default_prefs_dir = default_store_root();
+        let initial_lunar_mode = load_lunar_mode_from(&default_prefs_dir);
         let (auth_tx, auth_rx) = mpsc::channel();
         Self {
             rt: Some(rt),
@@ -405,13 +428,14 @@ impl VietCalendarApp {
             device_first: false,
             device_pending: false,
             store_root: None,
+            prefs_dir: Some(default_prefs_dir),
             activate_feco_on_auth: false,
             account_groups: Vec::new(),
             collapsed_groups: HashSet::new(),
             account_dialog: AccountDialogState::default(),
             theme_mode: ThemeMode::Light,
-            lunar_mode: LunarDisplayMode::Mung1AndRam,
-            view: CalendarView::Week,
+            lunar_mode: initial_lunar_mode,
+            view: startup_view(),
             anchor_date: today,
             mini_month_date: today,
             today,
@@ -523,10 +547,20 @@ impl VietCalendarApp {
     }
 
     pub fn toggle_lunar(&mut self) {
-        self.lunar_mode = match self.lunar_mode {
-            LunarDisplayMode::Hidden => LunarDisplayMode::Mung1AndRam,
-            LunarDisplayMode::Mung1AndRam | LunarDisplayMode::EveryDay => LunarDisplayMode::Hidden,
-        };
+        self.set_lunar_mode(self.lunar_mode.toggle());
+    }
+
+    pub fn set_lunar_mode(&mut self, mode: LunarDisplayMode) {
+        self.lunar_mode = mode;
+        if let Some(dir) = &self.prefs_dir {
+            save_lunar_mode_to(dir, self.lunar_mode);
+        }
+    }
+
+    /// Configure a directory for persisting UI preferences (used by tests).
+    pub fn set_prefs_dir(&mut self, dir: std::path::PathBuf) {
+        self.lunar_mode = load_lunar_mode_from(&dir);
+        self.prefs_dir = Some(dir);
     }
 
     pub fn toggle_theme(&mut self) {
@@ -1638,7 +1672,7 @@ impl eframe::App for VietCalendarApp {
                     self.toggle_theme();
                 }
                 if let Some(m) = action.set_lunar_mode {
-                    self.lunar_mode = m;
+                    self.set_lunar_mode(m);
                 }
                 if action.refresh {
                     self.source.refresh(&ctx);
@@ -1713,6 +1747,7 @@ impl eframe::App for VietCalendarApp {
                         SidebarState {
                             mini_month_date: &mut self.mini_month_date,
                             selected_date: &mut self.anchor_date,
+                            current_view: self.view,
                             today: self.today,
                             lunar_mode: self.lunar_mode,
                             people_query: &mut self.people_query,
@@ -1751,6 +1786,7 @@ impl eframe::App for VietCalendarApp {
                     self.tour_anchors.people_box = side.people_box_rect;
                     if let Some(d) = side.picked_date {
                         self.anchor_date = d;
+                        self.mini_month_date = d;
                     }
                     if side.open_contacts {
                         self.contacts_dialog.open = true;

@@ -9,12 +9,12 @@ Owns Vietnamese lunar date conversion, lunar recurrence, almanac preferences, ho
 ### Requirement: Lunar display modes
 **Đợt:** MVP
 
-Calendar views SHALL support `key` (mùng 1 and rằm, default), `all` and `off` lunar display modes stored per device (`localStorage`), with the header moon button and `L` shortcut switching `off` or `key` to `all` and `all` to `key`, and touch devices showing a full lunar tooltip on day-number tap.
+Calendar views (Month, Week, Day, Year, Agenda, and the sidebar mini calendar) SHALL support an on/off lunar date toggle persisted per device, defaulting to on. When on, lunar dates SHALL be displayed for every day with mùng 1 and rằm visually emphasized; when off, lunar dates SHALL be hidden. The header moon button and `L` shortcut SHALL toggle lunar display on and off.
 
-#### Scenario: Toggle lunar density
+#### Scenario: Toggle lunar display on and off
 
 - **WHEN** the user activates the moon button or presses `L` outside a text field
-- **THEN** `off` or `key` switches to `all` and `all` switches to `key`, remembering the mode on this device.
+- **THEN** lunar dates toggle between shown for every day (with mùng 1 and rằm emphasized) and hidden across all calendar views, and the preference is persisted on this device.
 
 ### Requirement: Lunar recurrence and conversion
 **Đợt:** MVP

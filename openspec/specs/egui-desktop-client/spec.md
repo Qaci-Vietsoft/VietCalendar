@@ -122,3 +122,14 @@ The desktop Quick Create UI SHALL parse accented and unaccented Vietnamese local
 - **GIVEN** the preview contains a parsed event
 - **WHEN** the user edits a field and chooses Save
 - **THEN** VietCalendar creates the event with the edited fields through the usual event save flow
+
+### Requirement: Sidebar mini month calendar
+**Đợt:** MVP
+
+The left sidebar SHALL display a compact mini month calendar between the "Tạo sự kiện" button and "Lịch của tôi", showing the month title with previous/next month controls, a 7-column `T2..CN` grid, today highlighted, the currently viewed date range highlighted, and compact lunar days when lunar display is enabled. Clicking a date in the mini calendar SHALL navigate the main calendar view to that date while preserving the active view mode.
+
+#### Scenario: Navigate via sidebar mini calendar
+
+- **GIVEN** the user is viewing the calendar in Month, Week, or Day view
+- **WHEN** the user browses months with `‹` / `›` in the sidebar mini calendar and clicks a date
+- **THEN** the main calendar navigates to that date without changing the active view mode, and the mini calendar highlights today and the currently viewed range.

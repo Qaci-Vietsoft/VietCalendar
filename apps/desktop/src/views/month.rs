@@ -1,4 +1,5 @@
 use crate::data::{Calendar, Occurrence, When};
+use crate::fonts::font_bold;
 use crate::lunar::{LunarDisplayMode, holiday_day_type, holiday_labels, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
@@ -120,18 +121,30 @@ pub fn show_month_view(
 
         // Lunar label on right of cell top
         let lunar = solar_to_lunar(day);
-        let show_lunar = match lunar_mode {
-            LunarDisplayMode::Mung1AndRam => lunar.is_mung_1_or_ram(),
-            LunarDisplayMode::EveryDay => true,
-            LunarDisplayMode::Hidden => false,
-        };
-        if show_lunar {
+        if lunar_mode.is_shown() {
+            let emphasized = lunar.is_mung_1_or_ram();
+            let lunar_font = if emphasized {
+                font_bold(10.5)
+            } else {
+                FontId::proportional(10.0)
+            };
+            let lunar_color = if emphasized {
+                if in_month {
+                    tokens.accent
+                } else {
+                    tokens.accent.gamma_multiply(0.6)
+                }
+            } else if in_month {
+                tokens.muted
+            } else {
+                tokens.faint.gamma_multiply(0.55)
+            };
             p.text(
                 pos2(cell_rect.right() - 6.0, cell_rect.top() + 14.0),
                 Align2::RIGHT_CENTER,
                 lunar.short_label(),
-                FontId::proportional(10.0),
-                tokens.faint,
+                lunar_font,
+                lunar_color,
             );
         }
         let holidays = holiday_labels(day);
