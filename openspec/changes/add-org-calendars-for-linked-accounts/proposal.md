@@ -1,19 +1,20 @@
 ## Why
 
-In v0.1.1 a linked work account can sync its calendar list, but the desktop sends colleague searches only to its authenticated VietCalendar server. The release owner also needs an organization with predictable shared events to exercise the workflow.
-
-The source labelled **Tổ chức VietCalendar** consists of accounts assigned to the same organization on that server. F-Eco SSO authenticates users. Its Developer Portal organization is a developer/publisher profile with legal and tax information and supplies no employee directory. A future V-Eco directory could replace the server directory adapter if it supplies verified memberships and a scoped search API.
+VietCalendar v0.1.1 can sync linked work calendars. With v0.1.2, people search should also work with the directories of those linked work accounts.
 
 ## What Changes
 
-Use a single sidebar people search field and extend grouped results to linked work accounts, distinguish shared details from availability, expose meeting and sharing actions, and provide a release-accessible Render demo organization.
+- Use one sidebar search field for Google Workspace and Microsoft 365. Explain the work-account requirement for personal Gmail and Outlook.com accounts.
+- Distinguish shared calendar details from availability and let users start a meeting draft from a search result.
+- Present V-Eco sign-in for sync and invitations, with server and password fields under advanced options.
+- Disable the server directory and room picker in the desktop for v0.1.2. A shared VietSoft workspace spanning VietMail and V-Eco is future work owned outside VietCalendar.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `desktop-accounts` gains organization discovery, calendar overlays, incremental consent and an owner acceptance path.
+- `desktop-accounts` gains organization discovery, calendar overlays, incremental consent and a work-account acceptance path.
 
 ## Impact
 
-Changes span device persistence and provider adapters, the VietCalendar server client and test deployment, and desktop sidebar and event editor. The design fixes the Store interface for independent backend and frontend work.
+Changes span device persistence and provider adapters, the desktop sidebar and event editor, and the server sign-in entry. Existing server code and data are retained.

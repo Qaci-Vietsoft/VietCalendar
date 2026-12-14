@@ -2,17 +2,17 @@
 
 ### Requirement: Organization people discovery
 
-The desktop SHALL expose exactly one Tìm người search field under Lịch người khác, with no separate people launcher. Typing SHALL open a results panel that searches all available organization sources and groups matches and status by signed-in account.
+The desktop SHALL expose exactly one Tìm người search field under Lịch người khác, with no separate people launcher. Typing SHALL open a results panel that searches only linked Google Workspace and Microsoft 365 directories and groups matches and status by signed-in account.
 
 #### Scenario: First search with mixed accounts
 
 - **WHEN** a user types in the field with a VietCalendar server session and linked Google Workspace and Microsoft 365 accounts
-- **THEN** the Tổ chức VietCalendar group lists matching members of the signed-in user’s server organization, with Thêm and Họp với… actions on result rows in every source, and each eligible linked account offers incremental consent on first use, searches its own directory once authorized, and reports failures independently.
+- **THEN** only Google Workspace and Microsoft 365 groups appear. Each eligible linked account offers incremental consent on first use, searches its own directory once authorized, reports failures independently and offers Thêm and Họp với… on each result.
 
 #### Scenario: Personal account or empty directory
 
 - **WHEN** a source is personal Gmail or Outlook.com, restricted, or has zero matches
-- **THEN** the group explains the specific reason and offers a work-account link, admin guidance or a revised search respectively.
+- **THEN** a personal account group explains that a company Google Workspace or Microsoft 365 account is required and offers a work-account link. A restricted or empty directory shows admin guidance or its empty status respectively.
 
 ### Requirement: Source-qualified colleague calendars
 
@@ -35,23 +35,23 @@ The Store SHALL resolve access through the selected source and persist one check
 
 ### Requirement: Discoverable organization scheduling
 
-The desktop SHALL let users start a guest draft from a person result, open guest and time comparison actions from quick create, reserve available VietCalendar server rooms and edit grants on manageable VietCalendar server calendars through Chia sẻ lịch… inside their per-calendar … menu.
+The desktop SHALL let users start a guest draft from a person result, open guest and time comparison actions from quick create, and edit grants on manageable VietCalendar server calendars through Chia sẻ lịch… inside their per-calendar … menu.
 
 #### Scenario: Plan with a colleague
 
 - **WHEN** the user selects Họp với… and Tìm giờ chung
-- **THEN** the draft contains that guest and shows known busy intervals or an explicit unavailable status for each attendee, preserving the draft while choosing a room.
+- **THEN** the draft contains that guest and shows known busy intervals or an explicit unavailable status for each attendee.
 
-#### Scenario: No rooms to book
+#### Scenario: Room picker disabled
 
-- **WHEN** a user opens room booking without a VietCalendar server session or with an empty room inventory
-- **THEN** the editor offers server sign-in via F-Eco SSO or password or explains that the organization has no configured rooms respectively.
+- **WHEN** the server directory feature flag is disabled in the desktop
+- **THEN** the meeting editor hides the room picker and retains the free-text location field.
 
-### Requirement: Release-accessible test organization
+### Requirement: Optional V-Eco sign-in
 
-The Render test deployment SHALL provide reproducible demo colleagues and events and support the owner's password sign-in in a signed release.
+The desktop SHALL offer Đăng nhập V-Eco with the subtitle Đồng bộ và gửi lời mời. The server and password fields SHALL remain available under advanced options.
 
-#### Scenario: Owner acceptance
+#### Scenario: Password sign-in
 
-- **WHEN** the owner follows the design's release sign-in steps and opens next Tuesday's calendar
-- **THEN** the demo directory offers the three seeded colleagues, showing a named event for Minh, only Bận for An and an access explanation for Hoa.
+- **WHEN** the user opens the advanced options and signs in to the configured server
+- **THEN** the desktop enables server calendar sync and invitations and continues to search only the linked work directories.

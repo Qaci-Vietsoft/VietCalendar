@@ -12,7 +12,7 @@ sidebar = """<aside><div class="cta">＋ Tạo sự kiện</div><div class="sec"
 <input aria-label="Tìm người" placeholder="Tìm người" class="field" style="width:100%;font:inherit">
 <div class="row"><span class="cb" style="background:#8e3f8c">✓</span>Minh Trần</div>
 <div class="row"><span class="cb" style="background:#637080">✓</span>An Lê · Chỉ xem bận</div>
-<div class="foot">Tổ chức VietCalendar · VietCalendar Demo</div></aside>"""
+<div class="foot">Đăng nhập V-Eco · Đồng bộ và gửi lời mời</div></aside>"""
 base = template[:start] + sidebar + template[end:]
 base = base.replace('background:#c2410c">Hoa · Nghỉ phép', 'background:#626b79">Bận')
 def render(name, content='', layout=base):
@@ -26,7 +26,7 @@ def render(name, content='', layout=base):
 menu = '<div class="pop flat" style="left:185px;top:214px;width:200px"><div class="it">Chia sẻ lịch…</div></div>'
 render('overlay', layout=base.replace('</main>', '</main>' + menu))
 results = '<section style="margin:3px 0;padding:8px 10px;background:white;border:1px solid #ddd;border-radius:8px">'
-for source, person in [('Tổ chức VietCalendar', 'Minh Nguyễn'), ('Google Workspace', 'Minh Anh'), ('Microsoft 365', 'Minh Phạm')]:
+for source, person in [('Google Workspace', 'Minh Anh'), ('Microsoft 365', 'Minh Phạm')]:
     results += f'<div style="font-size:12px;color:#626267;margin-bottom:2px">{source}</div><strong>{person}</strong><div style="color:#4338ca;font-size:13px;margin:4px 0 10px">Thêm　　 Họp với…</div>'
 search_layout = base.replace('placeholder="Tìm người"', 'value="Minh" placeholder="Tìm người"')
 render('search', layout=search_layout.replace('font:inherit">', 'font:inherit">' + results + '</section>'))
@@ -35,5 +35,4 @@ render('meeting', """<h2>Họp với Minh Trần</h2><label>Khách mời</label>
 <div class="row">Minh Trần　 <span class="pill">09:00–10:00 · Bận</span></div>
 <div class="row">An Lê　　　 <span class="pill" style="background:#e5e7eb;color:#475569">09:00–10:00 · Bận</span></div>
 <label>Giờ họp</label><div class="field">10:00 – 10:30</div>
-<label>Đặt phòng · Tổ chức VietCalendar</label><div class="field">Sen　·　Trống　⌄</div>
 <div class="acts"><a>Hủy</a><span class="ok">Lưu và gửi lời mời</span></div>""")
