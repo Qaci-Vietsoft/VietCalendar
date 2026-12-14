@@ -3,6 +3,7 @@
 mod accounts;
 mod events;
 pub mod legacy;
+mod org;
 mod providers;
 mod sync;
 #[cfg(test)]
@@ -10,6 +11,7 @@ mod tests;
 
 pub use accounts::ConnectStep;
 pub use events::{EventMutation, ReminderDue, Revision, almanac};
+pub use org::*;
 pub use providers::{ConnectRequest, Secret};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::{
