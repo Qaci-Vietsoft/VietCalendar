@@ -85,3 +85,13 @@ The system SHALL support its iCalendar subset through `/calendars/{id}/import` a
 
 - **WHEN** an authorized user exports timed, date-only or recurring events with exceptions, alarms and `X-VIETCALENDAR-*` properties and imports the file within the 5 MiB / 500-event limits
 - **THEN** supported dates, zones, kinds, alarms and exceptions are retained and reimporting existing UIDs skips duplicates.
+
+### Requirement: Google Calendar and Outlook .ics timezone and recurrence compatibility
+**Đợt:** MVP
+
+The `.ics` importer SHALL map common Windows timezone identifiers (such as `SE Asia Standard Time` → `Asia/Ho_Chi_Minh`) to IANA zones and preserve `RRULE`, `EXDATE`, and `RECURRENCE-ID` semantics when importing recurring events exported from Google Calendar or Microsoft Outlook.
+
+#### Scenario: Import recurring event with Windows TZID and EXDATE
+
+- **WHEN** a user imports an `.ics` file containing `TZID=SE Asia Standard Time` and a weekly `RRULE` with one `EXDATE`
+- **THEN** VietCalendar normalizes the event timezone to `Asia/Ho_Chi_Minh` and preserves the recurrence rule and excluded date.

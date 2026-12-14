@@ -1,8 +1,8 @@
 # VietCalendar
 
-Ứng dụng lịch gốc trên máy tính (**desktop**) dành cho hệ sinh thái **F-Eco / VietSoft**: lịch âm Việt Nam, ngày lễ và nghỉ bù, mời họp, tìm giờ đồng nghiệp, đặt phòng họp và làm việc ngoại tuyến. Đây là bản **PoC** (chưa đánh số phiên bản chính thức), giao tiếp với máy chủ Rust Axum + PostgreSQL.
+Ứng dụng lịch gốc trên máy tính (**desktop**) dành cho người dùng Việt và hệ sinh thái **F-Eco / VietSoft**: dùng ngay không cần đăng nhập (lưu lịch trên máy), tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` và máy chủ Rust Axum + PostgreSQL. Đã đạt mốc **MVP** với bản thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)**.
 
-_VietCalendar is a PoC native Rust + `egui` desktop calendar for the F-Eco / VietSoft ecosystem, backed by a Rust Axum + PostgreSQL server (`apps/api-rs`). Short English notes are at the end._
+_VietCalendar is a native Rust + `egui` desktop calendar (MVP test release [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)) with local-first storage, optional Google/Microsoft/Apple CalDAV/`.ics` sync, and a Rust Axum + PostgreSQL backend (`apps/api-rs`). Short English notes are at the end._
 
 <table>
   <tr>
@@ -28,9 +28,9 @@ _VietCalendar is a PoC native Rust + `egui` desktop calendar for the F-Eco / Vie
 
 > Repo theo [quy trình phát triển VietSoft ECO-QT-01 v1.3](docs/quy-trinh/README.md).
 
-- **Đặc tả:** Đặc tả hiện hành bằng tiếng Anh trên OpenSpec **2.3.0**, gồm **12 nhóm chức năng**, **35 yêu cầu** và **53 kịch bản** (`openspec/specs/`): sự kiện và lặp lại, lịch âm và ngày lễ Việt Nam, mời họp và RSVP, tìm giờ rảnh, chia sẻ lịch, phòng và thiết bị, API đặt lịch hẹn, danh bạ, nhắc lịch, đăng nhập, ứng dụng desktop egui và đóng gói F-Eco. Mỗi yêu cầu có nhãn Đợt MVP, Beta hoặc GA.
-- **Phát triển:** Hoàn thành bản PoC: app desktop Rust + egui cho Windows, macOS và Linux, chạy được khi mất mạng và tự đồng bộ lại; máy chủ Rust Axum + PostgreSQL; đăng nhập bằng tài khoản F-Eco, cài và mở qua F-Launcher. Bộ test Rust mặc định chạy **62 bài test** (logic lịch âm, RRULE, `.ics`, API, client desktop, giao diện). GitHub Actions kiểm tra và build trên Linux, Windows và macOS, đồng thời xác minh OpenSpec, OpenAPI và các luồng API qua Docker Compose trên Linux.
-- **Tiếp theo:** Lên kế hoạch MVP cùng F-Eco/VietSoft, trong đó đã có nhập tệp `.ics`. Đề xuất [phạm vi lịch và họp](openspec/changes/align-vietsoft-scope/proposal.md) gồm đăng ký lịch qua feed `.ics`, dán hoặc nhập thời khóa biểu từ tệp và dán link họp vào sự kiện (MVP). Lấy lịch học và lịch thi từ cổng đào tạo thuộc Beta, phụ thuộc CQ1. Các đề xuất khác đang chờ trong `openspec/changes/` gồm Can Chi và sinh nhật âm lịch, gói ngày lễ có ký số, sắp xếp tên tiếng Việt, duyệt lời mời từ người lạ, cầu nối VietMail, thông báo thiết bị và tạo sự kiện bằng tiếng Việt tự nhiên.
+- **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **64 yêu cầu** và **105 kịch bản** (`openspec/specs/`).
+- **Phát triển:** Đạt mốc **MVP** với bản phát hành thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)** kèm bộ cài đặt cho Windows, macOS và Linux. Tính năng đã hoàn thiện: dùng không cần đăng nhập, lịch lưu trên máy; liên kết và đồng bộ 2 chiều Google/Microsoft, Apple qua CalDAV, link `.ics` chỉ đọc; xem lịch người khác; lịch âm và ngày lễ Việt Nam; lời mời họp tương thích Gmail, duyệt lời mời người lạ; nhắc lịch. Bộ test Rust toàn workspace chạy **147 bài test** (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện); CI trên GitHub Actions đang xanh.
+- **Tiếp theo:** Thử nghiệm bản v0.1.0 và ghi nhận phản hồi; kiểm thử Apple Calendar trên macOS; tích hợp F-Eco (VietMail, VietMeet); chuyển từ hạ tầng thử nghiệm sang môi trường production.
 
 ## Tính năng chính
 
@@ -42,7 +42,7 @@ _VietCalendar is a PoC native Rust + `egui` desktop calendar for the F-Eco / Vie
 
 ## Kiến trúc
 
-- **`apps/desktop`**: Ứng dụng desktop gốc bằng Rust + `egui`/`eframe` (`wgpu`), hỗ trợ Windows, macOS và Linux (phát triển). Đăng nhập qua F-Eco (mã khởi chạy F-Launcher hoặc PKCE trên trình duyệt) hoặc tài khoản dev cục bộ.
+- **`apps/desktop`**: Ứng dụng desktop gốc bằng Rust + `egui`/`eframe` (`wgpu`), hỗ trợ Windows, macOS và Linux. Mở trực tiếp lịch trên máy không cần đăng nhập; tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` hoặc đăng nhập F-Eco.
 - **`crates/vietcal-core` & `crates/vietcal-client`**: Thư viện Rust dùng chung — `vietcal-core` chứa logic thuần (lịch âm 1900–2099, ngày lễ, RRULE, múi giờ/DST, `.ics`) chia sẻ giữa desktop và API; `vietcal-client` là HTTP client định kiểu theo `docs/api-contract.yaml`.
 - **`apps/api-rs`**: Máy chủ API Rust Axum + PostgreSQL, xử lý dữ liệu lịch, lời mời/outbox SMTP, nhắc lịch.
 
@@ -78,7 +78,7 @@ cargo run --release -p vietcalendar-desktop
   ```sh
   VIETCALENDAR_SERVER_URL=http://127.0.0.1:3211 cargo run --release -p vietcalendar-desktop
   ```
-- Trên màn hình đăng nhập, nhập email/mật khẩu tài khoản demo bên dưới (chế độ dev nội bộ), hoặc dùng **Đăng nhập với F-Eco** (PKCE qua trình duyệt khi đã cấu hình `FECO_CLIENT_ID`, `FECO_ISSUER_URL`, `FECO_SERVER_URL`; xem thêm [docs/handoff/desktop.md](docs/handoff/desktop.md)).
+- Ứng dụng mở thẳng lịch lưu trên máy mà không cần đăng nhập. Nếu muốn thử đồng bộ với máy chủ cục bộ, mở menu tài khoản để đăng nhập bằng tài khoản demo bên dưới hoặc **Đăng nhập với F-Eco** (PKCE qua trình duyệt khi đã cấu hình `FECO_CLIENT_ID`, `FECO_ISSUER_URL`, `FECO_SERVER_URL`; xem thêm [docs/handoff/desktop.md](docs/handoff/desktop.md)).
 
 ### Tài khoản demo và địa chỉ mặc định
 
@@ -104,7 +104,7 @@ Máy chủ thử lại lỗi tạm thời với thời gian chờ tăng dần, t
 
 ## Chạy trong F-Eco / F-Launcher
 
-Tích hợp VietCalendar vào hệ sinh thái F-Eco / F-Launcher nằm trong repo F-Eco tại thư mục `integrations/vietcalendar` (hiện ở nhánh `integrate/vietcalendar`) kèm hướng dẫn `THU-NGHIEM.md` riêng. Việc build VietCalendar từ đó cần **quyền đọc (read access)** tới repo private này (`XyzHuy/vietcalendar`).
+Tích hợp VietCalendar vào hệ sinh thái F-Eco / F-Launcher nằm trong repo F-Eco tại thư mục `integrations/vietcalendar` (hiện ở nhánh `integrate/vietcalendar`) kèm hướng dẫn `THU-NGHIEM.md` riêng, sử dụng mã nguồn từ repo công khai `Qaci-Vietsoft/VietCalendar`.
 
 Manifest đóng gói nằm tại [apps/desktop/f-app.toml](apps/desktop/f-app.toml) cùng script `apps/desktop/scripts/package-feco.sh`. Việc cập nhật ứng dụng do F-Launcher (TUF) đảm nhiệm; client desktop không có trình tự cập nhật riêng.
 
@@ -157,17 +157,15 @@ Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in b�
 
 ## Giới hạn và bước tiếp theo
 
-Bản PoC dùng tài khoản demo công khai. Trước khi triển khai production, tắt dữ liệu demo (`SEED_DEMO=0`), cấu hình HTTPS và giới hạn tần suất cho API.
+Bản phát hành thử nghiệm `v0.1.0` dùng hạ tầng thử nghiệm với dữ liệu demo khi bật máy chủ cục bộ. Trước khi chuyển sang production, tắt dữ liệu demo (`SEED_DEMO=0`), cấu hình HTTPS và giới hạn tần suất cho API.
 
-API có endpoint cho khách ngoài đọc lời mời và quản lý lịch hẹn. Giao diện desktop hỗ trợ trả lời lời mời nội bộ.
-
-Các hạng mục như phản hồi iMIP qua email, đồng bộ lịch ngoài và đăng ký nguồn `.ics` nằm trong [lộ trình](docs/roadmap.md).
+Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tích hợp F-Eco (VietMail, VietMeet) và chuyển sang hạ tầng production theo [lộ trình](docs/roadmap.md).
 
 ---
 
 ## English
 
-VietCalendar is a PoC (unversioned) **native Rust + `egui` desktop calendar** for the **F-Eco / VietSoft** ecosystem (`apps/desktop`, targeting Windows and macOS, with Linux for development). It signs in via F-Eco (F-Launcher launch code or browser PKCE) and talks to a **Rust Axum + PostgreSQL** server (`apps/api-rs`), sharing domain logic through `crates/vietcal-core` and `crates/vietcal-client`.
+VietCalendar is an MVP test release ([v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)) **native Rust + `egui` desktop calendar** for Vietnamese users and the **F-Eco / VietSoft** ecosystem (`apps/desktop`, targeting Windows, macOS, and Linux). It works local-first without sign-in and optionally syncs with Google, Microsoft, Apple CalDAV, read-only `.ics` feeds, or a **Rust Axum + PostgreSQL** server (`apps/api-rs`), sharing domain logic through `crates/vietcal-core` and `crates/vietcal-client`.
 
 ```sh
 # 1. Start the API + PostgreSQL + Mailpit server
@@ -179,6 +177,6 @@ cargo run --release -p vietcalendar-desktop
 
 Demo accounts (password `VietCalendarDemo`): `admin@vietcalendar.local`, `linh@vietcalendar.local`, `minh@vietcalendar.local`. Mailpit is at `http://localhost:8025`.
 
-For F-Eco / F-Launcher integration, see `integrations/vietcalendar` (currently on branch `integrate/vietcalendar`) and its `THU-NGHIEM.md` in the F-Eco repository; building VietCalendar there requires read access to this private repo. Architecture, tests, CI matrix, repository layout, and roadmap limits are detailed in the Vietnamese sections above and in [docs/roadmap.md](docs/roadmap.md).
+For F-Eco / F-Launcher integration, see `integrations/vietcalendar` (currently on branch `integrate/vietcalendar`) and its `THU-NGHIEM.md` in the F-Eco repository, which builds from this public `Qaci-Vietsoft/VietCalendar` repository. Architecture, tests, CI matrix, repository layout, and roadmap limits are detailed in the Vietnamese sections above and in [docs/roadmap.md](docs/roadmap.md).
 
 For the MVP test deployment setup, see [deploy/test/README.md](deploy/test/README.md).
