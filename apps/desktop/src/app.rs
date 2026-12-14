@@ -45,7 +45,7 @@ use crate::widgets::popovers::{
 use crate::widgets::vs::{VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_message};
 use crate::widgets::{HeaderState, SidebarState, show_header, show_sidebar};
 use crate::workspace::Workspace;
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, Timelike};
 use egui::{Color32, Frame, Key, Margin, Rect, RichText, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
@@ -1540,6 +1540,23 @@ fn user_initials(name: &str) -> String {
     }
 }
 
+fn log_frames_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var("VIETCAL_LOG_FRAMES")
+            .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+            .unwrap_or(false)
+    })
+}
+
+/// Delay until the next minute boundary so the clock/now-line updates at most
+/// once per minute when idle instead of repainting continuously.
+pub(crate) fn next_clock_repaint_delay(now_time: NaiveTime) -> std::time::Duration {
+    let secs_until_next_minute = 60u64.saturating_sub(u64::from(now_time.second().min(59)));
+    std::time::Duration::from_secs(secs_until_next_minute.max(1))
+        + std::time::Duration::from_millis(50)
+}
+
 impl eframe::App for VietCalendarApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.is_signed_in() {
@@ -1572,6 +1589,13 @@ impl eframe::App for VietCalendarApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if log_frames_enabled() {
+            eprintln!(
+                "[vietcalendar] frame={} causes={:?}",
+                ctx.cumulative_pass_nr(),
+                ctx.repaint_causes()
+            );
+        }
         if !self.fonts_configured {
             crate::fonts::configure_vietnamese_fonts(&ctx);
             self.fonts_configured = true;
@@ -1591,6 +1615,13 @@ impl eframe::App for VietCalendarApp {
         if !self.is_signed_in() {
             self.show_sign_in_ui(ui, &tokens);
             return;
+        }
+
+        if self.auth_state != AuthUiState::Fixture {
+            let now = Local::now();
+            self.today = now.date_naive();
+            self.now_time = now.time();
+            ctx.request_repaint_after(next_clock_repaint_delay(self.now_time));
         }
 
         if self.source.poll() {

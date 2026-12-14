@@ -106,6 +106,7 @@ cargo run --release -p vietcalendar-desktop
   VIETCALENDAR_SERVER_URL=http://127.0.0.1:3211 cargo run --release -p vietcalendar-desktop
   ```
 - Ứng dụng mở thẳng lịch lưu trên máy mà không cần đăng nhập. Nếu muốn thử với máy chủ cục bộ, bấm **Đăng nhập V-Eco** ở cuối thanh bên rồi mở **Nâng cao · Máy chủ và mật khẩu** để dùng tài khoản demo bên dưới, hoặc dùng nút **Đăng nhập V-Eco** (PKCE qua trình duyệt khi đã cấu hình `FECO_CLIENT_ID`, `FECO_ISSUER_URL`, `FECO_SERVER_URL`; xem thêm [docs/handoff/desktop.md](docs/handoff/desktop.md)).
+- Mặc định ứng dụng ưu tiên GPU tích hợp (`PowerPreference::LowPower`) để tránh đánh thức card đồ họa rời trên laptop (đặc biệt trên Windows). Nếu muốn dùng GPU hiệu năng cao, đặt `VIETCAL_GPU=high` (hoặc `WGPU_POWER_PREF=high`).
 
 ### Tài khoản demo và địa chỉ mặc định
 
