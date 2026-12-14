@@ -180,7 +180,7 @@ fn title_for(screen: &AccountScreen) -> &'static str {
         AccountScreen::Other => "Thêm lịch khác",
         AccountScreen::Checklist(_) => "Chọn lịch",
         AccountScreen::ConfirmRemove(_) => "Gỡ tài khoản",
-        AccountScreen::Feco => "Kết nối F-Eco",
+        AccountScreen::Feco => "Kết nối V-Eco",
         AccountScreen::Person => "Thêm lịch người khác",
         AccountScreen::ShareCalendar(_) => "Chia sẻ lịch",
         AccountScreen::Closed | AccountScreen::Choose => "",
@@ -796,7 +796,7 @@ fn show_feco(
             ui,
             tokens,
             VsTone::Ok,
-            &format!("Đã kết nối F-Eco: {who}"),
+            &format!("Đã kết nối V-Eco: {who}"),
             |_| {},
         );
         ui.add_space(12.0);
@@ -808,7 +808,7 @@ fn show_feco(
                 if vs_button(
                     ui,
                     tokens,
-                    "Đăng xuất F-Eco",
+                    "Đăng xuất V-Eco",
                     VsButtonVariant::DangerOutline,
                     0.0,
                     false,
@@ -822,11 +822,7 @@ fn show_feco(
         });
         return;
     }
-    body(
-        ui,
-        tokens,
-        "Đăng nhập F-Eco để dùng VietMail, VietMeet và lịch của tổ chức: mời họp, tìm đồng nghiệp, đặt phòng. Lịch trên máy vẫn dùng bình thường nếu bạn không đăng nhập.",
-    );
+    body(ui, tokens, "Đồng bộ và gửi lời mời");
     if let Some(err) = feco.error {
         ui.add_space(8.0);
         vs_message(ui, tokens, VsTone::Error, err, |_| {});
@@ -842,16 +838,7 @@ fn show_feco(
             );
         });
     }
-    field_label(ui, tokens, "Máy chủ");
-    text_field(
-        ui,
-        feco.server_url,
-        "http://127.0.0.1:3000",
-        "Máy chủ F-Eco",
-        false,
-        !feco.busy,
-    );
-    let (b, p) = footer(ui, tokens, "Đóng", "Đăng nhập F-Eco", !feco.busy);
+    let (b, p) = footer(ui, tokens, "Đóng", "Đăng nhập V-Eco", !feco.busy);
     if b {
         *close = true;
     }
@@ -863,14 +850,23 @@ fn show_feco(
         ui,
         tokens,
         if state.show_dev_login {
-            "Ẩn đăng nhập bằng mật khẩu"
+            "Ẩn tùy chọn nâng cao"
         } else {
-            "Đăng nhập bằng mật khẩu"
+            "Nâng cao · Máy chủ và mật khẩu"
         },
     ) {
         state.show_dev_login = !state.show_dev_login;
     }
     if state.show_dev_login {
+        field_label(ui, tokens, "Máy chủ");
+        text_field(
+            ui,
+            feco.server_url,
+            "https://vietcalendar-api.onrender.com",
+            "Máy chủ",
+            false,
+            !feco.busy,
+        );
         field_label(ui, tokens, "Email");
         text_field(
             ui,
@@ -910,6 +906,11 @@ fn show_person(
     close: &mut bool,
 ) {
     ui.add_space(6.0);
+    if !crate::org::SERVER_DIRECTORY_ENABLED {
+        body(ui, tokens, crate::org::WORK_DIRECTORY_REQUIRED);
+        *close = link_button(ui, tokens, "Đóng");
+        return;
+    }
     body(
         ui,
         tokens,
@@ -921,7 +922,7 @@ fn show_person(
             ui,
             tokens,
             VsTone::Info,
-            "Cần đăng nhập F-Eco để tìm người trong tổ chức.",
+            "Cần đăng nhập V-Eco để dùng danh bạ máy chủ.",
             |_| {},
         );
         ui.add_space(10.0);
@@ -933,7 +934,7 @@ fn show_person(
                 if vs_button(
                     ui,
                     tokens,
-                    "Đăng nhập F-Eco",
+                    "Đăng nhập V-Eco",
                     VsButtonVariant::Primary,
                     0.0,
                     true,
@@ -1313,7 +1314,7 @@ fn show_menu(
                         }
                         separator(ui, tokens);
                         if is_feco {
-                            if item(ui, "Tài khoản F-Eco…", false) {
+                            if item(ui, "Tài khoản V-Eco…", false) {
                                 *action = AccountDialogAction::OpenFeco;
                                 done = true;
                             }
@@ -1441,49 +1442,67 @@ pub fn calendar_picker(
             format!("{}{}", c.name, account)
         })
         .unwrap_or_else(|| "Chọn lịch".to_string());
-    let cb = egui::ComboBox::from_id_salt(salt.to_string())
-        .selected_text(current)
-        .width(width)
-        .show_ui(ui, |ui| {
-            if groups.is_empty() {
-                for c in calendars.iter().filter(|c| writable(c)) {
-                    ui.selectable_value(selected, c.id.clone(), &c.name);
+    ui.scope(|ui| {
+        let width = width.min(ui.available_width());
+        ui.set_width(width);
+        egui::ComboBox::from_id_salt(salt)
+            .selected_text(&current)
+            .width(width)
+            .truncate()
+            .show_ui(ui, |ui| {
+                if groups.is_empty() {
+                    for cal in calendars.iter().filter(|cal| writable(cal)) {
+                        let button = egui::Button::selectable(*selected == cal.id, &cal.name);
+                        if ui.add(button.truncate()).on_hover_text(&cal.name).clicked() {
+                            selected.clone_from(&cal.id);
+                        }
+                    }
+                    return;
                 }
-                return;
-            }
-            for group in groups {
-                ui.label(
-                    RichText::new(&group.label)
-                        .font(font_bold(12.0))
-                        .color(tokens.muted_fg),
-                );
-                for gc in &group.calendars {
-                    let Some(cal) = calendars.iter().find(|c| c.id == gc.id) else {
-                        continue;
-                    };
-                    let can = writable(cal) && gc.writable;
-                    let color = tokens.resolve_calendar_color(&cal.color);
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        let (dot, _) =
-                            ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 5.0, color);
+                for group in groups {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&group.label)
+                                .font(font_bold(12.0))
+                                .color(tokens.muted_fg),
+                        )
+                        .truncate(),
+                    );
+                    for gc in &group.calendars {
+                        let Some(cal) = calendars.iter().find(|c| c.id == gc.id) else {
+                            continue;
+                        };
+                        let can = writable(cal) && gc.writable;
+                        let color = tokens.resolve_calendar_color(&cal.color);
+                        let dot = egui::Atom::paint(vec2(10.0, 10.0), |ui, args| {
+                            ui.painter().circle_filled(args.rect.center(), 5.0, color);
+                        });
+                        let lock = egui::Atom::paint(vec2(14.0, 14.0), |ui, args| {
+                            if !can {
+                                paint_icon(ui.painter(), args.rect, Icon::Lock, tokens.muted_fg);
+                            }
+                        });
                         let label = if can {
                             cal.name.clone()
                         } else {
                             format!("{} · chỉ đọc", cal.name)
                         };
-                        ui.add_enabled_ui(can, |ui| {
-                            ui.selectable_value(selected, cal.id.clone(), label);
-                        });
-                        if !can {
-                            let (r, _) =
-                                ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
-                            paint_icon(ui.painter(), r, Icon::Lock, tokens.muted_fg);
+                        let button = egui::Button::selectable(*selected == cal.id, (dot, &label))
+                            .right_text(lock)
+                            .min_size(vec2(ui.available_width(), 0.0))
+                            .truncate();
+                        let response = ui
+                            .add_enabled(can, button)
+                            .on_hover_text(&label)
+                            .on_disabled_hover_text(&label);
+                        if response.clicked() {
+                            selected.clone_from(&cal.id);
                         }
-                    });
+                    }
                 }
-            }
-        });
-    cb.response
+            })
+            .response
+            .on_hover_text(current)
+    })
+    .inner
 }

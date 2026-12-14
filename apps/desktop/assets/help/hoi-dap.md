@@ -8,9 +8,9 @@ Lịch đó được chia sẻ cho bạn với quyền thấp hơn. Ứng dụng
 
 Lịch có biểu tượng khóa là chỉ đọc: liên kết .ics, lịch ngày lễ hoặc lịch được chia sẻ chỉ xem. Lịch Google, Microsoft, Apple của bạn thì sửa được và được gửi lên nơi gốc.
 
-## Vì sao không thấy mời họp, Tìm người hay đặt phòng?
+## Tìm người và gửi lời mời cần tài khoản nào?
 
-Các tính năng này cần tài khoản F-Eco. Bấm **Đăng nhập F-Eco** ở thanh bên, hoặc dùng **Lịch người khác** → **+**.
+**Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365. Để gửi lời mời, bấm **Đăng nhập V-Eco** ở thanh bên.
 
 ## Vì sao tôi chỉ thấy “bận” mà không thấy tên sự kiện?
 

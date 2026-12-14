@@ -5,7 +5,12 @@ use crate::data::{
     Calendar, CalendarGroup, CalendarSource, EffectiveRole, MutationOutcome, Occurrence,
     map_occurrence,
 };
-use chrono::{Datelike, NaiveDate, TimeZone};
+use crate::org::{
+    AddPersonOutcome, OrgFollowMode, OrgPerson, OrgSearchGroup, OrgSource, SubjectAvailability,
+    group_from_store,
+};
+use crate::people::{FollowedPerson, PersonAccess, PersonOverlay};
+use chrono::{Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -16,8 +21,10 @@ use vietcal_client::{
     TimetableImportResult,
 };
 use vietcal_store::{
-    AccountId, AccountView, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT, EventMutation,
-    EventSync, Provider, Secret, Store, StoreChange, StoreError, SyncState,
+    AccountId, AccountView, Availability, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT,
+    EventMutation, EventSync, Follow, FollowMode, FollowOverlay, OrgSource as StoreOrgSource,
+    PeopleGroup, Person as StorePerson, Provider, Secret, Store, StoreChange, StoreError, Subject,
+    SyncState, UtcRange,
 };
 
 pub use vietcal_store::SyncState as AccountSyncState;
@@ -201,6 +208,17 @@ enum Msg {
     Imported(Result<ImportResult, String>),
     Timetable(Result<TimetableImportResult, String>),
     Refreshed,
+    OrgSearch {
+        seq: u64,
+        groups: Vec<PeopleGroup>,
+    },
+    OrgAdded {
+        source: OrgSource,
+        result: Result<Follow, StoreError>,
+    },
+    OrgConsent(Result<(), String>),
+    OrgFreeBusy(HashMap<String, SubjectAvailability>),
+    OrgOverlays(Vec<PersonOverlay>),
 }
 
 pub struct DeviceSource {
@@ -231,6 +249,15 @@ pub struct DeviceSource {
     timetable_import: Option<Result<TimetableImportResult, String>>,
     refreshing: usize,
     sync_task: Option<tokio::task::JoinHandle<()>>,
+    // Store-backed organization search, follows, overlays & availability
+    org_search_seq: u64,
+    org_search_query: String,
+    org_search_groups: Vec<OrgSearchGroup>,
+    org_add_result: Option<AddPersonOutcome>,
+    org_free_busy_result: Option<HashMap<String, SubjectAvailability>>,
+    org_follows: Vec<Follow>,
+    org_overlays: Vec<PersonOverlay>,
+    org_consent_pending_query: Option<String>,
 }
 
 impl Drop for DeviceSource {
@@ -278,11 +305,20 @@ impl DeviceSource {
             timetable_import: None,
             refreshing: 0,
             sync_task: None,
+            org_search_seq: 0,
+            org_search_query: String::new(),
+            org_search_groups: Vec::new(),
+            org_add_result: None,
+            org_free_busy_result: None,
+            org_follows: Vec::new(),
+            org_overlays: Vec::new(),
+            org_consent_pending_query: None,
         };
         // The device group is available immediately, even before linked accounts load.
         if let Ok(accounts) = source.rt.block_on(load_accounts(&source.store)) {
             source.apply_accounts(accounts);
         }
+        source.org_follows = source.store.person_calendars().unwrap_or_default();
         source.spawn_change_listener();
         let guard = source.rt.enter();
         source.sync_task = Some(source.store.start_sync());
@@ -626,6 +662,61 @@ impl CalendarSource for DeviceSource {
                     self.refreshing = self.refreshing.saturating_sub(1);
                     self.loaded_range = None;
                     self.requested_range = None;
+                    self.org_follows = self.store.person_calendars().unwrap_or_default();
+                }
+                Msg::OrgSearch { seq, groups } => {
+                    if seq == self.org_search_seq {
+                        self.org_search_groups = groups.into_iter().map(group_from_store).collect();
+                    }
+                }
+                Msg::OrgAdded { source, result } => match result {
+                    Ok(follow) => {
+                        self.org_follows = self.store.person_calendars().unwrap_or_default();
+                        let mode = match follow.mode {
+                            FollowMode::Details => OrgFollowMode::Details,
+                            FollowMode::BusyOnly => OrgFollowMode::BusyOnly,
+                        };
+                        self.org_add_result = Some(AddPersonOutcome::Added {
+                            id: follow.id.to_string(),
+                            source: OrgSource::from_store(&follow.source),
+                            person: OrgPerson {
+                                opaque_id: follow.person.opaque_id,
+                                name: follow.person.name,
+                                email: follow.person.email,
+                                department: None,
+                            },
+                            mode,
+                        });
+                    }
+                    Err(StoreError::ReadOnly) => {
+                        self.org_add_result = Some(AddPersonOutcome::Denied(
+                            "Không có quyền xem lịch của người này.".to_string(),
+                        ));
+                    }
+                    Err(StoreError::ReauthRequired) => {
+                        self.org_add_result = Some(AddPersonOutcome::ConsentRequired(source));
+                    }
+                    Err(err) => {
+                        self.org_add_result = Some(AddPersonOutcome::Failed(store_error_text(err)));
+                    }
+                },
+                Msg::OrgConsent(res) => match res {
+                    Ok(()) => {
+                        if let Some(q) = self.org_consent_pending_query.take() {
+                            let ctx = self.ctx.clone();
+                            self.org_search_people(&q, &ctx);
+                        }
+                    }
+                    Err(err) => {
+                        self.org_consent_pending_query = None;
+                        self.error = Some(err);
+                    }
+                },
+                Msg::OrgFreeBusy(map) => {
+                    self.org_free_busy_result = Some(map);
+                }
+                Msg::OrgOverlays(overlays) => {
+                    self.org_overlays = overlays;
                 }
             }
         }
@@ -977,6 +1068,304 @@ impl CalendarSource for DeviceSource {
     fn take_timetable_import(&mut self) -> Option<Result<TimetableImportResult, String>> {
         self.timetable_import.take()
     }
+
+    fn set_org_session(
+        &mut self,
+        server: &str,
+        user_id: &str,
+        client: Option<vietcal_client::Client>,
+    ) {
+        let session = client.map(|c| {
+            (
+                StoreOrgSource::VietCalendar {
+                    server: server.trim_end_matches('/').to_string(),
+                    user_id: user_id.to_string(),
+                },
+                c,
+            )
+        });
+        self.store.set_org_session(session);
+        self.org_follows = self.store.person_calendars().unwrap_or_default();
+        self.org_overlays.clear();
+        self.org_search_groups.clear();
+    }
+
+    fn org_follows(&self) -> Option<Vec<FollowedPerson>> {
+        Some(
+            self.org_follows
+                .iter()
+                .enumerate()
+                .map(|(idx, f)| FollowedPerson {
+                    id: f.id.to_string(),
+                    name: f.person.name.clone(),
+                    email: f.person.email.clone(),
+                    department_id: None,
+                    color_index: idx % crate::people::MAX_FOLLOWED_PEOPLE,
+                    shown: f.visible,
+                })
+                .collect(),
+        )
+    }
+
+    fn set_org_follow_visible(&mut self, follow_id: &str, visible: bool) {
+        if let Some(id) = parse_calendar(follow_id) {
+            let _ = self.store.set_person_calendar_visible(id, visible);
+            self.org_follows = self.store.person_calendars().unwrap_or_default();
+        }
+    }
+
+    fn org_search_people(&mut self, query: &str, _ctx: &egui::Context) {
+        self.org_search_seq = self.org_search_seq.wrapping_add(1);
+        let seq = self.org_search_seq;
+        self.org_search_query = query.to_string();
+        let q = query.trim().to_string();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let groups = store.search_people(&q).await;
+            Msg::OrgSearch { seq, groups }
+        });
+    }
+
+    fn org_search_groups(&self, _query: &str) -> Vec<OrgSearchGroup> {
+        self.org_search_groups.clone()
+    }
+
+    fn org_add_person(
+        &mut self,
+        source: &OrgSource,
+        person: &OrgPerson,
+        _ctx: &egui::Context,
+    ) -> Option<AddPersonOutcome> {
+        let Some(store_source) = source.to_store() else {
+            return Some(AddPersonOutcome::Failed(
+                "Nguồn tài khoản chưa sẵn sàng.".to_string(),
+            ));
+        };
+        let store_person = StorePerson {
+            opaque_id: person.opaque_id.clone(),
+            name: person.name.clone(),
+            email: person.email.clone(),
+        };
+        let src_clone = source.clone();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let result = store
+                .add_person_calendar(&store_source, &store_person)
+                .await;
+            Msg::OrgAdded {
+                source: src_clone,
+                result,
+            }
+        });
+        Some(AddPersonOutcome::Pending)
+    }
+
+    fn take_org_add_result(&mut self) -> Option<AddPersonOutcome> {
+        self.org_add_result.take()
+    }
+
+    fn org_request_consent(&mut self, source: &OrgSource, _ctx: &egui::Context) {
+        let Some(store_source) = source.to_store() else {
+            return;
+        };
+        self.org_consent_pending_query = Some(self.org_search_query.clone());
+        let store = self.store.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let res = match store.begin_org_consent(&store_source).await {
+                Ok(ConnectStep::Connected(_) | ConnectStep::NeedsCalendarChoice(_)) => Ok(()),
+                Ok(ConnectStep::BrowserOpened(_)) => return,
+                Err(err) => Err(store_error_text(err)),
+            };
+            let _ = tx.send(Msg::OrgConsent(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn fetch_overlays(
+        &mut self,
+        people: &[FollowedPerson],
+        start: NaiveDate,
+        end: NaiveDate,
+        _with_busy: bool,
+        _ctx: &egui::Context,
+    ) {
+        self.org_follows = self.store.person_calendars().unwrap_or_default();
+        let start_utc = local_naive_to_utc(start.and_hms_opt(0, 0, 0).unwrap());
+        let end_utc = local_naive_to_utc(
+            (end + chrono::Duration::days(1))
+                .and_hms_opt(0, 0, 0)
+                .unwrap(),
+        );
+        let range = UtcRange {
+            start: start_utc,
+            end: end_utc,
+        };
+        let tasks: Vec<(FollowedPerson, CalendarId, FollowMode)> = self
+            .org_follows
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, f)| {
+                let id_str = f.id.to_string();
+                let ui_person = people
+                    .iter()
+                    .find(|p| p.id == id_str || p.email.eq_ignore_ascii_case(&f.person.email))
+                    .cloned()
+                    .unwrap_or(FollowedPerson {
+                        id: id_str,
+                        name: f.person.name.clone(),
+                        email: f.person.email.clone(),
+                        department_id: None,
+                        color_index: idx % crate::people::MAX_FOLLOWED_PEOPLE,
+                        shown: f.visible,
+                    });
+                ui_person.shown.then_some((ui_person, f.id, f.mode))
+            })
+            .collect();
+        if tasks.is_empty() {
+            self.org_overlays.clear();
+            return;
+        }
+        let store = self.store.clone();
+        self.spawn(async move {
+            let mut out = Vec::with_capacity(tasks.len());
+            for (person, cal_id, fallback_mode) in tasks {
+                let overlay = match store.person_calendar_occurrences(cal_id, range).await {
+                    Ok(FollowOverlay::Details(items)) => PersonOverlay {
+                        person,
+                        access: PersonAccess::Details,
+                        events: items.into_iter().filter_map(map_occurrence).collect(),
+                        busy: Vec::new(),
+                    },
+                    Ok(FollowOverlay::BusyOnly(ranges)) => PersonOverlay {
+                        person,
+                        access: PersonAccess::Busy,
+                        events: Vec::new(),
+                        busy: ranges
+                            .into_iter()
+                            .map(|r| {
+                                (
+                                    r.start.with_timezone(&Local).naive_local(),
+                                    r.end.with_timezone(&Local).naive_local(),
+                                )
+                            })
+                            .collect(),
+                    },
+                    Ok(FollowOverlay::Denied) => PersonOverlay {
+                        person,
+                        access: PersonAccess::None,
+                        events: Vec::new(),
+                        busy: Vec::new(),
+                    },
+                    Err(_) => PersonOverlay {
+                        person,
+                        access: match fallback_mode {
+                            FollowMode::Details => PersonAccess::Details,
+                            FollowMode::BusyOnly => PersonAccess::Busy,
+                        },
+                        events: Vec::new(),
+                        busy: Vec::new(),
+                    },
+                };
+                out.push(overlay);
+            }
+            Msg::OrgOverlays(out)
+        });
+    }
+
+    fn get_overlays(&self) -> &[PersonOverlay] {
+        &self.org_overlays
+    }
+
+    fn org_free_busy(
+        &mut self,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        subjects: &[String],
+        _ctx: &egui::Context,
+    ) {
+        let range = UtcRange {
+            start: local_naive_to_utc(start),
+            end: local_naive_to_utc(end),
+        };
+        let mut resolved: Vec<(String, Option<Subject>)> = Vec::with_capacity(subjects.len());
+        for email in subjects {
+            let subject = self
+                .org_follows
+                .iter()
+                .find(|f| f.person.email.eq_ignore_ascii_case(email))
+                .map(|f| Subject::Follow(f.id))
+                .or_else(|| {
+                    self.org_search_groups.iter().find_map(|g| {
+                        let store_src = g.source.to_store()?;
+                        g.people
+                            .iter()
+                            .find(|p| p.email.eq_ignore_ascii_case(email))
+                            .map(|p| Subject::Person {
+                                source: store_src,
+                                person: StorePerson {
+                                    opaque_id: p.opaque_id.clone(),
+                                    name: p.name.clone(),
+                                    email: p.email.clone(),
+                                },
+                            })
+                    })
+                });
+            resolved.push((email.to_lowercase(), subject));
+        }
+        let store = self.store.clone();
+        self.spawn(async move {
+            let query_subjects: Vec<Subject> =
+                resolved.iter().filter_map(|(_, s)| s.clone()).collect();
+            let results = if query_subjects.is_empty() {
+                Vec::new()
+            } else {
+                store.free_busy(range, &query_subjects).await
+            };
+            let mut iter = results.into_iter();
+            let mut map = HashMap::new();
+            for (email, subj) in resolved {
+                let avail = if subj.is_some() {
+                    match iter.next() {
+                        Some(Availability::Known(ranges)) => SubjectAvailability::Known(
+                            ranges
+                                .into_iter()
+                                .map(|r| {
+                                    (
+                                        r.start.with_timezone(&Local).naive_local(),
+                                        r.end.with_timezone(&Local).naive_local(),
+                                    )
+                                })
+                                .collect(),
+                        ),
+                        Some(Availability::Denied) => SubjectAvailability::Denied,
+                        Some(Availability::Unavailable) | None => {
+                            SubjectAvailability::Unavailable("Không đọc được lịch bận.".to_string())
+                        }
+                    }
+                } else {
+                    SubjectAvailability::Unavailable(
+                        "Không rõ lịch ngoài danh bạ đã kết nối.".to_string(),
+                    )
+                };
+                map.insert(email, avail);
+            }
+            Msg::OrgFreeBusy(map)
+        });
+    }
+
+    fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
+        self.org_free_busy_result.take()
+    }
+}
+
+fn local_naive_to_utc(dt: NaiveDateTime) -> chrono::DateTime<Utc> {
+    Local
+        .from_local_datetime(&dt)
+        .earliest()
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc.from_utc_datetime(&dt))
 }
 
 /// Placeholder before the device store is opened (first frame) or when it cannot be opened.

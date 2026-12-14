@@ -561,81 +561,36 @@ fn pending_stranger_invitation_approval_and_trust() {
     assert!(harness.query_all_by_label("Họp từ người lạ").count() >= 1);
 }
 
-// OpenSpec Scenario (availability): So sánh quyền xem chi tiết, rảnh/bận và không có quyền
 #[test]
-fn tim_nguoi_overlay_details_and_busy() {
+fn people_search_explains_work_account_requirement_without_a_linked_directory() {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_eframe(|_cc| test_app());
     harness.run();
-
-    // Search "tran ha" without diacritics and add Trần Thu Hà (details access)
     harness.get_by_label("Tìm người").click();
     harness.run();
     harness.get_by_label("Tìm người").type_text("tran ha");
     harness.run();
-    harness.get_by_label("Trần Thu Hà · Sản phẩm").click();
-    harness.run();
-    assert_eq!(harness.state().followed_people.len(), 1);
-    assert!(harness.query_by_label("Họp khách hàng").is_some());
 
-    // Search "minh" and add Lê Quang Minh (busy-only access)
-    harness.get_by_label("Tìm người").click();
-    harness.run();
-    harness.get_by_label("Tìm người").type_text("minh");
-    harness.run();
-    harness.get_by_label("Lê Quang Minh · Kỹ thuật").click();
-    harness.run();
-    assert_eq!(harness.state().followed_people.len(), 2);
-    assert!(harness.query_all_by_label("Bận").next().is_some());
-
-    // Remove Lê Quang Minh
-    harness.get_by_label("Bỏ Lê Quang Minh").click();
-    harness.run();
-    assert_eq!(harness.state().followed_people.len(), 1);
+    harness.get_by_label("Tìm người cần tài khoản công ty Google Workspace hoặc Microsoft 365.");
+    assert!(harness.query_by_label("Thêm Trần Thu Hà").is_none());
 }
 
-// OpenSpec Scenario (resources-rooms): Đặt trùng và đặt liền kề
 #[test]
-fn room_picker_shows_conflict_when_overlapping() {
+fn room_picker_is_hidden_in_the_full_event_editor() {
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_eframe(|_cc| test_app());
     harness.run();
 
-    // Open Quick-create -> Thêm tùy chọn -> Editor at 10:00–11:00 (overlaps Demo sprint in Phòng Sen)
     harness.key_press(egui::Key::C);
     harness.run();
     harness.get_by_label("Thêm tùy chọn").click();
     harness.run();
-    harness.run();
 
-    if let Some(ed) = &mut harness.state_mut().event_editor {
-        ed.start_time = "10:00".to_string();
-        ed.end_time = "11:00".to_string();
-    }
-    harness.get_by_label("+ Chọn phòng").click();
-    harness.run();
-    harness.run();
-    assert!(
-        harness
-            .state()
-            .event_editor
-            .as_ref()
-            .unwrap()
-            .room_picker_open,
-        "room_picker_open should be true"
-    );
-
-    harness.get_by_label("Phòng Sen").click();
-    harness.run();
-    harness.run();
-
-    assert!(
-        harness
-            .query_by_label("Cảnh báo trùng phòng: Phòng Sen đang bận trong khung giờ này.")
-            .is_some()
-    );
+    assert!(harness.state().event_editor.is_some());
+    assert!(harness.query_by_label("Đặt phòng").is_none());
+    assert!(harness.query_by_label("+ Chọn phòng").is_none());
 }
 
 // OpenSpec Scenario (calendar-events): Xuất rồi nhập sự kiện được hỗ trợ

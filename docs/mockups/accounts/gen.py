@@ -14,11 +14,11 @@ def grid(evs=True):
 def row(color,name,on=True,hover=False):
     cb='<span class="cb" style="background:%s">✓</span>'%color if on else '<span class="cb off" style="border-color:%s"></span>'%color
     return '<div class="row%s">%s%s%s</div>'%(' hover' if hover else '',cb,name,'<span class="more">⋯</span>' if hover else '')
-FECO='<div class="av">☺</div><div><b>Đăng nhập F-Eco</b><span>Kết nối VietMail, VietMeet và tổ chức</span></div>'
+FECO='<div class="av">☺</div><div><b>Đăng nhập V-Eco</b><span>Đồng bộ và gửi lời mời</span></div>'
 def sidebar(mine,others=None,plus=None):
     h='<aside><div class="cta">＋ Tạo sự kiện</div><div class="sec">Lịch của tôi<span class="plus%s">＋</span></div>'%(' on' if plus=='mine' else '')+''.join(mine)
     if others is not None:
-        h+='<div class="sec">Lịch người khác<span class="plus%s">＋</span></div>'%(' on' if plus=='other' else '')+''.join(others)
+        h+='<div class="sec">Lịch người khác</div><input aria-label="Tìm người" placeholder="Tìm người" class="field" style="width:100%;font:inherit">'+''.join(others)
     return h+'<div class="foot">'+FECO+'</div></aside>'
 def page(name,side,overlay='',evs=True,note=None):
     main='<div class="card"><div class="tb"><h1>Tháng 12, 2026</h1><span>Hôm nay　‹　›</span></div>%s%s</div>'%(grid(evs),note or '')
@@ -62,9 +62,8 @@ def opt(c,n,cur=False,dim=False):
     return '<div class="opt%s%s"><i class="dot" style="background:%s"></i>%s%s</div>'%(' cur' if cur else '',' dim' if dim else '',c,n,' 🔒' if dim else '')
 page('event',sidebar(groups(),others),'<div class="scrim"></div><div class="dlg" style="width:520px"><h2>Sự kiện mới</h2><div class="field" style="color:#1d1d1f">Họp nhóm</div><label>Ngày giờ</label><div class="field" style="color:#1d1d1f">Thứ Hai 14/12/2026 · 09:00 – 10:00</div><label>Lịch</label><div class="sel"><span><i class="dot" style="background:%s"></i>&nbsp; Linh Nguyễn · linh@gmail.com</span><span>⌄</span></div><div class="pop" style="position:static;margin-top:6px;box-shadow:0 6px 18px rgba(0,0,0,.12)"><div class="grp">Thiết bị này</div>%s<div class="grp">linh@gmail.com</div>%s%s%s%s<div class="grp">linh@congty.vn</div>%s<div class="grp">Lịch .ics</div>%s</div></div>'%(I,opt(G,'Cá nhân'),opt(I,'Linh Nguyễn',cur=True),opt(O,'Gia đình'),opt(B,'Công việc'),opt(P,'Ngày lễ ở Việt Nam',dim=True),opt('#c2410c','Lịch cơ quan'),opt('#8e3f8c','Lịch thi học kỳ',dim=True)))
 page('pick',SB,dlg('Chọn lịch','<p><b>linh@gmail.com</b> · chọn các lịch muốn xem và đồng bộ hai chiều.</p>'+cal(I,'Linh Nguyễn')+cal(O,'Gia đình')+cal(B,'Công việc')+cal('#0f766e','Dự án')+cal(P,'Ngày lễ ở Việt Nam <span style="color:#626267;font-size:12px">· chỉ đọc</span>',False)+'<div class="note">Sự kiện bạn tạo hoặc sửa ở các lịch ghi được sẽ được gửi lên Google.</div>','Xong'))
-person=lambda n,s,x='':'<div class="ppl"><div class="av">%s</div><div><b style="color:#1d1d1f">%s</b><small>%s</small></div>%s</div>'%(''.join(w[0] for w in n.split()),n,s,x)
-page('person',sidebar(mine,others,plus='other'),'<div class="scrim"></div><div class="dlg"><h2>Thêm lịch người khác</h2><p>Chỉ xem được lịch của người đã chia sẻ cho bạn hoặc người trong tổ chức.</p><div class="field" style="color:#1d1d1f">Mi</div>'+person('Minh Trần','Phòng Sản phẩm','<span class="pill">Đã thêm</span>')+person('Mai Anh','Đã chia sẻ lịch cho bạn')+person('Minh Ngọc','Phòng Kinh doanh')+'<div class="note">Cần đăng nhập F-Eco để tìm người trong tổ chức.</div><div class="acts"><a>Đóng</a></div></div>')
+page('person',sidebar(mine,others).replace('placeholder="Tìm người"', 'value="Minh" placeholder="Tìm người"').replace('font:inherit">', 'font:inherit"><div class="note">Google Workspace<br><b>Minh Trần</b><br>Thêm　 Họp với…<br>Microsoft 365<br><b>Minh Phạm</b><br>Thêm　 Họp với…</div>'))
 page('menu',sidebar([row(G,'Cá nhân'),row(I,'Công việc',hover=True),row(O,'Gia đình'),row(B,'Lịch cơ quan')],others),'<div class="pop flat" style="left:170px;top:214px;width:230px"><div class="sw"><i style="background:%s"></i><i class="sel" style="background:%s"></i><i style="background:%s"></i><i style="background:%s"></i><i style="background:%s"></i></div><hr><div class="it">Đổi tên</div><div class="it">Đồng bộ lại</div><hr><div class="it danger">Gỡ lịch này</div></div>'%(G,I,O,B,P))
-page('feco',sidebar(mine,others),dlg('Kết nối F-Eco','<p>Đăng nhập F-Eco để dùng VietMail, VietMeet và lịch của tổ chức: mời họp, tìm đồng nghiệp, đặt phòng. Lịch trên máy vẫn dùng bình thường nếu bạn không đăng nhập.</p><label>Máy chủ</label><div class="field" style="color:#1d1d1f">https://feco.example.vn</div>','Đăng nhập F-Eco'))
+page('feco',sidebar(mine,others),dlg('Kết nối V-Eco','<p>Đồng bộ và gửi lời mời</p><div class="note">Nâng cao · Máy chủ và mật khẩu</div>','Đăng nhập V-Eco'))
 for n in 'index accounts-collapsed account-menu unsynced event pick empty add google google-pick outlook apple-mac apple other person menu feco'.split():
     subprocess.run(['google-chrome','--headless=new','--no-sandbox','--hide-scrollbars','--allow-file-access-from-files','--window-size=1280,800','--screenshot=%s.png'%n,'file://%s/%s.html'%(os.getcwd(),n)],check=True,capture_output=True)

@@ -723,11 +723,9 @@ pub fn show_event_editor(
                     if !source.collaboration_enabled() {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(
-                                "Tài khoản Tổ chức VietCalendar (F-Eco) hỗ trợ gửi lời mời và đặt phòng tổ chức.",
-                            )
-                            .size(11.5)
-                            .color(tokens.muted_fg),
+                            RichText::new("Đăng nhập V-Eco để gửi lời mời.")
+                                .size(11.5)
+                                .color(tokens.muted_fg),
                         );
                     }
 
@@ -739,9 +737,10 @@ pub fn show_event_editor(
                     ui.add_space(8.0);
 
                     // Rooms / resources booking — separate from free-text location
-                    show_room_picker(ctx, ui, tokens, source, state);
-
-                    ui.add_space(8.0);
+                    if crate::org::SERVER_DIRECTORY_ENABLED {
+                        show_room_picker(ctx, ui, tokens, source, state);
+                        ui.add_space(8.0);
+                    }
 
                     // Recurrence
                     ui.horizontal(|ui| {
@@ -1003,8 +1002,15 @@ pub fn show_event_editor(
                         "Lưu"
                     };
                     let save_w = if is_invite { 164.0 } else { 92.0 };
-                    if vs_button(ui, tokens, save_label, VsButtonVariant::Primary, save_w, true)
-                        .clicked()
+                    if vs_button(
+                        ui,
+                        tokens,
+                        save_label,
+                        VsButtonVariant::Primary,
+                        save_w,
+                        true,
+                    )
+                    .clicked()
                     {
                         match state.build_event_input() {
                             Ok(input) => {
@@ -1661,12 +1667,12 @@ fn show_room_picker(
     let resources: Vec<Resource> = source.resources().to_vec();
     if !source.collaboration_enabled() {
         ui.label(
-            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+            RichText::new("Đặt phòng")
                 .font(font_bold(12.5))
                 .color(tokens.heading),
         );
         ui.label(
-            RichText::new("Đăng nhập tài khoản Tổ chức VietCalendar để đặt phòng họp.")
+            RichText::new("Đăng nhập V-Eco để đặt phòng họp.")
                 .size(12.0)
                 .color(tokens.muted_fg),
         );
@@ -1674,7 +1680,7 @@ fn show_room_picker(
     }
     if resources.is_empty() {
         ui.label(
-            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+            RichText::new("Đặt phòng")
                 .font(font_bold(12.5))
                 .color(tokens.heading),
         );
@@ -1750,7 +1756,7 @@ fn show_room_picker(
 
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Đặt phòng · Tổ chức VietCalendar")
+            RichText::new("Đặt phòng")
                 .font(font_bold(12.5))
                 .color(tokens.heading),
         );
@@ -1816,13 +1822,9 @@ fn show_room_picker(
                 }
             }
         });
-    room_cb.response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::ComboBox,
-            true,
-            "Đặt phòng · Tổ chức VietCalendar",
-        )
-    });
+    room_cb
+        .response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Đặt phòng"));
 
     if !state.resource_ids.is_empty() {
         ui.horizontal_wrapped(|ui| {

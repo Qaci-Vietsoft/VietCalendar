@@ -377,6 +377,10 @@ impl VietCalendarApp {
                 self.source = Box::new(Workspace::new(device));
                 self.calendars = self.source.list_calendars();
                 self.account_groups = self.source.account_groups();
+                if let Some(follows) = self.source.org_follows() {
+                    self.followed_people = follows;
+                }
+                self.source.org_search_people("", ctx);
             }
             Err(err) => {
                 self.status_hint = Some(format!(
@@ -998,7 +1002,7 @@ impl VietCalendarApp {
                     if self.device_first {
                         // The personal calendar stays open; retry from Thêm tài khoản → F-Eco.
                         self.status_hint = Some(
-                            "Không đăng nhập được F-Eco. Lịch trên máy vẫn dùng bình thường; thử lại từ Tệp → Thêm tài khoản."
+                            "Không đăng nhập được V-Eco. Lịch trên máy vẫn dùng bình thường; thử lại từ Tệp → Thêm tài khoản."
                                 .to_string(),
                         );
                     } else {
@@ -1020,11 +1024,12 @@ impl VietCalendarApp {
         if self.device_first {
             // F-Eco calendars leave the list; the device and linked calendars stay.
             self.source.detach_feco();
-            self.followed_people.clear();
+            self.source.set_org_session("", "", None);
+            self.followed_people = self.source.org_follows().unwrap_or_default();
             self.last_overlay_key.clear();
             self.refresh_calendars();
             self.account_groups = self.source.account_groups();
-            self.status_hint = Some("Đã đăng xuất F-Eco. Lịch trên máy vẫn còn.".to_string());
+            self.status_hint = Some("Đã đăng xuất V-Eco. Lịch trên máy vẫn còn.".to_string());
         } else {
             self.calendars.clear();
             self.auth_state = AuthUiState::SignIn;
@@ -1033,7 +1038,6 @@ impl VietCalendarApp {
 
     /// Layer the F-Eco session on top of the device workspace: its calendars join the sidebar.
     fn attach_feco(&mut self, session: AuthSession, ctx: &egui::Context) {
-        self.followed_people = load_followed_people(&session.user.id);
         self.last_overlay_key.clear();
         let Some(rt) = &self.rt else {
             return;
@@ -1052,13 +1056,22 @@ impl VietCalendarApp {
         ));
         eprintln!("[vietcalendar] auth=signed_in user={}", session.user.email);
         self.activate_feco_on_auth = false;
+        let client_for_store = crate::org::SERVER_DIRECTORY_ENABLED.then(|| session.client.clone());
+        let user_id_for_store = session.user.id.clone();
         self.session = Some(session);
         self.source.attach_feco(feco);
+        self.source
+            .set_org_session(&self.server_url, &user_id_for_store, client_for_store);
+        self.followed_people = self
+            .source
+            .org_follows()
+            .unwrap_or_else(|| load_followed_people(&user_id_for_store));
+        self.source.org_search_people(&self.people_query, ctx);
         self.refresh_calendars();
         self.account_groups = self.source.account_groups();
         if self.account_dialog.screen == AccountScreen::Feco {
             self.account_dialog.close();
-            self.status_hint = Some("Đã kết nối F-Eco.".to_string());
+            self.status_hint = Some("Đã kết nối V-Eco.".to_string());
         }
     }
 
@@ -1225,6 +1238,7 @@ impl VietCalendarApp {
         }
         if let Some(outcome) = self.source.org_add_person(&source, &person, ctx) {
             match outcome {
+                AddPersonOutcome::Pending => return,
                 AddPersonOutcome::Added { id, person, .. } => {
                     let color_index = crate::people::next_free_color_index(&self.followed_people);
                     self.followed_people.push(FollowedPerson {
@@ -1393,7 +1407,7 @@ impl VietCalendarApp {
                                     vs_button(
                                         ui,
                                         tokens,
-                                        "Đăng nhập bằng F-Eco",
+                                        "Đăng nhập bằng V-Eco",
                                         VsButtonVariant::Primary,
                                         380.0,
                                         false,
@@ -1650,6 +1664,25 @@ impl eframe::App for VietCalendarApp {
             self.source.org_search_people(&self.people_query, &ctx);
         }
 
+        // Poll async Store org add_person_calendar result
+        if let Some(outcome) = self.source.take_org_add_result() {
+            match outcome {
+                AddPersonOutcome::Pending => {}
+                AddPersonOutcome::Added { .. } => {
+                    if let Some(follows) = self.source.org_follows() {
+                        self.followed_people = follows;
+                    }
+                    self.last_overlay_key.clear();
+                }
+                AddPersonOutcome::Denied(msg) | AddPersonOutcome::Failed(msg) => {
+                    self.status_hint = Some(msg);
+                }
+                AddPersonOutcome::ConsentRequired(src) => {
+                    self.source.org_request_consent(&src, &ctx);
+                }
+            }
+        }
+
         // Poll calendar share (ACL) save feedback
         if let Some(res) = self.source.take_grants_feedback() {
             match res {
@@ -1799,13 +1832,7 @@ impl eframe::App for VietCalendarApp {
                 .map(|s| s.user.id.as_str())
                 .unwrap_or("user-me")
                 .to_string();
-            let dir_people = self
-                .source
-                .searched_people()
-                .unwrap_or_else(|| self.source.directory_people())
-                .to_vec();
             let org_groups = self.source.org_search_groups(&self.people_query);
-            let dir_depts = self.source.directory_departments().to_vec();
             let overlays_snapshot = self.source.get_overlays().to_vec();
             let mut sidebar_actions: Vec<AccountScreen> = Vec::new();
             let mut add_person_req: Option<(OrgSource, OrgPerson)> = None;
@@ -1836,8 +1863,6 @@ impl eframe::App for VietCalendarApp {
                             lunar_mode: self.lunar_mode,
                             people_query: &mut self.people_query,
                             org_search_groups: &org_groups,
-                            directory_people: &dir_people,
-                            directory_departments: &dir_depts,
                             followed_people: &mut self.followed_people,
                             overlays: &overlays_snapshot,
                             own_user_id: &own_user_id,
@@ -1952,7 +1977,13 @@ impl eframe::App for VietCalendarApp {
                 ctx.request_repaint_after(std::time::Duration::from_millis(190));
             }
             if people_changed {
-                save_followed_people(&own_user_id, &self.followed_people);
+                if self.source.org_follows().is_some() {
+                    for p in &self.followed_people {
+                        self.source.set_org_follow_visible(&p.id, p.shown);
+                    }
+                } else {
+                    save_followed_people(&own_user_id, &self.followed_people);
+                }
                 self.last_overlay_key.clear();
             }
         }

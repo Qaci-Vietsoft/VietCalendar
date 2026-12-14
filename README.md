@@ -53,24 +53,24 @@ Tải bộ cài từ trang [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalenda
 ## Tính năng chính
 
 - **Dùng ngay, không cần đăng nhập**: mở ứng dụng là có lịch **Cá nhân** lưu trên máy (SQLite cục bộ), xem và sửa được cả khi ngoại tuyến.
-- **Thanh bên Lịch của tôi / Lịch người khác**: lịch nhóm theo tài khoản, mỗi lịch có ô chọn để ẩn hoặc hiện trên lưới, đổi màu từng lịch. **Lịch người khác** (lịch được chia sẻ, lịch đồng nghiệp qua **+ Thêm người**) cần đăng nhập F-Eco.
+- **Thanh bên Lịch của tôi / Lịch người khác**: lịch nhóm theo tài khoản, mỗi lịch có ô chọn để ẩn hoặc hiện trên lưới, đổi màu từng lịch. Dùng **Tìm người** để thêm lịch đồng nghiệp qua tài khoản công ty Google Workspace hoặc Microsoft 365.
 - **Thêm lịch bằng một lần đăng nhập**: **+ Thêm lịch** cho **Google** và **Microsoft (Outlook)** đăng nhập qua trình duyệt; **Apple (iCloud)** qua CalDAV (trên macOS dùng Lịch của máy, trên Windows/Linux dùng mật khẩu riêng cho ứng dụng); **Khác** dán liên kết `.ics` (chỉ đọc, có biểu tượng khóa). Token và mật khẩu lưu trong kho khóa của hệ điều hành.
 - **Đồng bộ 2 chiều**: sự kiện tạo hoặc sửa ở lịch Google, Microsoft, Apple được ghi ngược lên nơi gốc. Khi chưa gửi được, thay đổi vẫn được giữ trên máy với nhãn **chưa đồng bộ** và nút **Thử lại ngay**. Trong hộp tạo sự kiện, ô **Lịch** nhóm theo tài khoản; lịch chỉ đọc bị khóa.
 - **Các chế độ xem**: Ngày, Tuần, Tháng, Năm và Lịch biểu, giao diện sáng/tối. Bấm một ngày trong chế độ Tháng để mở chế độ Ngày của ngày đó.
 - **Lịch âm và ngày lễ Việt Nam**: quy đổi lịch âm (1900–2099), hiển thị ngày âm (chỉ mùng 1 và rằm, mọi ngày hoặc ẩn) kèm tháng nhuận, lặp lại theo âm lịch (mùng 1, rằm, giỗ, sinh nhật âm), ngày lễ Việt Nam và ngày nghỉ bù/làm bù.
 - **Thao tác nhanh**: tạo nhanh (`C`, `Enter`, có cả nhập theo câu tiếng Việt), kéo trên lưới để tạo, dời hoặc đổi thời lượng (bám bước 15 phút), hoàn tác (`Ctrl/Cmd+Z`), trình soạn sự kiện đầy đủ (múi giờ IANA, lặp lại RRULE `this`/`following`/`all`), nhập/xuất `.ics`, phím tắt (`?`), hướng dẫn sử dụng ngoại tuyến và tour 4 bước lần đầu mở ứng dụng.
-- **Lời mời họp**: thư mời gửi kèm `invite.ics` theo chuẩn iMIP nên Gmail và Google Calendar hiện thẻ sự kiện với nút Có / Không / Có thể; phản hồi `REPLY` từ Gmail được ghi nhận. Lời mời từ người gửi lạ được giữ lại để bạn **Xem & duyệt** trước khi vào lịch. Mời khách, đặt phòng/thiết bị và chia sẻ lịch cần đăng nhập F-Eco (máy chủ VietCalendar).
+- **Lời mời họp**: thư mời gửi kèm `invite.ics` theo chuẩn iMIP nên Gmail và Google Calendar hiện thẻ sự kiện với nút Có / Không / Có thể; phản hồi `REPLY` từ Gmail được ghi nhận. Lời mời từ người gửi lạ được giữ lại để bạn **Xem & duyệt** trước khi vào lịch. Đăng nhập V-Eco để gửi lời mời và chia sẻ lịch máy chủ.
 - **Nhắc lịch**: thông báo gốc trên Windows/macOS/Linux (bấm thông báo để mở sự kiện) và nhắc qua email khi dùng máy chủ; liên kết sâu `vietcalendar://` mở thẳng sự kiện.
 
 ## Kiến trúc
 
-- **`apps/desktop`**: Ứng dụng desktop gốc bằng Rust + `egui`/`eframe` (`wgpu`), hỗ trợ Windows, macOS và Linux. Mở trực tiếp lịch trên máy không cần đăng nhập; tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` hoặc đăng nhập F-Eco.
+- **`apps/desktop`**: Ứng dụng desktop gốc bằng Rust + `egui`/`eframe` (`wgpu`), hỗ trợ Windows, macOS và Linux. Mở trực tiếp lịch trên máy không cần đăng nhập; tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` hoặc đăng nhập V-Eco.
 - **`crates/vietcal-core` & `crates/vietcal-client`**: Thư viện Rust dùng chung — `vietcal-core` chứa logic thuần (lịch âm 1900–2099, ngày lễ, RRULE, múi giờ/DST, `.ics`) chia sẻ giữa desktop và API; `vietcal-client` là HTTP client định kiểu theo `docs/api-contract.yaml`.
 - **`apps/api-rs`**: Máy chủ API Rust Axum + PostgreSQL, xử lý dữ liệu lịch, lời mời và hàng đợi gửi thư (Mailjet hoặc SMTP), nhắc lịch.
 
 ## Máy chủ
 
-- **Máy chủ thử nghiệm (bản v0.1.1):** API chạy trên **Render**, cơ sở dữ liệu PostgreSQL trên **Supabase**, thư mời gửi qua **Mailjet** (HTTPS API). Cách dựng, biến môi trường và cấu hình OAuth ở [deploy/test/README.md](deploy/test/README.md). Máy chủ chỉ cần cho lời mời, chia sẻ, đặt phòng và đăng nhập F-Eco; lịch trên máy, Google, Microsoft, Apple và `.ics` hoạt động không cần máy chủ.
+- **Máy chủ thử nghiệm (bản v0.1.1):** API chạy trên **Render**, cơ sở dữ liệu PostgreSQL trên **Supabase**, thư mời gửi qua **Mailjet** (HTTPS API). Cách dựng, biến môi trường và cấu hình OAuth ở [deploy/test/README.md](deploy/test/README.md). Máy chủ hỗ trợ đồng bộ, lời mời, chia sẻ lịch và đăng nhập V-Eco; lịch trên máy, Google, Microsoft, Apple và `.ics` hoạt động không cần máy chủ.
 - **Phát triển cục bộ:** Docker Compose dựng API + PostgreSQL + Mailpit (xem thư thử) như bên dưới.
 
 ## Chạy cục bộ
@@ -105,7 +105,7 @@ cargo run --release -p vietcalendar-desktop
   ```sh
   VIETCALENDAR_SERVER_URL=http://127.0.0.1:3211 cargo run --release -p vietcalendar-desktop
   ```
-- Ứng dụng mở thẳng lịch lưu trên máy mà không cần đăng nhập. Nếu muốn thử với máy chủ cục bộ, bấm **Đăng nhập F-Eco** ở cuối thanh bên rồi dùng **Đăng nhập nội bộ (Dev)** với tài khoản demo bên dưới, hoặc **Đăng nhập bằng F-Eco** (PKCE qua trình duyệt khi đã cấu hình `FECO_CLIENT_ID`, `FECO_ISSUER_URL`, `FECO_SERVER_URL`; xem thêm [docs/handoff/desktop.md](docs/handoff/desktop.md)).
+- Ứng dụng mở thẳng lịch lưu trên máy mà không cần đăng nhập. Nếu muốn thử với máy chủ cục bộ, bấm **Đăng nhập V-Eco** ở cuối thanh bên rồi mở **Nâng cao · Máy chủ và mật khẩu** để dùng tài khoản demo bên dưới, hoặc dùng nút **Đăng nhập V-Eco** (PKCE qua trình duyệt khi đã cấu hình `FECO_CLIENT_ID`, `FECO_ISSUER_URL`, `FECO_SERVER_URL`; xem thêm [docs/handoff/desktop.md](docs/handoff/desktop.md)).
 
 ### Tài khoản demo và địa chỉ mặc định
 
@@ -187,16 +187,16 @@ Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in b�
 - Bản `v0.1.1` là **bản thử nghiệm**, chưa phải production. Bộ cài chưa được ký số (Windows) hay công chứng (macOS), nên hệ điều hành cảnh báo ở lần mở đầu tiên.
 - Máy chủ thử nghiệm dùng gói miễn phí của Render nên **ngủ khi không có truy cập** và có thể chậm ở lần gọi đầu tiên; không dùng nó cho dữ liệu thật.
 - Đăng nhập Google đang ở chế độ Testing: chỉ người dùng thử được thêm vào danh sách mới đăng nhập được.
-- Lời mời, chia sẻ lịch, đặt phòng/thiết bị và **Lịch người khác** cần máy chủ và đăng nhập F-Eco.
+- Đồng bộ, lời mời và chia sẻ lịch máy chủ cần đăng nhập V-Eco. **Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365.
 - Trước khi chuyển sang production: tắt dữ liệu demo (`SEED_DEMO=0`), cấu hình HTTPS và giới hạn tần suất cho API.
 
-Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tích hợp F-Eco (VietMail, VietMeet) và chuyển sang hạ tầng production theo [lộ trình](docs/roadmap.md).
+Không gian làm việc chung của VietSoft cho VietMail và V-Eco là kế hoạch do nhóm ngoài VietCalendar phụ trách. Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tích hợp F-Eco (VietMail, VietMeet) và chuyển sang hạ tầng production theo [lộ trình](docs/roadmap.md).
 
 ---
 
 ## English
 
-VietCalendar is a **native Rust + `egui` desktop calendar** for Vietnamese users and the **F-Eco / VietSoft** ecosystem (`apps/desktop`, for Windows, macOS, and Linux). This is the MVP **test release** [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1), not production. It works local-first with no sign-in: your calendar is stored on the device. Optional sign-in adds Google and Microsoft calendars (two-way sync), Apple via CalDAV, and read-only `.ics` feeds. It also shows lunar dates and Vietnamese holidays, sends Gmail-compatible invitations, and holds invitations from unknown senders for approval. Inviting guests, sharing, rooms, and **Lịch người khác** need the **Rust Axum + PostgreSQL** server (`apps/api-rs`) and an F-Eco sign-in. Domain logic is shared through `crates/vietcal-core` and `crates/vietcal-client`.
+VietCalendar is a **native Rust + `egui` desktop calendar** for Vietnamese users and the **F-Eco / VietSoft** ecosystem (`apps/desktop`, for Windows, macOS, and Linux). This is the MVP **test release** [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1), not production. It works local-first with no sign-in: your calendar is stored on the device. Optional sign-in adds Google and Microsoft calendars (two-way sync), Apple via CalDAV, and read-only `.ics` feeds. It also shows lunar dates and Vietnamese holidays, sends Gmail-compatible invitations, and holds invitations from unknown senders for approval. V-Eco sign-in uses the **Rust Axum + PostgreSQL** server (`apps/api-rs`) for sync, invitations, and server calendar sharing. People search requires a company Google Workspace or Microsoft 365 account. Domain logic is shared through `crates/vietcal-core` and `crates/vietcal-client`.
 
 **Install:** download the [Windows `.exe`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-windows-x64.exe), [macOS Apple Silicon `.dmg`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-macos-arm64.dmg), or [Linux `.deb`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-linux-x64.deb). The installers are unsigned: on Windows choose **More info → Run anyway**; on macOS right-click the app and choose **Open**, or allow it in **System Settings → Privacy & Security**. During testing, Google sign-in works only for accounts on the OAuth test-user list.
 
