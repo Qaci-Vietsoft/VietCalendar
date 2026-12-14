@@ -5712,7 +5712,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vietcal-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "reqwest 0.12.28",
@@ -5724,7 +5724,7 @@ dependencies = [
 
 [[package]]
 name = "vietcal-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -5738,7 +5738,7 @@ dependencies = [
 
 [[package]]
 name = "vietcal-store"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -5791,7 +5791,7 @@ dependencies = [
 
 [[package]]
 name = "vietcalendar-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "eframe",
