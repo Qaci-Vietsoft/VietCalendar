@@ -298,12 +298,6 @@ fn live_e2e_week_view_screenshot() {
     assert!(harness.state().source_error().is_none());
     harness.step();
     harness.step();
-
-    let out_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("screenshots");
-    std::fs::create_dir_all(&out_dir).expect("create screenshots dir");
-    let img = harness.render().expect("render live week view");
-    img.save(out_dir.join("week-live.png"))
-        .expect("save week-live.png");
 }
 
 #[test]

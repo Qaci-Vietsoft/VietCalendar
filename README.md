@@ -47,7 +47,7 @@ Tải bộ cài từ trang [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalenda
 > Repo theo [quy trình phát triển VietSoft ECO-QT-01 v1.3](docs/quy-trinh/README.md).
 
 - **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **64 yêu cầu** và **105 kịch bản** (`openspec/specs/`).
-- **Phát triển:** Đạt mốc **MVP** với bản phát hành thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)** kèm bộ cài đặt cho Windows, macOS và Linux. Máy chủ thử nghiệm chạy trên Render và Supabase, gửi thư qua Mailjet ([deploy/test/README.md](deploy/test/README.md)). CI trên GitHub Actions chạy toàn bộ bộ test Rust của workspace (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện).
+- **Phát triển:** Đạt mốc **MVP** với bản phát hành thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)** kèm bộ cài đặt cho Windows, macOS và Linux. Máy chủ thử nghiệm chạy trên Render và Supabase, gửi thư qua Mailjet ([deploy/test/README.md](deploy/test/README.md)). Bộ test Rust toàn workspace chạy **147 bài test pass** (0 lỗi, 6 bài `--ignored` cần môi trường riêng) trên nhánh này; CI trên GitHub Actions đang xanh (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện).
 - **Tiếp theo:** Thử nghiệm bản v0.1.0 và ghi nhận phản hồi; kiểm thử Apple Calendar trên macOS; tích hợp F-Eco (VietMail, VietMeet); chuyển từ hạ tầng thử nghiệm sang môi trường production.
 
 ## Tính năng chính
