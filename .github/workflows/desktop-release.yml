@@ -102,3 +102,36 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
           fi
+
+  deploy-test-server:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy tagged commit and check health
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_URL: ${{ vars.RENDER_API_URL }}
+        run: |
+          : "${RENDER_DEPLOY_HOOK_URL:?Set the RENDER_DEPLOY_HOOK_URL repository secret}"
+          : "${RENDER_API_URL:?Set the RENDER_API_URL repository variable}"
+          commit="$(git rev-parse 'HEAD^{commit}')"
+          if ! curl --fail --silent --max-time 30 --output /dev/null \
+            --request POST "${RENDER_DEPLOY_HOOK_URL}&ref=${commit}"; then
+            echo "Render rejected the deploy hook request for ${commit}."
+            exit 1
+          fi
+
+          for attempt in {1..60}; do
+            status="$(curl --silent --max-time 10 --output /dev/null \
+              --write-out '%{http_code}' "${RENDER_API_URL%/}/healthz")" || status=000
+            if [[ "$status" == 200 ]]; then
+              echo "Render returned HTTP 200 from /healthz."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Render did not return HTTP 200 from /healthz within the polling window."
+          exit 1
