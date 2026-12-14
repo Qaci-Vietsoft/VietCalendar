@@ -1005,18 +1005,23 @@ fn show_menu(
                         let group = groups.iter().find(|g| &g.key == key);
                         let is_feco = group.is_some_and(|g| g.account.is_none());
                         if let Some(group) = group
-                            && group.state == vietcal_store::SyncState::ReauthRequired
+                            && matches!(
+                                group.state,
+                                vietcal_store::SyncState::ReauthRequired
+                                    | vietcal_store::SyncState::Error
+                                    | vietcal_store::SyncState::KeychainLocked
+                            )
                         {
+                            ui.label(sync_status_text(group));
                             let screen = match group.kind {
                                 ProviderKind::Google => Some(AccountScreen::Google),
                                 ProviderKind::Microsoft => Some(AccountScreen::Microsoft),
                                 _ => None,
                             };
-                            if let Some(screen) = screen {
-                                ui.label(sync_status_text(group));
-                                if item(ui, "Đăng nhập lại…", false) {
-                                    reconnect = Some(screen);
-                                }
+                            if let Some(screen) = screen
+                                && item(ui, "Kết nối lại", false)
+                            {
+                                reconnect = Some(screen);
                             }
                         }
                         if !is_feco && item(ui, "Đồng bộ lại", false) {

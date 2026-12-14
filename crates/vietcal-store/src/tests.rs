@@ -1,4 +1,45 @@
 use super::*;
+
+#[tokio::test]
+async fn reopen_activates_unconfirmed_single_calendar_accounts() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let single = AccountId(Uuid::new_v4());
+    let multiple = AccountId(Uuid::new_v4());
+    {
+        let db = store.db().unwrap();
+        for (account, locators) in [
+            (single, &["primary"][..]),
+            (multiple, &["first", "second"][..]),
+        ] {
+            db.execute(
+                "INSERT INTO account(id,provider,label,identity,ready) VALUES (?1,'microsoft','Outlook',?1,0)",
+                [account.to_string()],
+            ).unwrap();
+            let calendars = locators
+                .iter()
+                .map(|locator| providers::RemoteCalendar {
+                    locator: (*locator).into(),
+                    label: (*locator).into(),
+                    writable: true,
+                    color: None,
+                })
+                .collect();
+            sync::install_calendars(&db, account, calendars).unwrap();
+        }
+    }
+    drop(store);
+    let reopened = Store::open(profile.0.clone()).await.unwrap();
+    assert!(reopened.calendars(single).await.unwrap()[0].visible);
+    assert!(
+        reopened
+            .calendars(multiple)
+            .await
+            .unwrap()
+            .iter()
+            .all(|calendar| !calendar.visible)
+    );
+}
 use events::Snapshot;
 use providers::{RemoteCalendar, RemoteChange, Subscription};
 use vietcal_client::{EventKind, Reminder, ReminderChannel, Repeat, SolarRule, Timed, When};

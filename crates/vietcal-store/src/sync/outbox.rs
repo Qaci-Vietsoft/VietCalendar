@@ -100,7 +100,7 @@ impl Store {
             }
             tx.commit()?;
             drop(db);
-            self.events_changed(calendar.parse()?);
+            self.notify(StoreChange::Calendar(calendar.parse()?));
             result?;
         }
     }

@@ -475,7 +475,7 @@ impl Store {
             tx.commit()?;
             result
         };
-        self.events_changed(calendar);
+        self.local_events_changed(calendar);
         Ok(result)
     }
 
@@ -535,7 +535,7 @@ impl Store {
             tx.commit()?;
             result
         };
-        self.events_changed(calendar);
+        self.local_events_changed(calendar);
         Ok(result)
     }
 
@@ -596,7 +596,7 @@ impl Store {
             }
             tx.commit()?;
         }
-        self.events_changed(calendar);
+        self.local_events_changed(calendar);
         Ok(count)
     }
 
