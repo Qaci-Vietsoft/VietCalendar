@@ -22,10 +22,16 @@ struct Config {
 }
 
 fn configured(runtime: &str, built: Option<&str>) -> Result<String, StoreError> {
-    std::env::var(runtime)
-        .ok()
-        .filter(|id| !id.trim().is_empty())
-        .or_else(|| built.filter(|id| !id.trim().is_empty()).map(str::to_owned))
+    configured_value(std::env::var(runtime).ok().as_deref(), built)
+}
+
+fn configured_value(runtime: Option<&str>, built: Option<&str>) -> Result<String, StoreError> {
+    runtime
+        .into_iter()
+        .chain(built)
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+        .map(str::to_owned)
         .ok_or(StoreError::NotConfigured)
 }
 
@@ -379,6 +385,22 @@ mod tests {
     use super::*;
     use crate::providers::cloud::tests::mock;
     use tokio::net::TcpStream;
+
+    #[test]
+    fn configured_values_trim_whitespace_and_prefer_runtime() {
+        assert_eq!(
+            configured_value(Some(" runtime-client\n"), Some("embedded-client")).unwrap(),
+            "runtime-client"
+        );
+        assert_eq!(
+            configured_value(Some(" \t"), Some(" embedded-client\r\n")).unwrap(),
+            "embedded-client"
+        );
+        assert!(matches!(
+            configured_value(None, Some(" \n")),
+            Err(StoreError::NotConfigured)
+        ));
+    }
 
     #[test]
     fn authorization_requests_calendar_write_scopes() {
