@@ -61,7 +61,7 @@ Tải bộ cài từ trang [v0.1.2](https://github.com/Qaci-Vietsoft/VietCalenda
 - **Thêm lịch bằng một lần đăng nhập**: **+ Thêm lịch** cho **Google** và **Microsoft (Outlook)** đăng nhập qua trình duyệt; **Apple (iCloud)** qua CalDAV (trên macOS dùng Lịch của máy, trên Windows/Linux dùng mật khẩu riêng cho ứng dụng); **Khác** dán liên kết `.ics` (chỉ đọc, có biểu tượng khóa). Token và mật khẩu lưu trong kho khóa của hệ điều hành.
 - **Đồng bộ 2 chiều**: sự kiện tạo hoặc sửa ở lịch Google, Microsoft, Apple được ghi ngược lên nơi gốc. Khi chưa gửi được, thay đổi vẫn được giữ trên máy với nhãn **chưa đồng bộ** và nút **Thử lại ngay**. Trong hộp tạo sự kiện, ô **Lịch** nhóm theo tài khoản; lịch chỉ đọc bị khóa.
 - **Các chế độ xem**: Ngày, Tuần, Tháng, Năm và Lịch biểu, giao diện sáng/tối. Bấm một ngày trong chế độ Tháng để mở chế độ Ngày của ngày đó.
-- **Lịch âm và ngày lễ Việt Nam**: quy đổi lịch âm (1900–2099), hiển thị ngày âm (chỉ mùng 1 và rằm, mọi ngày hoặc ẩn) kèm tháng nhuận, lặp lại theo âm lịch (mùng 1, rằm, giỗ, sinh nhật âm), ngày lễ Việt Nam và ngày nghỉ bù/làm bù.
+- **Lịch âm và ngày lễ Việt Nam**: quy đổi lịch âm (1900–2099), nút bật/tắt hiển thị ngày âm cho mọi ngày (làm nổi bật mùng 1 và rằm) kèm tháng nhuận, lặp lại theo âm lịch (mùng 1, rằm, giỗ, sinh nhật âm), ngày lễ Việt Nam và ngày nghỉ bù/làm bù.
 - **Thao tác nhanh**: tạo nhanh (`C`, `Enter`, có cả nhập theo câu tiếng Việt), kéo trên lưới để tạo, dời hoặc đổi thời lượng (bám bước 15 phút), hoàn tác (`Ctrl/Cmd+Z`), trình soạn sự kiện đầy đủ (múi giờ IANA, lặp lại RRULE `this`/`following`/`all`), nhập/xuất `.ics`, phím tắt (`?`), hướng dẫn sử dụng ngoại tuyến và tour 4 bước lần đầu mở ứng dụng.
 - **Lời mời họp**: thư mời gửi kèm `invite.ics` theo chuẩn iMIP nên Gmail và Google Calendar hiện thẻ sự kiện với nút Có / Không / Có thể; phản hồi `REPLY` từ Gmail được ghi nhận. Lời mời từ người gửi lạ được giữ lại để bạn **Xem & duyệt** trước khi vào lịch. Đăng nhập V-Eco để gửi lời mời và chia sẻ lịch máy chủ.
 - **Nhắc lịch**: thông báo gốc trên Windows/macOS/Linux (bấm thông báo để mở sự kiện) và nhắc qua email khi dùng máy chủ; liên kết sâu `vietcalendar://` mở thẳng sự kiện.
@@ -134,11 +134,11 @@ Chỉ cần khi chạy cục bộ hoặc tự vận hành máy chủ với `MAIL
 
 Máy chủ thử lại lỗi tạm thời với thời gian chờ tăng dần, tối đa `SMTP_MAX_ATTEMPTS` lần (mặc định 6). Lỗi vĩnh viễn và thư hết số lần thử được giữ trong outbox cùng mã lỗi. Docker Compose cục bộ dùng `SMTP_SECURITY=plain` với Mailpit.
 
-## Chạy trong F-Eco / F-Launcher
+## Chạy trong V-Eco / V-Launcher
 
-Tích hợp VietCalendar vào hệ sinh thái F-Eco / F-Launcher nằm trong repo F-Eco tại thư mục `integrations/vietcalendar` (hiện ở nhánh `integrate/vietcalendar`) kèm hướng dẫn `THU-NGHIEM.md` riêng, sử dụng mã nguồn từ repo công khai `Qaci-Vietsoft/VietCalendar`.
+Tích hợp VietCalendar vào hệ sinh thái V-Eco / V-Launcher nằm trong repo V-Eco tại thư mục `integrations/vietcalendar` (hiện ở nhánh `integrate/vietcalendar`) kèm hướng dẫn `THU-NGHIEM.md` riêng, sử dụng mã nguồn từ repo công khai `Qaci-Vietsoft/VietCalendar`.
 
-Manifest đóng gói nằm tại [apps/desktop/f-app.toml](apps/desktop/f-app.toml) cùng script `apps/desktop/scripts/package-feco.sh`. Việc cập nhật ứng dụng do F-Launcher (TUF) đảm nhiệm; client desktop không có trình tự cập nhật riêng.
+Manifest đóng gói nằm tại [apps/desktop/f-app.toml](apps/desktop/f-app.toml) cùng script `apps/desktop/scripts/package-feco.sh`. Việc cập nhật ứng dụng do V-Launcher (TUF) đảm nhiệm; client desktop không có trình tự cập nhật riêng.
 
 ## Kiểm thử và CI
 
@@ -195,7 +195,7 @@ Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in b�
 - Đồng bộ, lời mời và chia sẻ lịch máy chủ cần đăng nhập V-Eco. **Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365.
 - Trước khi chuyển sang production: tắt dữ liệu demo (`SEED_DEMO=0`), cấu hình HTTPS và giới hạn tần suất cho API.
 
-Không gian làm việc chung của VietSoft cho VietMail và V-Eco là kế hoạch do nhóm ngoài VietCalendar phụ trách. Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tích hợp F-Eco (VietMail, VietMeet) và chuyển sang hạ tầng production theo [lộ trình](docs/roadmap.md).
+Không gian làm việc chung của VietSoft cùng VietMail và V-Eco là kế hoạch do nhóm ngoài VietCalendar phụ trách. Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tích hợp V-Launcher, kết nối workspace chung VietSoft sau này và chuyển sang hạ tầng production theo [lộ trình](docs/roadmap.md).
 
 ---
 
@@ -217,4 +217,4 @@ cargo run --release -p vietcalendar-desktop
 
 Demo accounts for the local stack only (password `VietCalendarDemo`): `admin@vietcalendar.local`, `linh@vietcalendar.local`, `minh@vietcalendar.local`. Mailpit is at `http://localhost:8025`. `SMTP_*` variables apply only to local or self-hosted servers using `MAIL_TRANSPORT=smtp`.
 
-For F-Eco / F-Launcher integration, see `integrations/vietcalendar` (currently on branch `integrate/vietcalendar`) and its `THU-NGHIEM.md` in the F-Eco repository, which builds from this public `Qaci-Vietsoft/VietCalendar` repository. Architecture, tests, CI matrix, repository layout, and roadmap limits are detailed in the Vietnamese sections above and in [docs/roadmap.md](docs/roadmap.md).
+For V-Eco / V-Launcher integration, see `integrations/vietcalendar` (currently on branch `integrate/vietcalendar`) and its `THU-NGHIEM.md` in the V-Eco repository, which builds from this public `Qaci-Vietsoft/VietCalendar` repository. Architecture, tests, CI matrix, repository layout, and roadmap limits are detailed in the Vietnamese sections above and in [docs/roadmap.md](docs/roadmap.md).
