@@ -1,5 +1,6 @@
 mod google;
 pub(super) mod graph;
+pub(crate) mod org;
 
 use super::*;
 use serde_json::{Value, json};
@@ -264,4 +265,4 @@ fn timezone(zone: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
+pub(crate) mod tests;

@@ -151,7 +151,7 @@ fn date_key(time: &Value) -> Result<String, StoreError> {
         .to_string())
 }
 
-fn decode(item: &Value, calendar_zone: Option<&str>) -> Result<Snapshot, StoreError> {
+pub(super) fn decode(item: &Value, calendar_zone: Option<&str>) -> Result<Snapshot, StoreError> {
     let start = &item["start"];
     let end = &item["end"];
     let tz = timezone(start["timeZone"].as_str().or(calendar_zone));

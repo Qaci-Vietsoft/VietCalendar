@@ -54,3 +54,28 @@ CREATE TABLE IF NOT EXISTS outbox (
     FOREIGN KEY(calendar,event) REFERENCES event(calendar,id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS outbox_event ON outbox(calendar,event);
+
+CREATE TABLE IF NOT EXISTS org_capability (
+    account TEXT PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+    work INTEGER NOT NULL,
+    granted INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS org_follow (
+    id TEXT PRIMARY KEY,
+    account TEXT REFERENCES account(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    source_key TEXT NOT NULL,
+    server TEXT,
+    viewer TEXT,
+    remote TEXT NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    details INTEGER NOT NULL,
+    visible INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(provider, source_key, remote)
+);
+
+CREATE TABLE IF NOT EXISTS org_restriction (
+    account TEXT PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE
+);
