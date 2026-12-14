@@ -6,6 +6,8 @@
     <string>vietcalendar-desktop</string>
     <key>CFBundleIdentifier</key>
     <string>vn.vietsoft.vietcalendar</string>
+    <key>CFBundleIconFile</key>
+    <string>VietCalendar.icns</string>
     <key>CFBundleName</key>
     <string>VietCalendar</string>
     <key>CFBundlePackageType</key>

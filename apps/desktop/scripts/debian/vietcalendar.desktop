@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=VietCalendar
+Comment=Lịch và quản lý sự kiện
+Exec=vietcalendar-desktop %u
+Icon=vietcalendar
+Terminal=false
+Type=Application
+Categories=Office;Calendar;
+StartupWMClass=vietcalendar
+MimeType=x-scheme-handler/vietcalendar;

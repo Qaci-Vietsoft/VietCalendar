@@ -12,10 +12,13 @@ fn native_options() -> eframe::NativeOptions {
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../assets/vietcalendar-icon-128.png"))
             .ok();
-    let mut viewport = egui::ViewportBuilder::default()
+    let viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([720.0, 480.0]);
+    #[cfg(target_os = "linux")]
+    let viewport = viewport.with_app_id("vietcalendar");
+    let mut viewport = viewport;
     if let Some(icon) = icon {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
