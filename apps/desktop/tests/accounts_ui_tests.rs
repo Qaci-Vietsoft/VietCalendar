@@ -194,15 +194,128 @@ impl CalendarSource for FakeSource {
 }
 
 fn fake_harness(failing: bool, counters: Counters) -> Harness<'static, VietCalendarApp> {
+    harness_with_source(FakeSource::new(failing, counters))
+}
+
+fn harness_with_source(source: FakeSource) -> Harness<'static, VietCalendarApp> {
     Harness::builder()
         .with_size(egui::vec2(1280.0, 800.0))
         .build_eframe(move |_cc| {
             VietCalendarApp::with_source(
                 today(),
                 NaiveTime::from_hms_opt(10, 20, 0).unwrap(),
-                Box::new(FakeSource::new(failing, counters.clone())),
+                Box::new(source),
             )
         })
+}
+
+const LONG_ACCOUNT: &str = "calendar.operations.and.scheduling@extended-demo-workspace.example";
+const LONG_CALENDAR: &str = "United States holidays and international office closures";
+const LONG_PERSON: &str = "Nguyễn Thị Minh Anh – Nhóm Điều phối Lịch và Sự kiện";
+
+fn long_names_harness() -> Harness<'static, VietCalendarApp> {
+    let mut source = FakeSource::new(false, Counters::default());
+    source.groups[1].unsynced = 2;
+    source.groups[1].state = SyncState::Offline;
+    source.groups[1].label = LONG_ACCOUNT.into();
+    source.groups[2].label = "team@demo-workspace.example".into();
+    source.groups[1].calendars[3].name = LONG_CALENDAR.into();
+    source.calendars[4].name = LONG_CALENDAR.into();
+
+    let mut harness = harness_with_source(source);
+    harness.set_size(egui::vec2(1280.0, 960.0));
+    harness
+        .state_mut()
+        .followed_people
+        .push(vietcalendar_desktop::people::FollowedPerson {
+            id: "demo-colleague".into(),
+            name: LONG_PERSON.into(),
+            email: "colleague@demo-workspace.example".into(),
+            department_id: None,
+            color_index: 2,
+            shown: true,
+        });
+    harness.run();
+    harness
+}
+
+fn assert_text_is_elided(
+    harness: &Harness<'_, VietCalendarApp>,
+    full_text: &str,
+    bounds: std::ops::RangeInclusive<f32>,
+) {
+    let text = harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|shape| {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.galley.text() == full_text
+                && text.galley.elided
+                && text.pos.x >= *bounds.start()
+            {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| panic!("missing elided text: {full_text}"));
+    assert_eq!(text.galley.rows.len(), 1);
+    assert_eq!(
+        text.galley.rows[0].glyphs.last().map(|glyph| glyph.chr),
+        Some('…')
+    );
+    assert!(text.visual_bounding_rect().right() <= *bounds.end());
+}
+
+#[test]
+fn long_account_and_calendar_names_fit_next_to_sidebar_and_picker_controls() {
+    let mut harness = long_names_harness();
+    let account = format!("{LONG_ACCOUNT} · chưa đồng bộ");
+    let account_rect = harness.get_by_label(&account).rect();
+    let calendar = harness.get_by_role_and_label(egui::Role::CheckBox, LONG_CALENDAR);
+    let calendar_menu = harness
+        .get_by_label(&format!("Tùy chọn lịch {LONG_CALENDAR}"))
+        .rect();
+    let person_rect = harness
+        .get_by_role_and_label(egui::Role::CheckBox, LONG_PERSON)
+        .rect();
+    assert_text_is_elided(&harness, LONG_ACCOUNT, 0.0..=account_rect.right() - 38.0);
+    assert_text_is_elided(&harness, LONG_CALENDAR, 0.0..=calendar_menu.left() - 14.0);
+    assert_text_is_elided(&harness, LONG_PERSON, 0.0..=person_rect.right() - 25.0);
+
+    calendar.hover();
+    harness.run_steps(40);
+    harness.get_by_role_and_label(egui::Role::Label, LONG_CALENDAR);
+    harness.get_by_label(&account).hover();
+    harness.run_steps(40);
+    harness.get_by_role_and_label(egui::Role::Label, &account);
+
+    harness.key_press(egui::Key::C);
+    harness.run();
+    harness.get_by_label("Thêm tùy chọn").click();
+    harness.run();
+    let picker = harness.get_by_role_and_label(egui::Role::ComboBox, "Lịch");
+    let picker_rect = picker.rect();
+    picker.click();
+    harness.run();
+    let read_only = format!("{LONG_CALENDAR} · chỉ đọc");
+    assert_text_is_elided(
+        &harness,
+        LONG_ACCOUNT,
+        picker_rect.left()..=picker_rect.right(),
+    );
+    assert_text_is_elided(
+        &harness,
+        &read_only,
+        picker_rect.left()..=picker_rect.right() - 12.0,
+    );
+    assert!(
+        harness
+            .get_by_label(&read_only)
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 // Scenario (desktop-accounts): Cold start
@@ -572,4 +685,20 @@ fn render_screens() {
     harness.run();
     harness.get_by_label("Chọn lịch").click();
     save(&mut harness, "event-picker.png");
+
+    let mut long_names = long_names_harness();
+    save(&mut long_names, "long-sidebar.png");
+    long_names
+        .get_by_role_and_label(egui::Role::CheckBox, LONG_CALENDAR)
+        .hover();
+    long_names.run_steps(40);
+    save(&mut long_names, "long-sidebar-tooltip.png");
+    long_names.key_press(egui::Key::C);
+    long_names.run();
+    long_names.get_by_label("Thêm tùy chọn").click();
+    long_names.run();
+    long_names
+        .get_by_role_and_label(egui::Role::ComboBox, "Lịch")
+        .click();
+    save(&mut long_names, "long-event-picker.png");
 }

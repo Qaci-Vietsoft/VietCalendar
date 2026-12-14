@@ -1231,13 +1231,23 @@ fn show_sidebar_contents(
                         } else {
                             format!("{} ({})", person.name, access_label)
                         };
-                        ui.painter().text(
+                        paint_row_text(
+                            ui,
                             pos2(cb_rect.right() + 8.0, row_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            name_text,
+                            rm_rect.left() - 4.0,
+                            &name_text,
                             FontId::proportional(12.5),
                             tokens.ink,
                         );
+                        ui.interact(
+                            Rect::from_min_max(
+                                cb_rect.right_top(),
+                                pos2(rm_rect.left(), row_rect.bottom()),
+                            ),
+                            ui.scope_id().with(("person_name", &person.id)),
+                            egui::Sense::hover(),
+                        )
+                        .on_hover_text(name_text);
                     }
                     if let Some(id) = remove_id {
                         state.followed_people.retain(|p| p.id != id);
@@ -1642,6 +1652,31 @@ fn section_add_button(ui: &mut egui::Ui, tokens: &ThemeTokens, label: &str) -> O
     resp.clicked().then_some(resp.rect)
 }
 
+/// Paint a single line inside the space between the leading and trailing controls.
+fn paint_row_text(
+    ui: &egui::Ui,
+    origin: egui::Pos2,
+    right: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap.max_width = (right - origin.x).max(0.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.painter().layout_job(job);
+    let position = Align2::LEFT_CENTER.anchor_size(origin, galley.size()).min;
+    ui.painter().galley(position, galley, color);
+}
+
+fn paint_sidebar_menu(ui: &egui::Ui, center: egui::Pos2, color: Color32) {
+    for offset in [-4.0, 0.0, 4.0] {
+        ui.painter()
+            .circle_filled(center + vec2(offset, 0.0), 1.0, color);
+    }
+}
+
 /// One checkbox row: colour box, name, optional lock, and a keyboard-accessible … button.
 fn grouped_calendar_row(
     ui: &mut egui::Ui,
@@ -1697,23 +1732,20 @@ fn grouped_calendar_row(
             egui::StrokeKind::Inside,
         );
     }
-    ui.painter().text(
+    let lock_rect = Rect::from_center_size(
+        pos2(row_rect.right() - 36.0, row_rect.center().y),
+        vec2(13.0, 13.0),
+    );
+    paint_row_text(
+        ui,
         pos2(cb_rect.right() + 10.0, row_rect.center().y),
-        Align2::LEFT_CENTER,
+        lock_rect.left() - 4.0,
         &cal.name,
         FontId::proportional(13.5),
         tokens.ink,
     );
     if locked {
-        paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                pos2(row_rect.right() - 36.0, row_rect.center().y),
-                vec2(13.0, 13.0),
-            ),
-            Icon::Lock,
-            tokens.muted_fg,
-        );
+        paint_icon(ui.painter(), lock_rect, Icon::Lock, tokens.muted_fg);
     }
     if more_resp.has_focus() {
         ui.painter().rect_stroke(
@@ -1728,13 +1760,7 @@ fn grouped_calendar_row(
     } else {
         tokens.muted_fg.gamma_multiply(0.55)
     };
-    ui.painter().text(
-        more_rect.center(),
-        Align2::CENTER_CENTER,
-        "⋯",
-        font_bold(16.0),
-        more_color,
-    );
+    paint_sidebar_menu(ui, more_rect.center(), more_color);
     let label = cal.name.clone();
     row_resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, true, cal.visible, label.clone())
@@ -1747,7 +1773,7 @@ fn grouped_calendar_row(
             MenuTarget::Calendar(cal.id.clone()),
             pos2(row_rect.right() - 8.0, row_rect.bottom()),
         ));
-    } else if row_resp.clicked() {
+    } else if row_resp.on_hover_text(&cal.name).clicked() {
         cal.visible = !cal.visible;
     }
 }
@@ -1797,9 +1823,10 @@ fn account_header_row(
         );
     }
     let unsynced = group.unsynced > 0;
-    ui.painter().text(
+    paint_row_text(
+        ui,
         pos2(rect.left() + 50.0, rect.center().y),
-        Align2::LEFT_CENTER,
+        more_rect.left() - 16.0,
         &group.label,
         font_bold(13.0),
         tokens.heading,
@@ -1826,13 +1853,7 @@ fn account_header_row(
             tokens.warn_line,
         );
     }
-    ui.painter().text(
-        more_rect.center(),
-        Align2::CENTER_CENTER,
-        "⋯",
-        font_bold(16.0),
-        tokens.muted_fg,
-    );
+    paint_sidebar_menu(ui, more_rect.center(), tokens.muted_fg);
     let label = group.label.clone();
     let label = if sync_error {
         format!("{label} · {}", crate::local::sync_status_text(group))
@@ -1842,11 +1863,7 @@ fn account_header_row(
         label
     };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
-    let resp = if sync_error {
-        resp.on_hover_text(crate::local::sync_status_text(group))
-    } else {
-        resp
-    };
+    let resp = resp.on_hover_text(label);
     let on_more = ui
         .input(|i| i.pointer.hover_pos())
         .is_some_and(|p| more_rect.contains(p));
@@ -1929,10 +1946,13 @@ fn show_people_search(
                         );
                         ui.add_space(6.0);
                     }
-                    ui.label(
-                        RichText::new(&grp.label)
-                            .font(font_medium(11.5))
-                            .color(tokens.muted_fg),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&grp.label)
+                                .font(font_medium(11.5))
+                                .color(tokens.muted_fg),
+                        )
+                        .truncate(),
                     );
                     ui.add_space(2.0);
 
@@ -1953,10 +1973,13 @@ fn show_people_search(
                             } else {
                                 for person in visible_people {
                                     ui.add_space(2.0);
-                                    ui.label(
-                                        RichText::new(&person.name)
-                                            .font(font_bold(13.0))
-                                            .color(tokens.heading),
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&person.name)
+                                                .font(font_bold(13.0))
+                                                .color(tokens.heading),
+                                        )
+                                        .truncate(),
                                     );
                                     let already_added = state.followed_people.iter().any(|f| {
                                         f.id == person.opaque_id
@@ -2193,9 +2216,12 @@ fn show_grouped_body(
             Some(PersonAccess::None) => format!("{} · Không xem được lịch", person.name),
             _ => person.name.clone(),
         };
-        ui.painter().text(
+        let x_rect =
+            Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(22.0, 22.0));
+        paint_row_text(
+            ui,
             pos2(cb.right() + 10.0, row.center().y),
-            Align2::LEFT_CENTER,
+            x_rect.left() - 4.0,
             &display_name,
             FontId::proportional(13.0),
             tokens.ink,
@@ -2204,8 +2230,7 @@ fn show_grouped_body(
         resp.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::CheckBox, true, person.shown, name.clone())
         });
-        let x_rect =
-            Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(22.0, 22.0));
+        let resp = resp.on_hover_text(&display_name);
         let on_x = ui
             .input(|i| i.pointer.hover_pos())
             .is_some_and(|p| x_rect.contains(p));
@@ -2274,22 +2299,24 @@ fn show_grouped_body(
             tokens.info_fg,
         );
     }
-    ui.painter().text(
+    paint_row_text(
+        ui,
         pos2(av.right() + 10.0, rect.center().y - 8.0),
-        Align2::LEFT_CENTER,
+        rect.right() - 4.0,
         &title,
         font_bold(13.0),
         tokens.heading,
     );
-    ui.painter().text(
+    paint_row_text(
+        ui,
         pos2(av.right() + 10.0, rect.center().y + 9.0),
-        Align2::LEFT_CENTER,
+        rect.right() - 4.0,
         &sub,
         font_medium(11.0),
         tokens.muted_fg,
     );
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title.clone()));
-    if resp.clicked() {
+    if resp.on_hover_text(&title).clicked() {
         result.open_feco = true;
     }
 }
@@ -2369,15 +2396,16 @@ fn show_calendar_row(ui: &mut egui::Ui, tokens: &ThemeTokens, cal: &mut Calendar
             );
         }
 
-        ui.painter().text(
+        paint_row_text(
+            ui,
             pos2(cb_rect.right() + 10.0, row_rect.center().y),
-            Align2::LEFT_CENTER,
+            row_rect.right() - 4.0,
             &cal.name,
             FontId::proportional(13.5),
             tokens.ink,
         );
 
-        if row_resp.clicked() {
+        if row_resp.on_hover_text(&cal.name).clicked() {
             cal.visible = !cal.visible;
         }
     }

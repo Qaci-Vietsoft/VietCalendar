@@ -1442,49 +1442,67 @@ pub fn calendar_picker(
             format!("{}{}", c.name, account)
         })
         .unwrap_or_else(|| "Chọn lịch".to_string());
-    let cb = egui::ComboBox::from_id_salt(salt.to_string())
-        .selected_text(current)
-        .width(width)
-        .show_ui(ui, |ui| {
-            if groups.is_empty() {
-                for c in calendars.iter().filter(|c| writable(c)) {
-                    ui.selectable_value(selected, c.id.clone(), &c.name);
+    ui.scope(|ui| {
+        let width = width.min(ui.available_width());
+        ui.set_width(width);
+        egui::ComboBox::from_id_salt(salt)
+            .selected_text(&current)
+            .width(width)
+            .truncate()
+            .show_ui(ui, |ui| {
+                if groups.is_empty() {
+                    for cal in calendars.iter().filter(|cal| writable(cal)) {
+                        let button = egui::Button::selectable(*selected == cal.id, &cal.name);
+                        if ui.add(button.truncate()).on_hover_text(&cal.name).clicked() {
+                            selected.clone_from(&cal.id);
+                        }
+                    }
+                    return;
                 }
-                return;
-            }
-            for group in groups {
-                ui.label(
-                    RichText::new(&group.label)
-                        .font(font_bold(12.0))
-                        .color(tokens.muted_fg),
-                );
-                for gc in &group.calendars {
-                    let Some(cal) = calendars.iter().find(|c| c.id == gc.id) else {
-                        continue;
-                    };
-                    let can = writable(cal) && gc.writable;
-                    let color = tokens.resolve_calendar_color(&cal.color);
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        let (dot, _) =
-                            ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 5.0, color);
+                for group in groups {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&group.label)
+                                .font(font_bold(12.0))
+                                .color(tokens.muted_fg),
+                        )
+                        .truncate(),
+                    );
+                    for gc in &group.calendars {
+                        let Some(cal) = calendars.iter().find(|c| c.id == gc.id) else {
+                            continue;
+                        };
+                        let can = writable(cal) && gc.writable;
+                        let color = tokens.resolve_calendar_color(&cal.color);
+                        let dot = egui::Atom::paint(vec2(10.0, 10.0), |ui, args| {
+                            ui.painter().circle_filled(args.rect.center(), 5.0, color);
+                        });
+                        let lock = egui::Atom::paint(vec2(14.0, 14.0), |ui, args| {
+                            if !can {
+                                paint_icon(ui.painter(), args.rect, Icon::Lock, tokens.muted_fg);
+                            }
+                        });
                         let label = if can {
                             cal.name.clone()
                         } else {
                             format!("{} · chỉ đọc", cal.name)
                         };
-                        ui.add_enabled_ui(can, |ui| {
-                            ui.selectable_value(selected, cal.id.clone(), label);
-                        });
-                        if !can {
-                            let (r, _) =
-                                ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
-                            paint_icon(ui.painter(), r, Icon::Lock, tokens.muted_fg);
+                        let button = egui::Button::selectable(*selected == cal.id, (dot, &label))
+                            .right_text(lock)
+                            .min_size(vec2(ui.available_width(), 0.0))
+                            .truncate();
+                        let response = ui
+                            .add_enabled(can, button)
+                            .on_hover_text(&label)
+                            .on_disabled_hover_text(&label);
+                        if response.clicked() {
+                            selected.clone_from(&cal.id);
                         }
-                    });
+                    }
                 }
-            }
-        });
-    cb.response
+            })
+            .response
+            .on_hover_text(current)
+    })
+    .inner
 }
