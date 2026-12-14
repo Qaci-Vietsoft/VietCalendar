@@ -2,12 +2,12 @@
 
 ### Requirement: Organization people discovery
 
-The desktop SHALL expose Tìm người / Họp với… and + Thêm người under Lịch người khác using one picker that searches all available organization sources and groups matches and status by signed-in account.
+The desktop SHALL expose exactly one Tìm người search field under Lịch người khác, with no separate people launcher. Typing SHALL open a results panel that searches all available organization sources and groups matches and status by signed-in account.
 
 #### Scenario: First search with mixed accounts
 
-- **WHEN** a user opens the picker with F-Eco and linked Google Workspace and Microsoft 365 accounts
-- **THEN** F-Eco results are available and each eligible linked account offers incremental consent on first use, searches its own directory once authorized, and reports failures independently.
+- **WHEN** a user types in the field with a VietCalendar server session and linked Google Workspace and Microsoft 365 accounts
+- **THEN** the Tổ chức VietCalendar group lists matching members of the signed-in user’s server organization, with Thêm and Họp với… actions on result rows in every source, and each eligible linked account offers incremental consent on first use, searches its own directory once authorized, and reports failures independently.
 
 #### Scenario: Personal account or empty directory
 
@@ -35,7 +35,7 @@ The Store SHALL resolve access through the selected source and persist one check
 
 ### Requirement: Discoverable organization scheduling
 
-The desktop SHALL let users start a guest draft from a person result, open guest and time comparison actions from quick create, reserve available F-Eco rooms and edit grants on manageable F-Eco calendars from a labelled calendar action.
+The desktop SHALL let users start a guest draft from a person result, open guest and time comparison actions from quick create, reserve available VietCalendar server rooms and edit grants on manageable VietCalendar server calendars through Chia sẻ lịch… inside their per-calendar … menu.
 
 #### Scenario: Plan with a colleague
 
@@ -44,8 +44,8 @@ The desktop SHALL let users start a guest draft from a person result, open guest
 
 #### Scenario: No rooms to book
 
-- **WHEN** a user opens room booking without an F-Eco account or with an empty room inventory
-- **THEN** the editor offers F-Eco sign-in or explains that the organization has no configured rooms respectively.
+- **WHEN** a user opens room booking without a VietCalendar server session or with an empty room inventory
+- **THEN** the editor offers server sign-in via F-Eco SSO or password or explains that the organization has no configured rooms respectively.
 
 ### Requirement: Release-accessible test organization
 

@@ -8,8 +8,8 @@
 
 ## 2. Desktop
 
-- [ ] Connect both sidebar entry points to one accessible grouped search and preserve visibility on restart.
+- [ ] Replace the grouped sidebar launcher with one accessible people search field, group results by source, expose Thêm and Họp với… on each result and preserve visibility on restart.
 - [ ] Implement guest draft, availability comparison, room and invitation actions and actionable empty states in quick create and full editor.
-- [ ] Expose F-Eco calendar sharing with ACL editing and align desktop help with actual controls.
+- [ ] Place Chia sẻ lịch… in the per-calendar … menu for manageable VietCalendar server calendars with ACL editing and align desktop help with actual controls.
 - [ ] Enable password sign-in to the test server in release and run the owner walkthrough from a fresh profile.
 - [ ] Verify work and personal accounts, denial/retry, keyboard paths, grey blocks and private-event redaction with representative provider accounts.
