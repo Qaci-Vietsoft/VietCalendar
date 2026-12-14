@@ -74,6 +74,7 @@ Demo credentials: `admin@vietcalendar.local` / `VietCalendarDemo`.
 - **Vietnamese IME:** `egui` `TextEdit` receives `Event::Ime` (`Preedit`/`Commit`) and `Event::Text` via `egui-winit` 0.37. Focus is requested only once on popover/editor open (`focus_requested` guard) and global shortcuts are gated with `ctx.egui_wants_keyboard_input()`.
 - **F-Launcher packaging:** Run `./apps/desktop/scripts/package-feco.sh` (`host` or `all` targets) with `f-dev` on `PATH` (or `FDEV_BIN=...`) to build, validate `apps/desktop/f-app.toml`, and pack release bundles; Authenticode / Developer ID signing is applied in release CI before `f-dev publish`.
 - **Deep links:** `vietcalendar://event/<event_id>[?instanceKey=<key>]` via CLI argument, `VIETCALENDAR_DEEP_LINK`, or `VietCalendarApp::open_deep_link` focuses the window and opens the event popover.
+- **GPU power preference & idle repaints:** `src/main.rs` requests `wgpu::PowerPreference::LowPower` by default so Windows laptops keep the discrete GPU asleep; set `VIETCAL_GPU=high` (or `WGPU_POWER_PREF=high`) to opt in to the discrete GPU. The clock/now-line refreshes on minute boundaries via `request_repaint_after` rather than continuous frame repaints (set `VIETCAL_LOG_FRAMES=1` to log frame passes to stderr).
 
 ## 7. Thử với F-Eco trên máy
 

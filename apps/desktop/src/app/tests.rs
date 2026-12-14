@@ -54,3 +54,24 @@ fn sign_in_card_stays_centered_while_feco_login_is_pending() {
         "sign-in card moved horizontally: x {before} -> {after}"
     );
 }
+
+#[test]
+fn clock_repaint_delay_aligns_to_next_minute_boundary() {
+    let at_zero = NaiveTime::from_hms_opt(10, 20, 0).unwrap();
+    assert_eq!(
+        next_clock_repaint_delay(at_zero),
+        std::time::Duration::from_millis(60_050)
+    );
+
+    let at_half = NaiveTime::from_hms_opt(10, 20, 30).unwrap();
+    assert_eq!(
+        next_clock_repaint_delay(at_half),
+        std::time::Duration::from_millis(30_050)
+    );
+
+    let at_end = NaiveTime::from_hms_opt(10, 20, 59).unwrap();
+    assert_eq!(
+        next_clock_repaint_delay(at_end),
+        std::time::Duration::from_millis(1_050)
+    );
+}
