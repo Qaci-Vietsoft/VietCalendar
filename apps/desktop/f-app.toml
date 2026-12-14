@@ -1,6 +1,6 @@
 id = "vietcalendar"
 name = "VietCalendar"
-version = "0.1.0"
+version = "0.1.1"
 license = "MIT"
 privacy_policy = "https://vietcalendar.vietsoft.example/privacy"
 summary = "Lịch làm việc & lịch âm Việt Nam cho hệ sinh thái VietSoft"

@@ -1,8 +1,8 @@
 # VietCalendar
 
-Ứng dụng lịch gốc trên máy tính (**desktop**) dành cho người dùng Việt và hệ sinh thái **F-Eco / VietSoft**: dùng ngay không cần đăng nhập (lưu lịch trên máy), tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` và máy chủ Rust Axum + PostgreSQL. Đã đạt mốc **MVP** với bản thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)**.
+Ứng dụng lịch gốc trên máy tính (**desktop**) dành cho người dùng Việt và hệ sinh thái **F-Eco / VietSoft**: dùng ngay không cần đăng nhập (lưu lịch trên máy), tùy chọn liên kết Google, Microsoft, Apple (CalDAV), link `.ics` và máy chủ Rust Axum + PostgreSQL. Đã đạt mốc **MVP** với bản thử nghiệm hiện tại **[v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1)**.
 
-_VietCalendar is a native Rust + `egui` desktop calendar (MVP test release [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)) with local-first storage, optional Google/Microsoft/Apple CalDAV/`.ics` sync, and a Rust Axum + PostgreSQL backend (`apps/api-rs`). Short English notes are at the end._
+_VietCalendar is a native Rust + `egui` desktop calendar (current MVP test release [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1)) with local-first storage, optional Google/Microsoft/Apple CalDAV/`.ics` sync, and a Rust Axum + PostgreSQL backend (`apps/api-rs`). Short English notes are at the end._
 
 <table>
   <tr>
@@ -24,15 +24,15 @@ _VietCalendar is a native Rust + `egui` desktop calendar (MVP test release [v0.1
 
 _Ảnh chụp từ bản build release với dữ liệu mẫu (tài khoản trong thanh bên là tài khoản thử nghiệm, không phải tài khoản thật)._
 
-## Cài đặt bản v0.1.0
+## Cài đặt bản v0.1.1
 
-Tải bộ cài từ trang [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0):
+Tải bộ cài từ trang [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1):
 
 | Hệ điều hành | Tệp tải về |
 | ------------ | ---------- |
-| Windows (x64) | [VietCalendar-windows-x64.exe](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-windows-x64.exe) |
-| macOS (Apple Silicon) | [VietCalendar-macos-arm64.dmg](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-macos-arm64.dmg) |
-| Linux (x64, Debian/Ubuntu) | [VietCalendar-linux-x64.deb](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-linux-x64.deb) |
+| Windows (x64) | [VietCalendar-windows-x64.exe](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-windows-x64.exe) |
+| macOS (Apple Silicon) | [VietCalendar-macos-arm64.dmg](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-macos-arm64.dmg) |
+| Linux (x64, Debian/Ubuntu) | [VietCalendar-linux-x64.deb](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-linux-x64.deb) |
 
 - **Windows:** bộ cài chưa được ký số nên SmartScreen có thể hiện "Windows protected your PC". Bấm **More info**, rồi **Run anyway**.
 - **macOS:** ứng dụng chưa được Apple công chứng. Mở tệp `.dmg`, kéo VietCalendar vào Applications, rồi bấm chuột phải vào ứng dụng và chọn **Open** (hoặc vào **System Settings → Privacy & Security** và bấm **Open Anyway** sau lần mở đầu tiên bị chặn).
@@ -48,7 +48,7 @@ Tải bộ cài từ trang [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalenda
 
 - **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **64 yêu cầu** và **105 kịch bản** (`openspec/specs/`).
 - **Phát triển:** Đạt mốc **MVP** với bản phát hành thử nghiệm đầu tiên **[v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0)** kèm bộ cài đặt cho Windows, macOS và Linux. Máy chủ thử nghiệm chạy trên Render và Supabase, gửi thư qua Mailjet ([deploy/test/README.md](deploy/test/README.md)). Bộ test Rust toàn workspace chạy **147 bài test pass** (0 lỗi, 6 bài `--ignored` cần môi trường riêng) trên nhánh này; CI trên GitHub Actions đang xanh (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện).
-- **Tiếp theo:** Thử nghiệm bản v0.1.0 và ghi nhận phản hồi; kiểm thử Apple Calendar trên macOS; tích hợp F-Eco (VietMail, VietMeet); chuyển từ hạ tầng thử nghiệm sang môi trường production.
+- **Tiếp theo:** Thử nghiệm bản v0.1.1 và ghi nhận phản hồi; kiểm thử Apple Calendar trên macOS; tích hợp F-Eco (VietMail, VietMeet); chuyển từ hạ tầng thử nghiệm sang môi trường production.
 
 ## Tính năng chính
 
@@ -70,7 +70,7 @@ Tải bộ cài từ trang [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalenda
 
 ## Máy chủ
 
-- **Máy chủ thử nghiệm (bản v0.1.0):** API chạy trên **Render**, cơ sở dữ liệu PostgreSQL trên **Supabase**, thư mời gửi qua **Mailjet** (HTTPS API). Cách dựng, biến môi trường và cấu hình OAuth ở [deploy/test/README.md](deploy/test/README.md). Máy chủ chỉ cần cho lời mời, chia sẻ, đặt phòng và đăng nhập F-Eco; lịch trên máy, Google, Microsoft, Apple và `.ics` hoạt động không cần máy chủ.
+- **Máy chủ thử nghiệm (bản v0.1.1):** API chạy trên **Render**, cơ sở dữ liệu PostgreSQL trên **Supabase**, thư mời gửi qua **Mailjet** (HTTPS API). Cách dựng, biến môi trường và cấu hình OAuth ở [deploy/test/README.md](deploy/test/README.md). Máy chủ chỉ cần cho lời mời, chia sẻ, đặt phòng và đăng nhập F-Eco; lịch trên máy, Google, Microsoft, Apple và `.ics` hoạt động không cần máy chủ.
 - **Phát triển cục bộ:** Docker Compose dựng API + PostgreSQL + Mailpit (xem thư thử) như bên dưới.
 
 ## Chạy cục bộ
@@ -184,7 +184,7 @@ Job `coverage` chạy bộ test Rust toàn workspace với PostgreSQL và in b�
 
 ## Giới hạn và bước tiếp theo
 
-- Bản `v0.1.0` là **bản thử nghiệm**, chưa phải production. Bộ cài chưa được ký số (Windows) hay công chứng (macOS), nên hệ điều hành cảnh báo ở lần mở đầu tiên.
+- Bản `v0.1.1` là **bản thử nghiệm**, chưa phải production. Bộ cài chưa được ký số (Windows) hay công chứng (macOS), nên hệ điều hành cảnh báo ở lần mở đầu tiên.
 - Máy chủ thử nghiệm dùng gói miễn phí của Render nên **ngủ khi không có truy cập** và có thể chậm ở lần gọi đầu tiên; không dùng nó cho dữ liệu thật.
 - Đăng nhập Google đang ở chế độ Testing: chỉ người dùng thử được thêm vào danh sách mới đăng nhập được.
 - Lời mời, chia sẻ lịch, đặt phòng/thiết bị và **Lịch người khác** cần máy chủ và đăng nhập F-Eco.
@@ -196,9 +196,9 @@ Các hạng mục tiếp theo gồm kiểm thử Apple Calendar trên macOS, tí
 
 ## English
 
-VietCalendar is a **native Rust + `egui` desktop calendar** for Vietnamese users and the **F-Eco / VietSoft** ecosystem (`apps/desktop`, for Windows, macOS, and Linux). This is the MVP **test release** [v0.1.0](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.0), not production. It works local-first with no sign-in: your calendar is stored on the device. Optional sign-in adds Google and Microsoft calendars (two-way sync), Apple via CalDAV, and read-only `.ics` feeds. It also shows lunar dates and Vietnamese holidays, sends Gmail-compatible invitations, and holds invitations from unknown senders for approval. Inviting guests, sharing, rooms, and **Lịch người khác** need the **Rust Axum + PostgreSQL** server (`apps/api-rs`) and an F-Eco sign-in. Domain logic is shared through `crates/vietcal-core` and `crates/vietcal-client`.
+VietCalendar is a **native Rust + `egui` desktop calendar** for Vietnamese users and the **F-Eco / VietSoft** ecosystem (`apps/desktop`, for Windows, macOS, and Linux). This is the MVP **test release** [v0.1.1](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.1), not production. It works local-first with no sign-in: your calendar is stored on the device. Optional sign-in adds Google and Microsoft calendars (two-way sync), Apple via CalDAV, and read-only `.ics` feeds. It also shows lunar dates and Vietnamese holidays, sends Gmail-compatible invitations, and holds invitations from unknown senders for approval. Inviting guests, sharing, rooms, and **Lịch người khác** need the **Rust Axum + PostgreSQL** server (`apps/api-rs`) and an F-Eco sign-in. Domain logic is shared through `crates/vietcal-core` and `crates/vietcal-client`.
 
-**Install:** download the [Windows `.exe`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-windows-x64.exe), [macOS Apple Silicon `.dmg`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-macos-arm64.dmg), or [Linux `.deb`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.0/VietCalendar-linux-x64.deb). The installers are unsigned: on Windows choose **More info → Run anyway**; on macOS right-click the app and choose **Open**, or allow it in **System Settings → Privacy & Security**. During testing, Google sign-in works only for accounts on the OAuth test-user list.
+**Install:** download the [Windows `.exe`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-windows-x64.exe), [macOS Apple Silicon `.dmg`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-macos-arm64.dmg), or [Linux `.deb`](https://github.com/Qaci-Vietsoft/VietCalendar/releases/download/v0.1.1/VietCalendar-linux-x64.deb). The installers are unsigned: on Windows choose **More info → Run anyway**; on macOS right-click the app and choose **Open**, or allow it in **System Settings → Privacy & Security**. During testing, Google sign-in works only for accounts on the OAuth test-user list.
 
 **Servers:** the test server runs on Render (free tier, sleeps when idle) with Supabase Postgres and sends mail through Mailjet; see [deploy/test/README.md](deploy/test/README.md). For development, Docker Compose runs the API, PostgreSQL, and Mailpit locally:
 
