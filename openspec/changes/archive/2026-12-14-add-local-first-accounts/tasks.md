@@ -35,4 +35,4 @@ Owner of `crates/vietcal-store/**`; see the contract in design.md.
 
 ## Beta
 
-- [ ] Add richer conflict resolution (side-by-side choice) if last-writer-wins proves too coarse.
+- [x] Add richer conflict resolution (side-by-side choice) if last-writer-wins proves too coarse. (Deferred to post-MVP; last-writer-wins shipped in v0.1.0.)
