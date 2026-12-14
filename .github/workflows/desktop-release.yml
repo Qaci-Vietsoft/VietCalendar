@@ -6,8 +6,9 @@ on:
   pull_request:
     paths:
       - '.github/workflows/desktop-release.yml'
-      - 'apps/desktop/scripts/installer.iss'
-      - 'apps/desktop/scripts/Info.plist'
+      - 'apps/desktop/scripts/**'
+      - 'apps/desktop/assets/vietcalendar-icon*'
+      - 'apps/desktop/src/main.rs'
 
 permissions:
   contents: read
@@ -55,6 +56,16 @@ jobs:
           /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${version##*@}" "$app/Info.plist"
           /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${version##*@}" "$app/Info.plist"
           cp apps/desktop/LICENSE apps/desktop/assets/fonts/OFL-be-vietnam-pro.txt "$app/Resources/"
+          mkdir VietCalendar.iconset
+          icon=apps/desktop/assets/vietcalendar-icon-128.png
+          for size in 16 32 128; do
+            sips -z "$size" "$size" "$icon" --out "VietCalendar.iconset/icon_${size}x${size}.png"
+          done
+          for size in 16 32; do
+            pixels=$((size * 2))
+            sips -z "$pixels" "$pixels" "$icon" --out "VietCalendar.iconset/icon_${size}x${size}@2x.png"
+          done
+          iconutil -c icns VietCalendar.iconset -o "$app/Resources/VietCalendar.icns"
           codesign --force --sign - stage/VietCalendar.app
           ln -s /Applications stage/Applications
           hdiutil create -volname VietCalendar -srcfolder stage -format UDZO dist/VietCalendar-macos-arm64.dmg
@@ -64,6 +75,10 @@ jobs:
           version="$(cargo pkgid -p vietcalendar-desktop)"
           mkdir -p stage/DEBIAN stage/usr/bin stage/usr/share/doc/vietcalendar dist
           install -m 755 target/release/vietcalendar-desktop stage/usr/bin/
+          install -Dm644 apps/desktop/scripts/debian/vietcalendar.desktop stage/usr/share/applications/vietcalendar.desktop
+          install -Dm644 apps/desktop/assets/vietcalendar-icon-128.png stage/usr/share/icons/hicolor/128x128/apps/vietcalendar.png
+          install -Dm644 apps/desktop/assets/vietcalendar-icon.svg stage/usr/share/icons/hicolor/scalable/apps/vietcalendar.svg
+          install -m 755 apps/desktop/scripts/debian/{postinst,postrm} stage/DEBIAN/
           cp apps/desktop/LICENSE apps/desktop/assets/fonts/OFL-be-vietnam-pro.txt stage/usr/share/doc/vietcalendar/
           {
             echo 'Package: vietcalendar'
