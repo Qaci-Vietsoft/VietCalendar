@@ -27,7 +27,7 @@ impl Workspace {
         Self {
             device,
             feco: None,
-            feco_label: "F-Eco".to_string(),
+            feco_label: "V-Eco".to_string(),
         }
     }
 
@@ -308,18 +308,7 @@ impl CalendarSource for Workspace {
         self.device.org_search_people(query, ctx);
     }
     fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
-        let groups = self.device.org_search_groups(query);
-        if groups.is_empty() && self.feco.is_none() {
-            return vec![OrgSearchGroup {
-                source: OrgSource::vietcalendar("signed-out"),
-                label: crate::org::OrgProvider::VietCalendar
-                    .display_label()
-                    .to_string(),
-                status: crate::org::OrgSearchStatus::ConsentRequired,
-                people: Vec::new(),
-            }];
-        }
-        groups
+        self.device.org_search_groups(query)
     }
     fn org_add_person(
         &mut self,

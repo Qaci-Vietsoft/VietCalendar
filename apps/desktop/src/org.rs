@@ -8,6 +8,10 @@ use chrono::NaiveDateTime;
 use std::str::FromStr;
 use vietcal_store::{AccountId, GroupStatus, OrgSource as StoreOrgSource};
 
+pub(crate) const SERVER_DIRECTORY_ENABLED: bool = false;
+pub(crate) const WORK_DIRECTORY_REQUIRED: &str =
+    "Tìm người cần tài khoản công ty Google Workspace hoặc Microsoft 365.";
+
 /// Provider backing a colleague directory source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OrgProvider {
@@ -17,9 +21,13 @@ pub enum OrgProvider {
 }
 
 impl OrgProvider {
+    pub(crate) fn is_enabled(self) -> bool {
+        self != Self::VietCalendar || SERVER_DIRECTORY_ENABLED
+    }
+
     pub fn display_label(self) -> &'static str {
         match self {
-            Self::VietCalendar => "Tổ chức VietCalendar",
+            Self::VietCalendar => "Máy chủ VietCalendar",
             Self::GoogleWorkspace => "Google Workspace",
             Self::Microsoft365 => "Microsoft 365",
         }
@@ -226,20 +234,12 @@ pub fn status_explanation(provider: OrgProvider, status: &OrgSearchStatus) -> Op
                 "Cần cấp quyền đọc danh bạ Microsoft 365 để tìm đồng nghiệp.".to_string()
             }
             OrgProvider::VietCalendar => {
-                "Đăng nhập tài khoản Tổ chức VietCalendar để tìm đồng nghiệp.".to_string()
+                "Đăng nhập tài khoản Máy chủ VietCalendar để tìm đồng nghiệp.".to_string()
             }
         }),
-        OrgSearchStatus::PersonalUnsupported { account_email } => Some(match provider {
-            OrgProvider::GoogleWorkspace => {
-                format!("{account_email} là tài khoản Gmail cá nhân nên không có danh bạ tổ chức.")
-            }
-            OrgProvider::Microsoft365 => format!(
-                "{account_email} là tài khoản Outlook cá nhân nên không có danh bạ tổ chức."
-            ),
-            OrgProvider::VietCalendar => {
-                "Tài khoản cá nhân chưa thuộc tổ chức VietCalendar.".to_string()
-            }
-        }),
+        OrgSearchStatus::PersonalUnsupported { account_email } => Some(format!(
+            "{account_email} là tài khoản cá nhân. {WORK_DIRECTORY_REQUIRED}"
+        )),
         OrgSearchStatus::AdminRestricted => Some(
             "Quản trị viên tổ chức đã tắt tìm kiếm danh bạ hoặc yêu cầu phê duyệt quyền."
                 .to_string(),

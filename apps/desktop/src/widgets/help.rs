@@ -26,7 +26,7 @@ pub const HELP_GROUPS: &[HelpGroup] = &[
     },
     HelpGroup {
         title: "Làm việc nhóm",
-        slugs: &["tim-nguoi", "chia-se", "lich-hen", "phong"],
+        slugs: &["tim-nguoi", "chia-se", "lich-hen"],
     },
     HelpGroup {
         title: "Riêng cho Việt Nam",
@@ -73,11 +73,6 @@ pub const HELP_ARTICLES: &[HelpArticle] = &[
         slug: "lich-hen",
         title: "Lịch hẹn",
         body: include_str!("../../assets/help/lich-hen.md"),
-    },
-    HelpArticle {
-        slug: "phong",
-        title: "Phòng và thiết bị",
-        body: include_str!("../../assets/help/phong.md"),
     },
     HelpArticle {
         slug: "lich-am",

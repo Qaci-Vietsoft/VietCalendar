@@ -1,6 +1,6 @@
 # Chia sẻ lịch
 
-Mục đích: cho người hoặc nhóm khác xem, sửa hoặc quản lý lịch thuộc Tổ chức VietCalendar của bạn.
+Mục đích: cho người hoặc nhóm khác xem, sửa hoặc quản lý lịch trên máy chủ mà bạn có quyền quản lý.
 
 1. Ở cột bên trái, bấm nút **⋯** cạnh tên lịch của bạn rồi chọn **Chia sẻ lịch…**.
 2. Trong mục **Thêm người hoặc nhóm**, chọn người hoặc nhóm trong ô **Chọn người hoặc nhóm…** và chọn mức quyền, rồi bấm **Thêm**.

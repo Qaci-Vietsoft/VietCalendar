@@ -11,9 +11,9 @@ Mục đích: làm quen với màn hình chính và các nút dùng hằng ngày
 
 Thanh bên trái liệt kê lịch của bạn: **Cá nhân** (lưu trên máy), rồi mỗi tài khoản đã thêm một dòng tiêu đề với các lịch của nó bên dưới. Bấm ô vuông cạnh tên lịch để hiện hoặc ẩn lịch đó trên lưới; mỗi lịch có màu riêng.
 
-Mời đồng nghiệp, chia sẻ lịch, **Tìm người**, đặt phòng và trang đặt lịch cần tài khoản **F-Eco**. Bấm **Đăng nhập F-Eco** ở cuối thanh bên khi cần. Khi mở từ F-Launcher, ứng dụng tự đăng nhập F-Eco giúp bạn; nếu không đăng nhập được, lịch trên máy vẫn dùng bình thường.
+Bấm **Đăng nhập V-Eco** ở cuối thanh bên để đồng bộ lịch máy chủ và gửi lời mời. Dùng **Nâng cao · Máy chủ và mật khẩu** nếu bạn cần chỉ định máy chủ hoặc dùng tài khoản mật khẩu. **Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365.
 
-Tài khoản dùng thử của máy chủ cục bộ có chung mật khẩu `VietCalendarDemo` (đăng nhập ở **Đăng nhập nội bộ (Dev)** trong bước F-Eco):
+Tài khoản dùng thử của máy chủ cục bộ có chung mật khẩu `VietCalendarDemo` (đăng nhập ở **Nâng cao · Máy chủ và mật khẩu**):
 
 | Tài khoản                  | Quyền                                                                |
 | -------------------------- | -------------------------------------------------------------------- |

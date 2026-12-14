@@ -180,7 +180,7 @@ fn title_for(screen: &AccountScreen) -> &'static str {
         AccountScreen::Other => "Thêm lịch khác",
         AccountScreen::Checklist(_) => "Chọn lịch",
         AccountScreen::ConfirmRemove(_) => "Gỡ tài khoản",
-        AccountScreen::Feco => "Kết nối F-Eco",
+        AccountScreen::Feco => "Kết nối V-Eco",
         AccountScreen::Person => "Thêm lịch người khác",
         AccountScreen::ShareCalendar(_) => "Chia sẻ lịch",
         AccountScreen::Closed | AccountScreen::Choose => "",
@@ -796,7 +796,7 @@ fn show_feco(
             ui,
             tokens,
             VsTone::Ok,
-            &format!("Đã kết nối F-Eco: {who}"),
+            &format!("Đã kết nối V-Eco: {who}"),
             |_| {},
         );
         ui.add_space(12.0);
@@ -808,7 +808,7 @@ fn show_feco(
                 if vs_button(
                     ui,
                     tokens,
-                    "Đăng xuất F-Eco",
+                    "Đăng xuất V-Eco",
                     VsButtonVariant::DangerOutline,
                     0.0,
                     false,
@@ -822,11 +822,7 @@ fn show_feco(
         });
         return;
     }
-    body(
-        ui,
-        tokens,
-        "Đăng nhập F-Eco để dùng VietMail, VietMeet và lịch của tổ chức: mời họp, tìm đồng nghiệp, đặt phòng. Lịch trên máy vẫn dùng bình thường nếu bạn không đăng nhập.",
-    );
+    body(ui, tokens, "Đồng bộ và gửi lời mời");
     if let Some(err) = feco.error {
         ui.add_space(8.0);
         vs_message(ui, tokens, VsTone::Error, err, |_| {});
@@ -842,16 +838,7 @@ fn show_feco(
             );
         });
     }
-    field_label(ui, tokens, "Máy chủ");
-    text_field(
-        ui,
-        feco.server_url,
-        "http://127.0.0.1:3000",
-        "Máy chủ F-Eco",
-        false,
-        !feco.busy,
-    );
-    let (b, p) = footer(ui, tokens, "Đóng", "Đăng nhập F-Eco", !feco.busy);
+    let (b, p) = footer(ui, tokens, "Đóng", "Đăng nhập V-Eco", !feco.busy);
     if b {
         *close = true;
     }
@@ -863,14 +850,23 @@ fn show_feco(
         ui,
         tokens,
         if state.show_dev_login {
-            "Ẩn đăng nhập bằng mật khẩu"
+            "Ẩn tùy chọn nâng cao"
         } else {
-            "Đăng nhập bằng mật khẩu"
+            "Nâng cao · Máy chủ và mật khẩu"
         },
     ) {
         state.show_dev_login = !state.show_dev_login;
     }
     if state.show_dev_login {
+        field_label(ui, tokens, "Máy chủ");
+        text_field(
+            ui,
+            feco.server_url,
+            "https://vietcalendar-api.onrender.com",
+            "Máy chủ",
+            false,
+            !feco.busy,
+        );
         field_label(ui, tokens, "Email");
         text_field(
             ui,
@@ -910,6 +906,11 @@ fn show_person(
     close: &mut bool,
 ) {
     ui.add_space(6.0);
+    if !crate::org::SERVER_DIRECTORY_ENABLED {
+        body(ui, tokens, crate::org::WORK_DIRECTORY_REQUIRED);
+        *close = link_button(ui, tokens, "Đóng");
+        return;
+    }
     body(
         ui,
         tokens,
@@ -921,7 +922,7 @@ fn show_person(
             ui,
             tokens,
             VsTone::Info,
-            "Cần đăng nhập F-Eco để tìm người trong tổ chức.",
+            "Cần đăng nhập V-Eco để dùng danh bạ máy chủ.",
             |_| {},
         );
         ui.add_space(10.0);
@@ -933,7 +934,7 @@ fn show_person(
                 if vs_button(
                     ui,
                     tokens,
-                    "Đăng nhập F-Eco",
+                    "Đăng nhập V-Eco",
                     VsButtonVariant::Primary,
                     0.0,
                     true,
@@ -1313,7 +1314,7 @@ fn show_menu(
                         }
                         separator(ui, tokens);
                         if is_feco {
-                            if item(ui, "Tài khoản F-Eco…", false) {
+                            if item(ui, "Tài khoản V-Eco…", false) {
                                 *action = AccountDialogAction::OpenFeco;
                                 done = true;
                             }

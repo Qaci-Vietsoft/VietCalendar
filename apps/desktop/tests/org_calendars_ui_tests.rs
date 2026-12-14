@@ -1,5 +1,5 @@
 //! UI tests for unified people search, busy-only overlays, "Họp với…",
-//! "Tìm giờ chung", separate room booking, and "Chia sẻ lịch…" ACL editor
+//! "Tìm giờ chung", hidden server room booking, and "Chia sẻ lịch…" ACL editor
 //! (change `add-org-calendars-for-linked-accounts`).
 
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
@@ -232,16 +232,18 @@ impl OrgDemoSource {
     fn with_unavailable_sources(mut self) -> Self {
         self.search_groups_override = Some(vec![
             OrgSearchGroup {
-                source: OrgSource::vietcalendar("owner-1"),
-                label: OrgProvider::VietCalendar.display_label().to_string(),
-                status: OrgSearchStatus::Ready,
-                people: Vec::new(),
-            },
-            OrgSearchGroup {
                 source: OrgSource::google_workspace("google-personal"),
                 label: OrgProvider::GoogleWorkspace.display_label().to_string(),
                 status: OrgSearchStatus::PersonalUnsupported {
                     account_email: "linh@gmail.com".into(),
+                },
+                people: Vec::new(),
+            },
+            OrgSearchGroup {
+                source: OrgSource::microsoft_365("ms-personal"),
+                label: OrgProvider::Microsoft365.display_label().to_string(),
+                status: OrgSearchStatus::PersonalUnsupported {
+                    account_email: "linh@outlook.com".into(),
                 },
                 people: Vec::new(),
             },
@@ -283,7 +285,7 @@ impl CalendarSource for OrgDemoSource {
             return ov.clone();
         }
         let q = query.trim();
-        let vc_people: Vec<OrgPerson> = self
+        let gw_people: Vec<OrgPerson> = self
             .people
             .iter()
             .filter(|u| q.is_empty() || matches_vi(q, &[&u.name, &u.email]))
@@ -294,15 +296,6 @@ impl CalendarSource for OrgDemoSource {
                 department: None,
             })
             .collect();
-        let gw_people: Vec<OrgPerson> = [OrgPerson {
-            opaque_id: "gw-1".into(),
-            name: "Minh Anh".into(),
-            email: "minh.anh@congty.vn".into(),
-            department: None,
-        }]
-        .into_iter()
-        .filter(|p| q.is_empty() || matches_vi(q, &[&p.name, &p.email]))
-        .collect();
         let ms_people: Vec<OrgPerson> = [OrgPerson {
             opaque_id: "ms-1".into(),
             name: "Minh Phạm".into(),
@@ -318,7 +311,12 @@ impl CalendarSource for OrgDemoSource {
                 source: OrgSource::vietcalendar("owner-1"),
                 label: OrgProvider::VietCalendar.display_label().to_string(),
                 status: OrgSearchStatus::Ready,
-                people: vc_people,
+                people: vec![OrgPerson {
+                    opaque_id: "server-only".into(),
+                    name: "Minh Máy Chủ".into(),
+                    email: "server@vietcalendar.example".into(),
+                    department: None,
+                }],
             },
             OrgSearchGroup {
                 source: OrgSource::google_workspace("gw-acc"),
@@ -489,7 +487,7 @@ fn search_groups_by_source_and_preserves_existing_controls() {
     harness.get_by_label("linh@gmail.com");
     harness.get_by_label("Lịch cơ quan");
     harness.get_by_label("Bật/tắt lịch âm (L)");
-    harness.get_by_label("Đăng nhập F-Eco");
+    harness.get_by_label("Đăng nhập V-Eco");
 
     // ONE "Tìm người" search field and NO separate "+ Thêm người" button
     assert!(harness.query_by_label("+ Thêm người").is_none());
@@ -499,14 +497,13 @@ fn search_groups_by_source_and_preserves_existing_controls() {
     harness.get_by_label("Tìm người").type_text("Minh");
     harness.run();
 
-    // Results appear inline below, grouped by all three sources with Thêm / Họp với…
-    harness.get_by_label("Tổ chức VietCalendar");
+    // Results appear inline below, grouped by the two work sources with Thêm / Họp với…
+    assert!(harness.query_by_label("Máy chủ VietCalendar").is_none());
+    assert!(harness.query_by_label("Thêm Minh Máy Chủ").is_none());
     harness.get_by_label("Google Workspace");
     harness.get_by_label("Microsoft 365");
     harness.get_by_label("Thêm Minh Trần");
     harness.get_by_label("Họp với Minh Trần");
-    harness.get_by_label("Thêm Minh Anh");
-    harness.get_by_label("Họp với Minh Anh");
     harness.get_by_label("Thêm Minh Phạm");
     harness.get_by_label("Họp với Minh Phạm");
 }
@@ -522,8 +519,17 @@ fn search_explains_empty_and_unavailable_sources() {
     harness.get_by_label("Tìm người").type_text("x");
     harness.run();
 
-    harness.get_by_label("Không tìm thấy kết quả.");
-    harness.get_by_label("Thêm tài khoản công việc");
+    for email in ["linh@gmail.com", "linh@outlook.com"] {
+        harness.get_by_label(&format!(
+            "{email} là tài khoản cá nhân. Tìm người cần tài khoản công ty Google Workspace hoặc Microsoft 365."
+        ));
+    }
+    assert_eq!(
+        harness
+            .query_all_by_label("Thêm tài khoản công việc")
+            .count(),
+        2
+    );
     harness.get_by_label("Bật tìm người");
 }
 
@@ -581,7 +587,7 @@ fn busy_only_person_renders_grey_ban_blocks_in_week_and_month_views() {
 }
 
 #[test]
-fn meet_with_prefills_guest_shows_find_time_rooms_and_save_and_send_invite() {
+fn meet_with_prefills_guest_and_shows_find_time_without_room_picker() {
     let grants = Arc::new(Mutex::new(HashMap::new()));
     let mut harness = build_harness(OrgDemoSource::new(grants));
     harness.run();
@@ -605,9 +611,10 @@ fn meet_with_prefills_guest_shows_find_time_rooms_and_save_and_send_invite() {
     assert_eq!(ed.guests[0].email, "minh@vietcalendar.example");
     assert!(ed.suggestions_open);
 
-    // Per-guest Tìm giờ chung comparison, separate room booking, and Lưu và gửi lời mời
+    // Per-guest Tìm giờ chung comparison, hidden server room booking, and Lưu và gửi lời mời
     harness.get_by_label("09:00–10:00 · Bận");
-    harness.get_by_role_and_label(egui::Role::ComboBox, "Đặt phòng · Tổ chức VietCalendar");
+    assert!(harness.query_by_label("Đặt phòng").is_none());
+    assert!(harness.query_by_label("+ Chọn phòng").is_none());
     harness.get_by_label("Lưu và gửi lời mời");
 }
 
@@ -682,7 +689,7 @@ fn render_org_release_screenshots() {
         .save(out.join("org-sidebar-search.png"))
         .expect("save org-sidebar-search.png");
 
-    // Screenshot 2: Meeting dialog opened via "Họp với…" with Tìm giờ chung & room Sen
+    // Screenshot 2: Meeting dialog opened via "Họp với…" with Tìm giờ chung
     harness.get_by_label("Họp với Minh Trần").click();
     harness.run();
     harness.run();
@@ -691,7 +698,6 @@ fn render_org_release_screenshots() {
             email: "an@vietcalendar.example".into(),
             name: Some("An Lê".into()),
         });
-        ed.resource_ids.push("room-sen".into());
     }
     harness.run();
     harness.run();

@@ -10,7 +10,6 @@ Trong ứng dụng desktop, mở menu **?** rồi chọn **Hướng dẫn sử d
 - Tìm người
 - Chia sẻ lịch
 - Lịch hẹn
-- Phòng và thiết bị
 - Lịch âm và ngày lễ
 - Nhập, xuất .ics
 - Phím tắt
@@ -130,11 +129,12 @@ Tiếp theo: Tìm người
 
 Mục đích: xem lịch của đồng nghiệp chồng lên lịch của bạn, mỗi người một màu.
 
-1. Gõ tên vào ô **Tìm người** ở cột bên trái.
-2. Chọn người trong mục **Người trong tổ chức**. Lịch của họ hiện lên lịch của bạn.
-3. Muốn bỏ một người, bấm **Bỏ {tên}**.
-4. Nếu chọn quá nhiều người, ứng dụng báo **Tối đa** và số người cho phép.
-5. Muốn họp chung, dùng **Tìm giờ chung** để so lịch bận rảnh của mọi người theo múi giờ của từng người.
+1. Gõ tên hoặc email vào ô **Tìm người** dưới **Lịch người khác**.
+2. Chọn **Thêm** cạnh kết quả từ **Google Workspace** hoặc **Microsoft 365** để xem lịch của đồng nghiệp.
+3. Bấm **Họp với…** để mở bản nháp cuộc họp và xem **Tìm giờ chung**.
+4. Bấm hộp kiểm để ẩn hoặc hiện lịch đã thêm, hoặc bấm **×** để bỏ lịch.
+
+Tài khoản Gmail và Outlook.com cá nhân cần liên kết thêm tài khoản công ty Google Workspace hoặc Microsoft 365 để tìm người.
 
 **Bạn thấy gì của người khác**
 
@@ -178,26 +178,6 @@ Tiếp theo: Lịch hẹn
 Máy chủ cung cấp API để công bố khung giờ, đặt lịch, đổi giờ và hủy hẹn. Ứng dụng desktop hiện hiển thị sự kiện đã đặt trong lịch của chủ lịch hẹn.
 
 Tài liệu tích hợp nằm trong `docs/api-contract.yaml`. Lời mời đặt hẹn gửi qua email chứa đường dẫn API quản lý lượt đặt.
-
-## Phòng và thiết bị
-
-Mục đích: đặt phòng họp hoặc thiết bị cho sự kiện, và tránh trùng giờ với người khác.
-
-1. Ở cột bên trái, bấm **Phòng và thiết bị** để xem danh sách.
-2. Bấm **Lọc phòng**, rồi chọn **Tầng** (hoặc **Mọi tầng**), **Sức chứa tối thiểu** và **Trang bị** như TV, Bảng trắng, Họp trực tuyến hoặc Cổng HDMI.
-3. Xem trạng thái: **Trống** hoặc **Đã đặt**. Bấm **Xem lịch {tên}** để xem lịch của phòng đó.
-4. Khi tạo sự kiện, bấm **Đặt phòng, thiết bị** và chọn phòng hoặc thiết bị.
-5. Bấm **Lưu**. Nếu đã có người đặt, ứng dụng báo **Đã có người đặt … trong giờ này**. Hãy chọn giờ hoặc phòng khác.
-6. Sự kiện lặp lại có đặt phòng phải có ngày kết thúc, và không quá 366 ngày.
-
-| Trạng thái | Ý nghĩa                                         |
-| ---------- | ----------------------------------------------- |
-| Trống      | Phòng hoặc thiết bị còn rảnh trong giờ đã chọn. |
-| Đã đặt     | Đã có sự kiện khác dùng trong giờ đó.           |
-
-> Mẹo: bấm **Ẩn danh sách phòng** để gọn màn hình khi không cần đặt phòng.
-
-Tiếp theo: Lịch âm và ngày lễ
 
 ## Lịch âm và ngày lễ
 

@@ -219,7 +219,7 @@ fn opens_device_calendar_without_sign_in() {
     assert!(!app.has_server_session());
     harness.get_by_label("Cá nhân");
     // F-Eco is one small entry, explained in a line.
-    harness.get_by_label("Đăng nhập F-Eco");
+    harness.get_by_label("Đăng nhập V-Eco");
     harness.get_by_label("+ Thêm lịch");
 }
 
@@ -503,9 +503,11 @@ fn e2e_optional_feco_sign_in_adds_its_calendars_to_the_list() {
     run_until(&mut harness, |s| s.calendar_count() == 1);
     assert!(!harness.state().has_server_session());
 
-    harness.get_by_label("Đăng nhập F-Eco").click();
+    harness.get_by_label("Đăng nhập V-Eco").click();
     harness.run();
-    harness.get_by_label("Đăng nhập bằng mật khẩu").click();
+    harness
+        .get_by_label("Nâng cao · Máy chủ và mật khẩu")
+        .click();
     harness.run();
     harness.get_by_label("Đăng nhập").click();
     run_until(&mut harness, |s| {

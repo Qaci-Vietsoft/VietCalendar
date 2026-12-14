@@ -427,10 +427,12 @@ pub trait CalendarSource {
 
     // Organization multi-source people search, consent, availability & calendar ACLs
     fn org_search_people(&mut self, query: &str, ctx: &egui::Context) {
-        self.search_people(query, ctx);
+        if crate::org::SERVER_DIRECTORY_ENABLED {
+            self.search_people(query, ctx);
+        }
     }
     fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
-        if !self.collaboration_enabled() {
+        if !crate::org::SERVER_DIRECTORY_ENABLED || !self.collaboration_enabled() {
             return Vec::new();
         }
         let q = query.trim();

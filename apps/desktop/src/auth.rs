@@ -558,7 +558,7 @@ pub fn spawn_feco_pkce_login(
 ) {
     rt.spawn(async move {
         let _ = tx.send(AuthEvent::Status(
-            "Đang mở trình duyệt để đăng nhập F-Eco...".to_string(),
+            "Đang mở trình duyệt để đăng nhập V-Eco...".to_string(),
         ));
         ctx.request_repaint();
         let ev = match do_feco_pkce_login(&server_url, token_store.as_ref()).await {
@@ -694,10 +694,10 @@ pub fn format_fsdk_error(err: fsdk::Error) -> String {
         }
         fsdk::Error::Config(msg) => format!("Lỗi cấu hình F-Eco: {msg}"),
         fsdk::Error::Network(msg) => format!("Không thể kết nối tới máy chủ F-Eco: {msg}"),
-        fsdk::Error::Auth(msg) => format!("Đăng nhập F-Eco thất bại: {msg}"),
+        fsdk::Error::Auth(msg) => format!("Đăng nhập V-Eco thất bại: {msg}"),
         fsdk::Error::Api(api) => {
             if api.error == "invalid_grant" {
-                return "Mã khởi chạy F-Launcher đã hết hạn hoặc đã được sử dụng. Vui lòng bấm \"Đăng nhập bằng F-Eco\" hoặc mở lại từ F-Launcher.".to_string();
+                return "Mã khởi chạy F-Launcher đã hết hạn hoặc đã được sử dụng. Vui lòng bấm \"Đăng nhập bằng V-Eco\" hoặc mở lại từ F-Launcher.".to_string();
             }
             if api.message_vi.is_empty() {
                 format!("Lỗi F-Eco ({}): {}", api.status, api.message)

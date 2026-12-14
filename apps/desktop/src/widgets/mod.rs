@@ -12,12 +12,10 @@ use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
 use crate::local::AccountGroup;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::org::{
-    OrgPerson, OrgProvider, OrgSearchGroup, OrgSearchStatus, OrgSource, status_explanation,
+    OrgPerson, OrgSearchGroup, OrgSearchStatus, OrgSource, WORK_DIRECTORY_REQUIRED,
+    status_explanation,
 };
-use crate::people::{
-    FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonAccess, PersonOverlay, matches_vi,
-    next_free_color_index, person_color,
-};
+use crate::people::{FollowedPerson, PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeMode, ThemeTokens, ds};
 use crate::views::{CalendarView, monday_of_week, month_grid_days, shift_months};
 use crate::widgets::accounts::MenuTarget;
@@ -27,7 +25,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Stroke, pos2, vec2,
 };
 use std::collections::HashSet;
-use vietcal_client::{Department, EventKind as ApiEventKind, User};
+use vietcal_client::EventKind as ApiEventKind;
 
 pub struct HeaderAction {
     pub toggle_sidebar: bool,
@@ -833,8 +831,6 @@ pub struct SidebarState<'a> {
     pub lunar_mode: LunarDisplayMode,
     pub people_query: &'a mut String,
     pub org_search_groups: &'a [OrgSearchGroup],
-    pub directory_people: &'a [User],
-    pub directory_departments: &'a [Department],
     pub followed_people: &'a mut Vec<FollowedPerson>,
     pub overlays: &'a [PersonOverlay],
     pub own_user_id: &'a str,
@@ -1011,9 +1007,8 @@ fn show_sidebar_contents(
                 tokens.on_cta,
             );
 
-            main_resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo sự kiện")
-            });
+            main_resp
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Tạo sự kiện"));
             arrow_resp.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, "Chọn loại cần tạo")
             });
@@ -1024,9 +1019,7 @@ fn show_sidebar_contents(
             }
             let arrow_hovered = arrow_resp.hovered();
             if arrow_resp
-                .on_hover_text(
-                    "Chọn loại mục cần tạo (Sự kiện, Giờ tập trung, Vắng mặt, Lịch hẹn)",
-                )
+                .on_hover_text("Chọn loại mục cần tạo (Sự kiện, Giờ tập trung, Vắng mặt, Lịch hẹn)")
                 .clicked()
             {
                 *state.create_menu_open = !*state.create_menu_open;
@@ -1067,10 +1060,8 @@ fn show_sidebar_contents(
                                 ),
                             ];
                             for (idx, (icon, title, subtitle, kind)) in items.iter().enumerate() {
-                                let (row_rect, row_resp) = ui.allocate_exact_size(
-                                    vec2(228.0, 48.0),
-                                    egui::Sense::click(),
-                                );
+                                let (row_rect, row_resp) =
+                                    ui.allocate_exact_size(vec2(228.0, 48.0), egui::Sense::click());
                                 if row_resp.hovered() {
                                     ui.painter().rect_filled(
                                         row_rect,
@@ -1155,325 +1146,223 @@ fn show_sidebar_contents(
 
             let server_features = true;
             if server_features {
-            // Tìm người box (VietSoft TextField: vs-bg fill, 1px vs-border, r-sm 8px)
-            let people_frame = Frame::new()
-                .fill(tokens.bg)
-                .stroke(Stroke::new(1.0, tokens.border))
-                .corner_radius(ds::RADIUS_SM)
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.set_width(206.0);
-                    ui.horizontal(|ui| {
-                        let (ir, _) =
-                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
-                        paint_icon(ui.painter(), ir, Icon::People, tokens.muted_fg);
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(state.people_query)
-                                .hint_text("Tìm người")
-                                .frame(Frame::NONE)
-                                .desired_width(172.0),
+                section_title(ui, tokens, "Lịch người khác");
+                show_people_search(ui, tokens, state, result);
+
+                // Followed people list (up to 5)
+                if !state.followed_people.is_empty() {
+                    ui.add_space(6.0);
+                    let mut remove_id: Option<String> = None;
+                    for person in state.followed_people.iter_mut() {
+                        let color = person_color(tokens, person.color_index);
+                        let access_label = state
+                            .overlays
+                            .iter()
+                            .find(|o| o.person.id == person.id)
+                            .map(|o| o.access.label())
+                            .unwrap_or("");
+                        let (row_rect, _) =
+                            ui.allocate_exact_size(vec2(224.0, 26.0), egui::Sense::hover());
+                        let cb_rect = Rect::from_min_size(
+                            pos2(row_rect.left() + 6.0, row_rect.center().y - 7.0),
+                            vec2(14.0, 14.0),
                         );
-                        resp.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tìm người")
+                        let cb_resp = ui.interact(
+                            cb_rect,
+                            ui.scope_id().with(("person_cb", &person.id)),
+                            egui::Sense::click(),
+                        );
+                        cb_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::CheckBox,
+                                true,
+                                format!("Hiện lịch {}", person.name),
+                            )
                         });
-                        if resp.changed() {
-                            *state.people_query_changed = true;
+                        if person.shown {
+                            ui.painter()
+                                .rect_filled(cb_rect, CornerRadius::same(3), color);
+                            paint_icon(
+                                ui.painter(),
+                                cb_rect.shrink(1.0),
+                                Icon::Check,
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_stroke(
+                                cb_rect,
+                                CornerRadius::same(3),
+                                Stroke::new(2.0, color),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if cb_resp.clicked() {
+                            person.shown = !person.shown;
+                            *state.people_changed = true;
+                        }
+
+                        let rm_rect = Rect::from_min_size(
+                            pos2(row_rect.right() - 22.0, row_rect.center().y - 9.0),
+                            vec2(18.0, 18.0),
+                        );
+                        let rm_resp = ui.interact(
+                            rm_rect,
+                            ui.scope_id().with(("person_rm", &person.id)),
+                            egui::Sense::click(),
+                        );
+                        rm_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!("Bỏ {}", person.name),
+                            )
+                        });
+                        if rm_resp.hovered() {
+                            ui.painter()
+                                .rect_filled(rm_rect, CornerRadius::same(4), tokens.field);
+                        }
+                        paint_icon(ui.painter(), rm_rect.shrink(3.0), Icon::Close, tokens.muted);
+                        if rm_resp.clicked() {
+                            remove_id = Some(person.id.clone());
+                        }
+
+                        let name_text = if access_label.is_empty() {
+                            person.name.clone()
+                        } else {
+                            format!("{} ({})", person.name, access_label)
+                        };
+                        ui.painter().text(
+                            pos2(cb_rect.right() + 8.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            name_text,
+                            FontId::proportional(12.5),
+                            tokens.ink,
+                        );
+                    }
+                    if let Some(id) = remove_id {
+                        state.followed_people.retain(|p| p.id != id);
+                        *state.people_changed = true;
+                    }
+                }
+
+                ui.add_space(10.0);
+
+                // Lịch hẹn section row
+                ui.horizontal(|ui| {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Lịch hẹn")
+                            .font(font_bold(13.5))
+                            .color(tokens.heading),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icon_button(
+                            ui,
+                            28.0,
+                            Icon::Plus,
+                            tokens.muted_fg,
+                            tokens.muted_bg,
+                            "Tạo lịch hẹn",
+                        )
+                        .clicked()
+                        {
+                            *status_hint_ref(state.status_hint) =
+                                Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
                         }
                     });
                 });
-            result.people_box_rect = people_frame.response.rect;
 
-            // Search dropdown for Tìm người
-            let pq = state.people_query.trim().to_string();
-            if !pq.is_empty() {
-                let mut matches: Vec<&User> = state
-                    .directory_people
-                    .iter()
-                    .filter(|u| {
-                        u.id != state.own_user_id
-                            && !state.followed_people.iter().any(|f| f.id == u.id)
-                            && matches_vi(&pq, &[&u.name, &u.email])
-                    })
-                    .collect();
-                matches.sort_by(|a, b| {
-                    crate::people::compare_vietnamese_name(&a.name, &b.name)
-                        .then_with(|| a.id.cmp(&b.id))
-                });
-                matches.truncate(6);
-                if !matches.is_empty() {
-                    ui.add_space(4.0);
-                    Frame::new()
-                        .fill(tokens.surface)
-                        .stroke(Stroke::new(1.0, tokens.line))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(6, 4))
-                        .show(ui, |ui| {
-                            ui.set_width(212.0);
-                            for u in matches {
-                                let dept = u
-                                    .department_id
-                                    .as_deref()
-                                    .and_then(|did| {
-                                        state
-                                            .directory_departments
-                                            .iter()
-                                            .find(|d| d.id == did)
-                                            .map(|d| d.name.as_str())
-                                    })
-                                    .unwrap_or(&u.email);
-                                let label = format!("{} · {}", u.name, dept);
-                                let btn = egui::Button::new(
-                                    RichText::new(label).size(12.0).color(tokens.ink),
-                                )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE)
-                                .min_size(vec2(204.0, 32.0));
-                                if ui.add(btn).clicked() {
-                                    if state.followed_people.len() >= MAX_FOLLOWED_PEOPLE {
-                                        *state.status_hint = Some(format!(
-                                            "Chỉ có thể xem tối đa {MAX_FOLLOWED_PEOPLE} người cùng lúc."
-                                        ));
-                                    } else {
-                                        let color_index =
-                                            next_free_color_index(state.followed_people);
-                                        state.followed_people.push(FollowedPerson {
-                                            id: u.id.clone(),
-                                            name: u.name.clone(),
-                                            email: u.email.clone(),
-                                            department_id: u.department_id.clone(),
-                                            color_index,
-                                            shown: true,
-                                        });
-                                        state.people_query.clear();
-                                        *state.people_changed = true;
-                                    }
-                                }
-                            }
-                        });
-                }
-            }
-
-            // Followed people list (up to 5)
-            if !state.followed_people.is_empty() {
-                ui.add_space(6.0);
-                let mut remove_id: Option<String> = None;
-                for person in state.followed_people.iter_mut() {
-                    let color = person_color(tokens, person.color_index);
-                    let access_label = state
-                        .overlays
-                        .iter()
-                        .find(|o| o.person.id == person.id)
-                        .map(|o| o.access.label())
-                        .unwrap_or("");
-                    let (row_rect, _) =
-                        ui.allocate_exact_size(vec2(224.0, 26.0), egui::Sense::hover());
-                    let cb_rect = Rect::from_min_size(
-                        pos2(row_rect.left() + 6.0, row_rect.center().y - 7.0),
-                        vec2(14.0, 14.0),
-                    );
-                    let cb_resp = ui.interact(
-                        cb_rect,
-                        ui.scope_id().with(("person_cb", &person.id)),
-                        egui::Sense::click(),
-                    );
-                    cb_resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::CheckBox,
-                            true,
-                            format!("Hiện lịch {}", person.name),
-                        )
-                    });
-                    if person.shown {
-                        ui.painter()
-                            .rect_filled(cb_rect, CornerRadius::same(3), color);
-                        paint_icon(
-                            ui.painter(),
-                            cb_rect.shrink(1.0),
-                            Icon::Check,
-                            Color32::WHITE,
-                        );
-                    } else {
-                        ui.painter().rect_stroke(
-                            cb_rect,
-                            CornerRadius::same(3),
-                            Stroke::new(2.0, color),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    if cb_resp.clicked() {
-                        person.shown = !person.shown;
-                        *state.people_changed = true;
-                    }
-
-                    let rm_rect = Rect::from_min_size(
-                        pos2(row_rect.right() - 22.0, row_rect.center().y - 9.0),
-                        vec2(18.0, 18.0),
-                    );
-                    let rm_resp = ui.interact(
-                        rm_rect,
-                        ui.scope_id().with(("person_rm", &person.id)),
-                        egui::Sense::click(),
-                    );
-                    rm_resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            format!("Bỏ {}", person.name),
-                        )
-                    });
-                    if rm_resp.hovered() {
-                        ui.painter()
-                            .rect_filled(rm_rect, CornerRadius::same(4), tokens.field);
-                    }
-                    paint_icon(
-                        ui.painter(),
-                        rm_rect.shrink(3.0),
-                        Icon::Close,
-                        tokens.muted,
-                    );
-                    if rm_resp.clicked() {
-                        remove_id = Some(person.id.clone());
-                    }
-
-                    let name_text = if access_label.is_empty() {
-                        person.name.clone()
-                    } else {
-                        format!("{} ({})", person.name, access_label)
-                    };
-                    ui.painter().text(
-                        pos2(cb_rect.right() + 8.0, row_rect.center().y),
-                        Align2::LEFT_CENTER,
-                        name_text,
-                        FontId::proportional(12.5),
-                        tokens.ink,
-                    );
-                }
-                if let Some(id) = remove_id {
-                    state.followed_people.retain(|p| p.id != id);
-                    *state.people_changed = true;
-                }
-            }
-
-            ui.add_space(10.0);
-
-            // Lịch hẹn section row
-            ui.horizontal(|ui| {
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Lịch hẹn")
-                        .font(font_bold(13.5))
-                        .color(tokens.heading),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(
-                        ui,
-                        28.0,
-                        Icon::Plus,
-                        tokens.muted_fg,
-                        tokens.muted_bg,
-                        "Tạo lịch hẹn",
-                    )
-                    .clicked()
-                    {
-                        *status_hint_ref(state.status_hint) =
-                            Some("Tính năng lịch hẹn đang được hoàn thiện.".to_string());
-                    }
-                });
-            });
-
-            ui.add_space(4.0);
-
             }
 
             {
-            // Lịch của tôi
-            show_calendar_group(
-                ui,
-                tokens,
-                "Lịch của tôi",
-                state.my_calendars_open,
-                state.calendars,
-                CalendarGroup::Mine,
-            );
+                // Lịch của tôi
+                show_calendar_group(
+                    ui,
+                    tokens,
+                    "Lịch của tôi",
+                    state.my_calendars_open,
+                    state.calendars,
+                    CalendarGroup::Mine,
+                );
 
-            // Sinh nhật overlay toggle + Danh bạ button
-            if *state.my_calendars_open {
-                let bday_color = tokens.resolve_calendar_color("#db2777");
-                ui.horizontal(|ui| {
-                    let (row_rect, row_resp) =
-                        ui.allocate_exact_size(vec2(154.0, 28.0), egui::Sense::click());
-                    if row_resp.hovered() {
-                        ui.painter()
-                            .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
-                    }
-                    let cb_rect = Rect::from_min_size(
-                        pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
-                        vec2(16.0, 16.0),
-                    );
-                    if *state.show_birthdays {
-                        ui.painter()
-                            .rect_filled(cb_rect, CornerRadius::same(3), bday_color);
-                        paint_icon(
-                            ui.painter(),
-                            cb_rect.shrink(1.0),
-                            Icon::Check,
-                            Color32::WHITE,
+                // Sinh nhật overlay toggle + Danh bạ button
+                if *state.my_calendars_open {
+                    let bday_color = tokens.resolve_calendar_color("#db2777");
+                    ui.horizontal(|ui| {
+                        let (row_rect, row_resp) =
+                            ui.allocate_exact_size(vec2(154.0, 28.0), egui::Sense::click());
+                        if row_resp.hovered() {
+                            ui.painter()
+                                .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
+                        }
+                        let cb_rect = Rect::from_min_size(
+                            pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
+                            vec2(16.0, 16.0),
                         );
-                    } else {
-                        ui.painter().rect_stroke(
-                            cb_rect,
-                            CornerRadius::same(3),
-                            Stroke::new(2.0, tokens.faint),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                    ui.painter().text(
-                        pos2(cb_rect.right() + 10.0, row_rect.center().y),
-                        Align2::LEFT_CENTER,
-                        "Sinh nhật",
-                        FontId::proportional(13.5),
-                        tokens.ink,
-                    );
-                    row_resp.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::CheckBox,
-                            true,
-                            *state.show_birthdays,
+                        if *state.show_birthdays {
+                            ui.painter()
+                                .rect_filled(cb_rect, CornerRadius::same(3), bday_color);
+                            paint_icon(
+                                ui.painter(),
+                                cb_rect.shrink(1.0),
+                                Icon::Check,
+                                Color32::WHITE,
+                            );
+                        } else {
+                            ui.painter().rect_stroke(
+                                cb_rect,
+                                CornerRadius::same(3),
+                                Stroke::new(2.0, tokens.faint),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        ui.painter().text(
+                            pos2(cb_rect.right() + 10.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
                             "Sinh nhật",
-                        )
-                    });
-                    if row_resp.clicked() {
-                        *state.show_birthdays = !*state.show_birthdays;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Danh bạ").size(11.5).color(tokens.accent),
+                            FontId::proportional(13.5),
+                            tokens.ink,
+                        );
+                        row_resp.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                true,
+                                *state.show_birthdays,
+                                "Sinh nhật",
                             )
-                            .fill(tokens.field)
-                            .corner_radius(CornerRadius::same(6)),
-                        )
-                        .on_hover_text("Quản lý danh bạ và sinh nhật (dương lịch / âm lịch)")
-                        .clicked()
-                    {
-                        result.open_contacts = true;
-                    }
-                });
+                        });
+                        if row_resp.clicked() {
+                            *state.show_birthdays = !*state.show_birthdays;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Danh bạ").size(11.5).color(tokens.accent),
+                                )
+                                .fill(tokens.field)
+                                .corner_radius(CornerRadius::same(6)),
+                            )
+                            .on_hover_text("Quản lý danh bạ và sinh nhật (dương lịch / âm lịch)")
+                            .clicked()
+                        {
+                            result.open_contacts = true;
+                        }
+                    });
+                }
+
+                ui.add_space(6.0);
+
+                // Lịch khác
+                show_calendar_group(
+                    ui,
+                    tokens,
+                    "Lịch khác",
+                    state.other_calendars_open,
+                    state.calendars,
+                    CalendarGroup::Other,
+                );
             }
-
-            ui.add_space(6.0);
-
-            // Lịch khác
-            show_calendar_group(
-                ui,
-                tokens,
-                "Lịch khác",
-                state.other_calendars_open,
-                state.calendars,
-                CalendarGroup::Other,
-            );
-            }
-
         });
 }
 
@@ -1974,56 +1863,12 @@ fn account_header_row(
     false
 }
 
-/// Google-Calendar-style sidebar body: Lịch của tôi (grouped by account), Lịch người khác, F-Eco.
-fn show_grouped_body(
+fn show_people_search(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
     state: &mut SidebarState<'_>,
     result: &mut SidebarResult,
 ) {
-    section_title(ui, tokens, "Lịch của tôi");
-    ui.add_space(2.0);
-    let mut grouped_ids: HashSet<String> = HashSet::new();
-    for group in state.account_groups {
-        for c in &group.calendars {
-            grouped_ids.insert(c.id.clone());
-        }
-        let header = !group.is_device();
-        let open = !state.collapsed_groups.contains(&group.key);
-        if header && account_header_row(ui, tokens, group, open, &mut result.menu) {
-            if open {
-                state.collapsed_groups.insert(group.key.clone());
-            } else {
-                state.collapsed_groups.remove(&group.key);
-            }
-        }
-        if header && !open {
-            continue;
-        }
-        for gc in &group.calendars {
-            if let Some(cal) = state.calendars.iter_mut().find(|c| c.id == gc.id) {
-                grouped_calendar_row(
-                    ui,
-                    tokens,
-                    cal,
-                    if header { 14.0 } else { 0.0 },
-                    !gc.writable && !group.is_device(),
-                    &mut result.menu,
-                );
-            }
-        }
-    }
-
-    if let Some(r) = section_add_button(ui, tokens, "+ Thêm lịch") {
-        result.add_anchor = Some(pos2(r.left(), r.bottom() + 4.0));
-    }
-
-    // Lịch người khác: ONE "Tìm người" search field with inline grouped results,
-    // followed colleagues as checkbox rows, and shared server calendars.
-    ui.add_space(10.0);
-    section_title(ui, tokens, "Lịch người khác");
-    ui.add_space(4.0);
-
     // Single accessible "Tìm người" search input (no separate "+ Thêm người" button)
     let people_frame = Frame::new()
         .fill(tokens.bg)
@@ -2053,7 +1898,7 @@ fn show_grouped_body(
 
     // Inline search results panel grouped by source when query is non-empty
     let pq = state.people_query.trim();
-    if !pq.is_empty() && !state.org_search_groups.is_empty() {
+    if !pq.is_empty() {
         ui.add_space(4.0);
         let results_frame = Frame::new()
             .fill(tokens.card)
@@ -2062,7 +1907,18 @@ fn show_grouped_body(
             .inner_margin(Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.set_width(ROW_W - 22.0);
-                for (g_idx, grp) in state.org_search_groups.iter().enumerate() {
+                let groups = state
+                    .org_search_groups
+                    .iter()
+                    .filter(|grp| grp.source.provider.is_enabled());
+                if groups.clone().next().is_none() {
+                    ui.label(
+                        RichText::new(WORK_DIRECTORY_REQUIRED)
+                            .font(font_medium(11.5))
+                            .color(tokens.muted_fg),
+                    );
+                }
+                for (g_idx, grp) in groups.enumerate() {
                     if g_idx > 0 {
                         ui.add_space(6.0);
                         let (sep, _) =
@@ -2174,17 +2030,9 @@ fn show_grouped_body(
                             }
                             match status {
                                 OrgSearchStatus::ConsentRequired => {
-                                    let btn_text = if grp.source.provider
-                                        == OrgProvider::VietCalendar
-                                        && state.session_name.is_none()
-                                    {
-                                        "Đăng nhập F-Eco"
-                                    } else {
-                                        "Bật tìm người"
-                                    };
                                     let btn = ui.add(
                                         egui::Button::new(
-                                            RichText::new(btn_text)
+                                            RichText::new("Bật tìm người")
                                                 .font(font_bold(12.0))
                                                 .color(tokens.link_color()),
                                         )
@@ -2193,13 +2041,7 @@ fn show_grouped_body(
                                         .min_size(vec2(0.0, 22.0)),
                                     );
                                     if btn.clicked() {
-                                        if grp.source.provider == OrgProvider::VietCalendar
-                                            && state.session_name.is_none()
-                                        {
-                                            result.open_feco = true;
-                                        } else {
-                                            result.request_org_consent = Some(grp.source.clone());
-                                        }
+                                        result.request_org_consent = Some(grp.source.clone());
                                     }
                                 }
                                 OrgSearchStatus::PersonalUnsupported { .. } => {
@@ -2245,6 +2087,59 @@ fn show_grouped_body(
             ui.scroll_to_rect(results_frame.response.rect, Some(egui::Align::BOTTOM));
         }
     }
+}
+
+/// Google-Calendar-style sidebar body: Lịch của tôi (grouped by account), Lịch người khác, F-Eco.
+fn show_grouped_body(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
+    section_title(ui, tokens, "Lịch của tôi");
+    ui.add_space(2.0);
+    let mut grouped_ids: HashSet<String> = HashSet::new();
+    for group in state.account_groups {
+        for c in &group.calendars {
+            grouped_ids.insert(c.id.clone());
+        }
+        let header = !group.is_device();
+        let open = !state.collapsed_groups.contains(&group.key);
+        if header && account_header_row(ui, tokens, group, open, &mut result.menu) {
+            if open {
+                state.collapsed_groups.insert(group.key.clone());
+            } else {
+                state.collapsed_groups.remove(&group.key);
+            }
+        }
+        if header && !open {
+            continue;
+        }
+        for gc in &group.calendars {
+            if let Some(cal) = state.calendars.iter_mut().find(|c| c.id == gc.id) {
+                grouped_calendar_row(
+                    ui,
+                    tokens,
+                    cal,
+                    if header { 14.0 } else { 0.0 },
+                    !gc.writable && !group.is_device(),
+                    &mut result.menu,
+                );
+            }
+        }
+    }
+
+    if let Some(r) = section_add_button(ui, tokens, "+ Thêm lịch") {
+        result.add_anchor = Some(pos2(r.left(), r.bottom() + 4.0));
+    }
+
+    // Lịch người khác: ONE "Tìm người" search field with inline grouped results,
+    // followed colleagues as checkbox rows, and shared server calendars.
+    ui.add_space(10.0);
+    section_title(ui, tokens, "Lịch người khác");
+    ui.add_space(4.0);
+
+    show_people_search(ui, tokens, state, result);
 
     // Shared server calendars in "Lịch người khác"
     for cal in state
@@ -2360,12 +2255,12 @@ fn show_grouped_body(
                 .collect::<String>()
                 .to_uppercase(),
             name.to_string(),
-            "F-Eco · đã kết nối".to_string(),
+            "V-Eco · đã kết nối".to_string(),
         ),
         None => (
             String::new(),
-            "Đăng nhập F-Eco".to_string(),
-            "VietMail, VietMeet và tổ chức".to_string(),
+            "Đăng nhập V-Eco".to_string(),
+            "Đồng bộ và gửi lời mời".to_string(),
         ),
     };
     if initials.is_empty() {

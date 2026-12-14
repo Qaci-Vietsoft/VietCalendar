@@ -251,7 +251,7 @@ impl Store {
         if let Ok(session) = self.0.org_session.lock()
             && let Some((source, _)) = session.as_ref()
         {
-            groups.push((source.clone(), "Tổ chức VietCalendar".into()));
+            groups.push((source.clone(), "Máy chủ VietCalendar".into()));
         }
         for account in self.accounts().await.unwrap_or_default() {
             let (source, provider) = match account.provider {
