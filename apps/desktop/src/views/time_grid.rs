@@ -576,7 +576,16 @@ pub fn show_time_grid(
                     }
                 }
 
-                // Busy blocks ("Bận", 12% tint + 1px border)
+                // Busy blocks: neutral grey with only "Bận", including in tooltips.
+                let busy_fill = match tokens.mode {
+                    crate::theme::ThemeMode::Light => Color32::from_rgb(0xe2, 0xe8, 0xf0),
+                    crate::theme::ThemeMode::Dark => Color32::from_rgb(0x33, 0x41, 0x55),
+                };
+                let busy_border = Color32::from_rgb(0x64, 0x74, 0x8b);
+                let busy_text = match tokens.mode {
+                    crate::theme::ThemeMode::Light => Color32::from_rgb(0x33, 0x41, 0x55),
+                    crate::theme::ThemeMode::Dark => Color32::from_rgb(0xe2, 0xe8, 0xf0),
+                };
                 let day_start = day.and_hms_opt(0, 0, 0).unwrap();
                 let day_end = (day + Duration::days(1)).and_hms_opt(0, 0, 0).unwrap();
                 for (b_idx, &(bs, be)) in ov.busy.iter().enumerate() {
@@ -590,15 +599,11 @@ pub fn show_time_grid(
                     let top = grid_rect.top() + (s_min / 60.0) * HOUR_H;
                     let h = ((e_min - s_min) / 60.0 * HOUR_H - 1.0).max(18.0);
                     let busy_rect = Rect::from_min_size(pos2(ov_left, top), vec2(ov_w, h));
-                    p.rect_filled(
-                        busy_rect,
-                        CornerRadius::same(CHIP_RADIUS),
-                        ov_color.gamma_multiply(0.12),
-                    );
+                    p.rect_filled(busy_rect, CornerRadius::same(CHIP_RADIUS), busy_fill);
                     p.rect_stroke(
                         busy_rect,
                         CornerRadius::same(CHIP_RADIUS),
-                        Stroke::new(1.0, ov_color),
+                        Stroke::new(1.0, busy_border),
                         egui::StrokeKind::Inside,
                     );
                     let cp = p.with_clip_rect(busy_rect.shrink2(vec2(3.0, 2.0)));
@@ -607,27 +612,16 @@ pub fn show_time_grid(
                         Align2::LEFT_TOP,
                         "Bận",
                         FontId::proportional(11.5),
-                        ov_color,
+                        busy_text,
                     );
                     let resp = ui.interact(
                         busy_rect,
                         ui.scope_id().with(("ov_busy", &ov.person.id, b_idx, day)),
                         egui::Sense::hover(),
                     );
-                    resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Label,
-                            true,
-                            format!("{} · Bận", ov.person.name),
-                        )
-                    });
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Bận"));
                     if resp.hovered() {
-                        resp.on_hover_text(format!(
-                            "{} · Bận ({}–{})",
-                            ov.person.name,
-                            cs.format("%H:%M"),
-                            ce.format("%H:%M")
-                        ));
+                        resp.on_hover_text("Bận");
                     }
                 }
             }

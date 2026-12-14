@@ -2,7 +2,14 @@
 
 use crate::auth::format_client_error;
 use crate::cache::{EventRevision, MutationKind, OfflineStore, QueuedMutation};
-use crate::people::{FollowedPerson, PersonAccess, PersonOverlay, subtract_intervals};
+use crate::org::{
+    AddPersonOutcome, OrgPerson, OrgProvider, OrgSearchGroup, OrgSearchStatus, OrgSource,
+    SubjectAvailability,
+};
+use crate::people::{
+    FollowedPerson, PersonAccess, PersonOverlay, compare_vietnamese_name, matches_vi,
+    subtract_intervals,
+};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc;
@@ -10,9 +17,9 @@ use tokio::runtime::Handle;
 use vietcal_client::{
     AllDay as ApiAllDay, Attendee, AvailabilityInput, BirthdayCalendar, Busy, CalendarSubscription,
     CalendarSubscriptionInput, Contact, ContactInput, Department, Event as ApiEvent, EventInput,
-    EventKind as ApiEventKind, Group, ImportResult, Invitation, PendingInvitation, Range, Repeat,
-    Resource, Response, Scope, SolarRule, Timed as ApiTimed, TimetableEntry, TimetableImportInput,
-    TimetableImportResult, User, When as ApiWhen,
+    EventKind as ApiEventKind, Grant, Group, ImportResult, Invitation, PendingInvitation, Range,
+    Repeat, Resource, Response, Scope, SolarRule, Timed as ApiTimed, TimetableEntry,
+    TimetableImportInput, TimetableImportResult, User, When as ApiWhen,
 };
 
 pub const BIRTHDAYS_CALENDAR_ID: &str = "birthdays";
@@ -418,6 +425,87 @@ pub trait CalendarSource {
         None
     }
 
+    // Organization multi-source people search, consent, availability & calendar ACLs
+    fn org_search_people(&mut self, query: &str, ctx: &egui::Context) {
+        self.search_people(query, ctx);
+    }
+    fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        if !self.collaboration_enabled() {
+            return Vec::new();
+        }
+        let q = query.trim();
+        let raw = self
+            .searched_people()
+            .unwrap_or_else(|| self.directory_people());
+        let depts = self.directory_departments();
+        let mut matched: Vec<&User> = raw
+            .iter()
+            .filter(|u| q.is_empty() || matches_vi(q, &[&u.name, &u.email]))
+            .collect();
+        matched.sort_by(|a, b| {
+            compare_vietnamese_name(&a.name, &b.name).then_with(|| a.id.cmp(&b.id))
+        });
+        let people = matched
+            .into_iter()
+            .map(|u| {
+                let department = u
+                    .department_id
+                    .as_deref()
+                    .and_then(|did| depts.iter().find(|d| d.id == did).map(|d| d.name.clone()));
+                OrgPerson {
+                    opaque_id: u.id.clone(),
+                    name: u.name.clone(),
+                    email: u.email.clone(),
+                    department,
+                }
+            })
+            .collect();
+        vec![OrgSearchGroup {
+            source: OrgSource::vietcalendar("server"),
+            label: OrgProvider::VietCalendar.display_label().to_string(),
+            status: if self.is_offline() {
+                OrgSearchStatus::Offline
+            } else {
+                OrgSearchStatus::Ready
+            },
+            people,
+        }]
+    }
+    fn org_add_person(
+        &mut self,
+        _source: &OrgSource,
+        _person: &OrgPerson,
+        _ctx: &egui::Context,
+    ) -> Option<AddPersonOutcome> {
+        None
+    }
+    fn org_request_consent(&mut self, _source: &OrgSource, _ctx: &egui::Context) {}
+    fn org_free_busy(
+        &mut self,
+        _start: NaiveDateTime,
+        _end: NaiveDateTime,
+        _subjects: &[String],
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
+        None
+    }
+    fn fetch_calendar_grants(&mut self, _calendar_id: &str, _ctx: &egui::Context) {}
+    fn get_calendar_grants(&self, _calendar_id: &str) -> Option<Result<&[Grant], &str>> {
+        None
+    }
+    fn update_calendar_grants(
+        &mut self,
+        _calendar_id: &str,
+        _grants: Vec<Grant>,
+        _ctx: &egui::Context,
+    ) {
+    }
+    fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
+        None
+    }
+
     // D3: Invitations & RSVP
     fn fetch_attendees(&mut self, _event_id: &str, _ctx: &egui::Context) {}
     fn get_attendees(&self, _event_id: &str) -> Option<&[Attendee]> {
@@ -604,6 +692,15 @@ enum ClientMsg {
     Subscriptions(Result<Vec<CalendarSubscription>, String>),
     SubscriptionMutated(Result<String, String>),
     TimetableImport(Result<TimetableImportResult, String>),
+    CalendarGrants {
+        calendar_id: String,
+        result: Result<Vec<Grant>, String>,
+    },
+    CalendarGrantsSaved {
+        calendar_id: String,
+        grants: Vec<Grant>,
+        result: Result<(), String>,
+    },
 }
 
 /// Live `vietcal-client` backed `CalendarSource`.
@@ -644,6 +741,8 @@ pub struct VietCalClientSource {
     subscriptions: Vec<CalendarSubscription>,
     subscription_feedback: Option<Result<String, String>>,
     timetable_import_result: Option<Result<TimetableImportResult, String>>,
+    grants_cache: HashMap<String, Result<Vec<Grant>, String>>,
+    grants_feedback: Option<Result<String, String>>,
     // D4 offline SQLite cache, mutation queue & conflict
     store: Option<OfflineStore>,
     is_offline: bool,
@@ -725,6 +824,8 @@ impl VietCalClientSource {
             subscriptions: Vec::new(),
             subscription_feedback: None,
             timetable_import_result: None,
+            grants_cache: HashMap::new(),
+            grants_feedback: None,
             store,
             is_offline: false,
             simulated_offline: false,
@@ -1322,6 +1423,25 @@ impl CalendarSource for VietCalClientSource {
                     }
                     self.timetable_import_result = Some(res);
                 }
+                ClientMsg::CalendarGrants {
+                    calendar_id,
+                    result,
+                } => {
+                    self.grants_cache.insert(calendar_id, result);
+                }
+                ClientMsg::CalendarGrantsSaved {
+                    calendar_id,
+                    grants,
+                    result,
+                } => match result {
+                    Ok(()) => {
+                        self.grants_cache.insert(calendar_id, Ok(grants));
+                        self.grants_feedback = Some(Ok("Đã lưu quyền chia sẻ lịch.".to_string()));
+                    }
+                    Err(e) => {
+                        self.grants_feedback = Some(Err(e));
+                    }
+                },
             }
         }
         calendars_changed
@@ -1939,6 +2059,56 @@ impl CalendarSource for VietCalClientSource {
         self.suggestions_result.take()
     }
 
+    fn fetch_calendar_grants(&mut self, calendar_id: &str, ctx: &egui::Context) {
+        let client = self.client.clone();
+        let calendar_id = calendar_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let result = client
+                .calendar_grants(&calendar_id)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::CalendarGrants {
+                calendar_id,
+                result,
+            });
+            ctx.request_repaint();
+        });
+    }
+    fn get_calendar_grants(&self, calendar_id: &str) -> Option<Result<&[Grant], &str>> {
+        self.grants_cache.get(calendar_id).map(|res| match res {
+            Ok(v) => Ok(v.as_slice()),
+            Err(e) => Err(e.as_str()),
+        })
+    }
+    fn update_calendar_grants(
+        &mut self,
+        calendar_id: &str,
+        grants: Vec<Grant>,
+        ctx: &egui::Context,
+    ) {
+        let client = self.client.clone();
+        let calendar_id = calendar_id.to_string();
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let result = client
+                .update_calendar_grants(&calendar_id, &grants)
+                .await
+                .map_err(format_client_error);
+            let _ = tx.send(ClientMsg::CalendarGrantsSaved {
+                calendar_id,
+                grants,
+                result,
+            });
+            ctx.request_repaint();
+        });
+    }
+    fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
+        self.grants_feedback.take()
+    }
+
     fn export_ics(&mut self, calendar_id: &str, ctx: &egui::Context) {
         let client = self.client.clone();
         let calendar_id = calendar_id.to_string();
@@ -2271,6 +2441,8 @@ pub struct InMemoryFixtureSource {
     subscriptions: Vec<CalendarSubscription>,
     subscription_feedback: Option<Result<String, String>>,
     timetable_import_result: Option<Result<TimetableImportResult, String>>,
+    grants: HashMap<String, Vec<Grant>>,
+    grants_feedback: Option<Result<String, String>>,
     store: Option<OfflineStore>,
 }
 
@@ -2521,6 +2693,8 @@ impl InMemoryFixtureSource {
             subscriptions: Vec::new(),
             subscription_feedback: None,
             timetable_import_result: None,
+            grants: HashMap::new(),
+            grants_feedback: None,
             store: OfflineStore::open_in_memory().ok(),
         }
     }
@@ -3374,6 +3548,25 @@ impl CalendarSource for InMemoryFixtureSource {
     }
     fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
         self.suggestions_result.take()
+    }
+
+    fn fetch_calendar_grants(&mut self, calendar_id: &str, _ctx: &egui::Context) {
+        self.grants.entry(calendar_id.to_string()).or_default();
+    }
+    fn get_calendar_grants(&self, calendar_id: &str) -> Option<Result<&[Grant], &str>> {
+        self.grants.get(calendar_id).map(|g| Ok(g.as_slice()))
+    }
+    fn update_calendar_grants(
+        &mut self,
+        calendar_id: &str,
+        grants: Vec<Grant>,
+        _ctx: &egui::Context,
+    ) {
+        self.grants.insert(calendar_id.to_string(), grants);
+        self.grants_feedback = Some(Ok("Đã lưu quyền chia sẻ lịch.".to_string()));
+    }
+    fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
+        self.grants_feedback.take()
     }
     fn export_ics(&mut self, calendar_id: &str, _ctx: &egui::Context) {
         let mut exports = Vec::new();

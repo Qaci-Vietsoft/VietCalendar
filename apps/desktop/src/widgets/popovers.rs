@@ -10,8 +10,8 @@ use crate::widgets::vs::{VsButtonVariant, vs_button, vs_chip, vs_dialog_frame};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use egui::{Align2, Color32, CornerRadius, Key, Margin, Pos2, Rect, RichText, Stroke, pos2, vec2};
 use vietcal_client::{
-    AllDay as ApiAllDay, Answer, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Repeat,
-    Reply, Response, Scope, Timed as ApiTimed, When as ApiWhen,
+    AllDay as ApiAllDay, Answer, Event as ApiEvent, EventInput, EventKind as ApiEventKind, Guest,
+    Repeat, Reply, Response, Scope, Timed as ApiTimed, When as ApiWhen,
 };
 
 #[derive(Debug, Clone)]
@@ -23,6 +23,9 @@ pub struct QuickCreateState {
     pub all_day: bool,
     pub title: String,
     pub location: String,
+    pub guests: Vec<Guest>,
+    pub guest_input: String,
+    pub open_find_time: bool,
     pub calendar_id: String,
     pub kind: ApiEventKind,
     pub focus_requested: bool,
@@ -47,6 +50,9 @@ impl QuickCreateState {
             all_day: false,
             title: String::new(),
             location: String::new(),
+            guests: Vec::new(),
+            guest_input: String::new(),
+            open_find_time: false,
             calendar_id: default_calendar_id,
             kind: ApiEventKind::Event,
             focus_requested: false,
@@ -93,7 +99,7 @@ impl QuickCreateState {
             when,
             kind: self.kind,
             busy: true,
-            guests: Vec::new(),
+            guests: self.guests.clone(),
             resource_ids: Vec::new(),
             reminders: Vec::new(),
             repeat: None,
@@ -259,7 +265,68 @@ pub fn show_quick_create_popover(
 
                     ui.add_space(8.0);
 
-                    // Location row
+                    // Guests row (quick invite + jump to Tìm giờ chung)
+                    ui.horizontal(|ui| {
+                        let (ir, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
+                        paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
+                        ui.add_space(6.0);
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut state.guest_input)
+                                .hint_text("Thêm khách mời (email)")
+                                .desired_width(pop_w - 156.0),
+                        );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Khách mời")
+                        });
+                        let can_add = state.guest_input.trim().contains('@');
+                        if can_add && ui.button("Thêm").clicked() {
+                            let email = state.guest_input.trim().to_lowercase();
+                            if !state
+                                .guests
+                                .iter()
+                                .any(|g| g.email.eq_ignore_ascii_case(&email))
+                            {
+                                state.guests.push(Guest { email, name: None });
+                            }
+                            state.guest_input.clear();
+                        } else if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Tìm giờ chung")
+                                        .size(12.0)
+                                        .color(tokens.link_color()),
+                                )
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE),
+                            )
+                            .clicked()
+                        {
+                            state.open_find_time = true;
+                            action = QuickCreateAction::MoreOptions;
+                        }
+                    });
+                    if !state.guests.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(24.0);
+                            let mut rm: Option<String> = None;
+                            for g in &state.guests {
+                                let label = g.name.as_deref().unwrap_or(&g.email);
+                                if ui.small_button(format!("{label} ×")).clicked() {
+                                    rm = Some(g.email.clone());
+                                }
+                            }
+                            if let Some(email) = rm {
+                                state
+                                    .guests
+                                    .retain(|g| !g.email.eq_ignore_ascii_case(&email));
+                            }
+                        });
+                    }
+
+                    ui.add_space(8.0);
+
+                    // Location row (separate from room booking)
                     ui.horizontal(|ui| {
                         let (ir, _) =
                             ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
@@ -267,7 +334,7 @@ pub fn show_quick_create_popover(
                         ui.add_space(6.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut state.location)
-                                .hint_text("Thêm phòng hoặc địa điểm")
+                                .hint_text("Thêm địa điểm (tùy chọn)")
                                 .desired_width(pop_w - 72.0),
                         );
                     });
@@ -300,11 +367,23 @@ pub fn show_quick_create_popover(
 
                     ui.add_space(14.0);
 
-                    // Footer: Thêm tùy chọn + Lưu
+                    // Footer: Thêm tùy chọn + Lưu / Lưu và gửi lời mời
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if vs_button(ui, tokens, "Lưu", VsButtonVariant::Primary, 84.0, true)
-                                .clicked()
+                            let save_label = if state.guests.is_empty() {
+                                "Lưu"
+                            } else {
+                                "Lưu và gửi lời mời"
+                            };
+                            if vs_button(
+                                ui,
+                                tokens,
+                                save_label,
+                                VsButtonVariant::Primary,
+                                if state.guests.is_empty() { 84.0 } else { 156.0 },
+                                true,
+                            )
+                            .clicked()
                             {
                                 action = QuickCreateAction::Save;
                             }

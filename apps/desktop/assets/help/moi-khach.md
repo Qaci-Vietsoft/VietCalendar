@@ -4,10 +4,9 @@ Mục đích: mời đồng nghiệp hoặc người ngoài vào sự kiện, xe
 
 **Mời khách**
 
-1. Mở sự kiện: bấm **Tạo** rồi **Sự kiện**, hoặc bấm sự kiện có sẵn rồi **Sửa**.
-2. Trong mục **Khách mời**, bấm **Thêm khách**.
-3. Gõ tên, nhóm hoặc email. Chọn người trong gợi ý, hoặc chọn **Mời {email}** cho người ngoài tổ chức.
-4. Bấm **Lưu**. Thư mời được gửi kèm tệp .ics.
+1. Từ kết quả **Tìm người** ở cột bên trái, bấm **Họp với…** để mở cửa sổ họp đã điền sẵn khách mời và bảng **Tìm giờ chung**; hoặc bấm **Tạo sự kiện** rồi thêm khách trong mục **Khách mời**.
+2. Gõ tên, nhóm hoặc email. Chọn người trong gợi ý, hoặc chọn **Mời {email}** cho người ngoài tổ chức.
+3. So sánh giờ bận/rảnh của từng khách trong bảng **Tìm giờ chung**, chọn phòng họp nếu cần, rồi bấm **Lưu và gửi lời mời**. Thư mời được gửi kèm tệp .ics.
 
 **Xem phản hồi**
 

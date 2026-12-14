@@ -505,7 +505,7 @@ fn e2e_optional_feco_sign_in_adds_its_calendars_to_the_list() {
 
     harness.get_by_label("Đăng nhập F-Eco").click();
     harness.run();
-    harness.get_by_label("Đăng nhập nội bộ (Dev)").click();
+    harness.get_by_label("Đăng nhập bằng mật khẩu").click();
     harness.run();
     harness.get_by_label("Đăng nhập").click();
     run_until(&mut harness, |s| {

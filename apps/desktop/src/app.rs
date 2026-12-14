@@ -13,6 +13,7 @@ use crate::icons::paint_vietcalendar_logo;
 use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
 use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
 use crate::notifications::AlarmManager;
+use crate::org::{AddPersonOutcome, OrgPerson, OrgSource};
 use crate::people::{FollowedPerson, load_followed_people, save_followed_people};
 use crate::single_instance::SingleInstancePrimary;
 use crate::theme::{ThemeMode, ThemeTokens, apply_theme, ds};
@@ -22,7 +23,8 @@ use crate::views::time_grid::{DraftSlot, TimeGridDragState, TimeGridOptions, sho
 use crate::views::year::show_year_view;
 use crate::views::{CalendarView, monday_of_week, shift_months};
 use crate::widgets::accounts::{
-    AccountDialogAction, AccountDialogState, AccountScreen, FecoForm, show_account_dialog,
+    AccountDialogAction, AccountDialogState, AccountScreen, FecoForm, ShareForm,
+    show_account_dialog,
 };
 use crate::widgets::d3::{
     BellPanelAction, ConflictAction, ContactsDialogState, HistoryAction, HistoryDialogState,
@@ -1195,7 +1197,76 @@ impl VietCalendarApp {
                     }
                 }
             }
+            AccountDialogAction::OpenShareCalendar(cal_id) => {
+                self.account_dialog
+                    .open(AccountScreen::ShareCalendar(cal_id.clone()));
+                self.source.fetch_calendar_grants(&cal_id, ctx);
+            }
+            AccountDialogAction::SaveCalendarGrants(cal_id, grants) => {
+                self.source.update_calendar_grants(&cal_id, grants, ctx);
+            }
         }
+    }
+
+    fn add_org_person(&mut self, source: OrgSource, person: OrgPerson, ctx: &egui::Context) {
+        if self.followed_people.len() >= crate::people::MAX_FOLLOWED_PEOPLE {
+            self.status_hint = Some(format!(
+                "Chỉ có thể xem tối đa {} người cùng lúc.",
+                crate::people::MAX_FOLLOWED_PEOPLE
+            ));
+            return;
+        }
+        if self
+            .followed_people
+            .iter()
+            .any(|p| p.id == person.opaque_id || p.email.eq_ignore_ascii_case(&person.email))
+        {
+            return;
+        }
+        if let Some(outcome) = self.source.org_add_person(&source, &person, ctx) {
+            match outcome {
+                AddPersonOutcome::Added { id, person, .. } => {
+                    let color_index = crate::people::next_free_color_index(&self.followed_people);
+                    self.followed_people.push(FollowedPerson {
+                        id,
+                        name: person.name,
+                        email: person.email,
+                        department_id: person.department,
+                        color_index,
+                        shown: true,
+                    });
+                }
+                AddPersonOutcome::Denied(msg) => {
+                    self.status_hint = Some(msg);
+                    return;
+                }
+                AddPersonOutcome::ConsentRequired(src) => {
+                    self.source.org_request_consent(&src, ctx);
+                    return;
+                }
+                AddPersonOutcome::Failed(err) => {
+                    self.status_hint = Some(err);
+                    return;
+                }
+            }
+        } else {
+            let color_index = crate::people::next_free_color_index(&self.followed_people);
+            self.followed_people.push(FollowedPerson {
+                id: person.opaque_id,
+                name: person.name,
+                email: person.email,
+                department_id: person.department,
+                color_index,
+                shown: true,
+            });
+        }
+        let key = self
+            .session
+            .as_ref()
+            .map(|s| s.user.id.as_str())
+            .unwrap_or("local");
+        save_followed_people(key, &self.followed_people);
+        self.last_overlay_key.clear();
     }
 
     /// Collect results of account connect/remove operations from the source.
@@ -1576,11 +1647,19 @@ impl eframe::App for VietCalendarApp {
             && std::time::Instant::now() >= until
         {
             self.people_debounce_until = None;
-            self.source.search_people(&self.people_query, &ctx);
+            self.source.org_search_people(&self.people_query, &ctx);
+        }
+
+        // Poll calendar share (ACL) save feedback
+        if let Some(res) = self.source.take_grants_feedback() {
+            match res {
+                Ok(msg) => self.status_hint = Some(msg),
+                Err(err) => self.status_hint = Some(err),
+            }
         }
 
         // Refresh colleague overlays when visible range or followed people change
-        let with_busy = !matches!(self.view, CalendarView::Month | CalendarView::Agenda);
+        let with_busy = !matches!(self.view, CalendarView::Agenda);
         let overlay_key = format!(
             "{vis_start}|{vis_end}|{with_busy}|{}|{:?}",
             self.calendars.len(),
@@ -1725,9 +1804,14 @@ impl eframe::App for VietCalendarApp {
                 .searched_people()
                 .unwrap_or_else(|| self.source.directory_people())
                 .to_vec();
+            let org_groups = self.source.org_search_groups(&self.people_query);
             let dir_depts = self.source.directory_departments().to_vec();
             let overlays_snapshot = self.source.get_overlays().to_vec();
             let mut sidebar_actions: Vec<AccountScreen> = Vec::new();
+            let mut add_person_req: Option<(OrgSource, OrgPerson)> = None;
+            let mut meet_with_req: Option<(OrgSource, OrgPerson)> = None;
+            let mut consent_req: Option<OrgSource> = None;
+            let mut retry_search = false;
             let mut menu_request: Option<(crate::widgets::accounts::MenuTarget, egui::Pos2)> = None;
             let mut add_anchor: Option<egui::Pos2> = None;
             let visibility_before: Vec<(String, bool)> = self
@@ -1751,6 +1835,7 @@ impl eframe::App for VietCalendarApp {
                             today: self.today,
                             lunar_mode: self.lunar_mode,
                             people_query: &mut self.people_query,
+                            org_search_groups: &org_groups,
                             directory_people: &dir_people,
                             directory_departments: &dir_depts,
                             followed_people: &mut self.followed_people,
@@ -1774,8 +1859,17 @@ impl eframe::App for VietCalendarApp {
                     if side.open_feco {
                         sidebar_actions.push(AccountScreen::Feco);
                     }
-                    if side.add_person {
-                        sidebar_actions.push(AccountScreen::Person);
+                    if let Some(req) = side.add_person {
+                        add_person_req = Some(req);
+                    }
+                    if let Some(req) = side.meet_with_person {
+                        meet_with_req = Some(req);
+                    }
+                    if let Some(src) = side.request_org_consent {
+                        consent_req = Some(src);
+                    }
+                    if side.retry_org_search {
+                        retry_search = true;
                     }
                     let r = ui.max_rect();
                     ui.painter().line_segment(
@@ -1813,6 +1907,27 @@ impl eframe::App for VietCalendarApp {
             let pass = ctx.cumulative_pass_nr();
             for screen in sidebar_actions {
                 self.open_account_dialog(screen);
+            }
+            if let Some((src, person)) = add_person_req {
+                self.add_org_person(src, person, &ctx);
+            }
+            if let Some((_src, person)) = meet_with_req {
+                let cal_id = self.default_writable_calendar_id();
+                self.event_editor = Some(EventEditorState::for_meeting_with(
+                    &person,
+                    self.anchor_date,
+                    cal_id,
+                ));
+            }
+            if let Some(src) = consent_req {
+                self.source.org_request_consent(&src, &ctx);
+                self.status_hint = Some(format!(
+                    "Đang mở cấp quyền danh bạ cho {}…",
+                    src.provider.display_label()
+                ));
+            }
+            if retry_search {
+                self.source.org_search_people(&self.people_query, &ctx);
             }
             if let Some(pos) = add_anchor {
                 self.account_dialog.open(AccountScreen::Choose);
@@ -2534,6 +2649,11 @@ impl eframe::App for VietCalendarApp {
                     added: self.followed_people.iter().any(|p| p.id == u.id),
                 })
                 .collect();
+            let share_grants = match &self.account_dialog.screen {
+                AccountScreen::ShareCalendar(cal_id) => self.source.get_calendar_grants(cal_id),
+                _ => None,
+            };
+            let dir_groups = self.source.directory_groups();
             let action = show_account_dialog(
                 &ctx,
                 &tokens,
@@ -2551,6 +2671,12 @@ impl eframe::App for VietCalendarApp {
                 crate::widgets::accounts::PersonForm {
                     signed_in: self.session.is_some(),
                     options: &person_options,
+                },
+                ShareForm {
+                    calendars: &self.calendars,
+                    people: &people,
+                    groups: dir_groups,
+                    grants: share_grants,
                 },
             );
             self.handle_account_action(action, &ctx);

@@ -1,6 +1,7 @@
 //! Add-calendar flow, calendar checklist, account / calendar menus, F-Eco sign-in and the
 //! "add a person's calendar" dialog (see `docs/mockups/accounts/`).
 
+use crate::data::{Calendar, EffectiveRole};
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon};
 use crate::local::{AccountGroup, AccountRequest, ProviderKind, sync_status_text};
@@ -10,6 +11,7 @@ use crate::widgets::vs::{
     VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_menu_frame, vs_message,
 };
 use egui::{Align2, Color32, Margin, Pos2, RichText, Stroke, pos2, vec2};
+use vietcal_client::{Grant, GrantRole, Group, PrincipalType, User};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum AccountScreen {
@@ -27,6 +29,8 @@ pub enum AccountScreen {
     ConfirmRemove(String),
     Feco,
     Person,
+    /// Calendar sharing (ACL grants editor) for a manageable VietCalendar server calendar.
+    ShareCalendar(String),
 }
 
 /// Target of a … menu in the sidebar.
@@ -53,6 +57,12 @@ pub struct AccountDialogState {
     pub person_query: String,
     /// Pass number when the chooser or a menu was opened (ignore that pass's outside click).
     pub opened_at: u64,
+    /// Working copy of ACL grants for `AccountScreen::ShareCalendar`.
+    pub share_grants: Vec<Grant>,
+    pub share_loaded_for: Option<String>,
+    pub share_add_principal: String,
+    pub share_add_is_group: bool,
+    pub share_add_role: Option<GrantRole>,
 }
 
 impl AccountDialogState {
@@ -64,6 +74,11 @@ impl AccountDialogState {
         self.busy = false;
         self.error = None;
         self.menu = None;
+        self.share_loaded_for = None;
+        self.share_grants.clear();
+        self.share_add_principal.clear();
+        self.share_add_is_group = false;
+        self.share_add_role = Some(GrantRole::Details);
     }
 
     pub fn open_checklist(&mut self, group: &AccountGroup) {
@@ -108,6 +123,13 @@ pub struct PersonForm<'a> {
     pub options: &'a [PersonOption],
 }
 
+pub struct ShareForm<'a> {
+    pub calendars: &'a [Calendar],
+    pub people: &'a [User],
+    pub groups: &'a [Group],
+    pub grants: Option<Result<&'a [Grant], &'a str>>,
+}
+
 pub enum AccountDialogAction {
     None,
     Connect(AccountRequest),
@@ -123,6 +145,8 @@ pub enum AccountDialogAction {
     PersonQuery(String),
     AddPerson(String),
     OpenFeco,
+    OpenShareCalendar(String),
+    SaveCalendarGrants(String, Vec<Grant>),
 }
 
 /// Calendar colours offered by the calendar menu (jade, indigo, terracotta, ocean, plum, olive).
@@ -158,6 +182,7 @@ fn title_for(screen: &AccountScreen) -> &'static str {
         AccountScreen::ConfirmRemove(_) => "Gỡ tài khoản",
         AccountScreen::Feco => "Kết nối F-Eco",
         AccountScreen::Person => "Thêm lịch người khác",
+        AccountScreen::ShareCalendar(_) => "Chia sẻ lịch",
         AccountScreen::Closed | AccountScreen::Choose => "",
     }
 }
@@ -258,6 +283,7 @@ fn scrim(ctx: &egui::Context) {
 }
 
 /// Render the active dialog and the open … menu. Returns the action chosen this frame.
+#[allow(clippy::too_many_arguments)]
 pub fn show_account_dialog(
     ctx: &egui::Context,
     tokens: &ThemeTokens,
@@ -265,9 +291,10 @@ pub fn show_account_dialog(
     groups: &[AccountGroup],
     feco: FecoForm<'_>,
     person: PersonForm<'_>,
+    share: ShareForm<'_>,
 ) -> AccountDialogAction {
     let mut action = AccountDialogAction::None;
-    show_menu(ctx, tokens, state, groups, &mut action);
+    show_menu(ctx, tokens, state, groups, share.calendars, &mut action);
     if !state.is_open() {
         return action;
     }
@@ -367,6 +394,9 @@ pub fn show_account_dialog(
                             AccountScreen::Person => {
                                 show_person(ui, tokens, state, &person, &mut action, &mut close)
                             }
+                            AccountScreen::ShareCalendar(cal_id) => show_share_calendar(
+                                ui, tokens, state, &share, &cal_id, &mut action, &mut close,
+                            ),
                             AccountScreen::Closed | AccountScreen::Choose => {}
                         }
                     });
@@ -833,9 +863,9 @@ fn show_feco(
         ui,
         tokens,
         if state.show_dev_login {
-            "Ẩn đăng nhập nội bộ (Dev)"
+            "Ẩn đăng nhập bằng mật khẩu"
         } else {
-            "Đăng nhập nội bộ (Dev)"
+            "Đăng nhập bằng mật khẩu"
         },
     ) {
         state.show_dev_login = !state.show_dev_login;
@@ -845,7 +875,7 @@ fn show_feco(
         text_field(
             ui,
             feco.email,
-            "admin@vietcalendar.local",
+            "owner@vietcalendar.example",
             "Email",
             false,
             !feco.busy,
@@ -964,13 +994,262 @@ fn show_person(
     }
 }
 
+fn grant_role_label(role: GrantRole) -> &'static str {
+    match role {
+        GrantRole::Busy => "Chỉ xem bận/rảnh",
+        GrantRole::Details => "Xem chi tiết",
+        GrantRole::Edit => "Sửa sự kiện",
+        GrantRole::Manage => "Quản lý và chia sẻ",
+    }
+}
+
+fn show_share_calendar(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut AccountDialogState,
+    share: &ShareForm<'_>,
+    cal_id: &str,
+    action: &mut AccountDialogAction,
+    close: &mut bool,
+) {
+    let cal_name = share
+        .calendars
+        .iter()
+        .find(|c| c.id == cal_id)
+        .map(|c| c.name.as_str())
+        .unwrap_or("Lịch");
+    ui.add_space(6.0);
+    body(
+        ui,
+        tokens,
+        &format!("Chia sẻ “{cal_name}” với đồng nghiệp hoặc nhóm trong tổ chức."),
+    );
+
+    if state.share_loaded_for.as_deref() != Some(cal_id)
+        && let Some(Ok(grants)) = share.grants
+    {
+        state.share_grants = grants.to_vec();
+        state.share_loaded_for = Some(cal_id.to_string());
+    }
+
+    match share.grants {
+        None => {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(
+                    RichText::new("Đang tải danh sách quyền chia sẻ…")
+                        .font(font_medium(ds::TEXT_SMALL))
+                        .color(tokens.muted_fg),
+                );
+            });
+            ui.add_space(10.0);
+            if link_button(ui, tokens, "Đóng") {
+                *close = true;
+            }
+            return;
+        }
+        Some(Err(err)) => {
+            ui.add_space(8.0);
+            vs_message(ui, tokens, VsTone::Error, err, |_| {});
+            ui.add_space(8.0);
+            if link_button(ui, tokens, "Đóng") {
+                *close = true;
+            }
+            return;
+        }
+        Some(Ok(_)) => {}
+    }
+
+    ui.add_space(10.0);
+    if state.share_grants.is_empty() {
+        ui.label(
+            RichText::new("Chưa chia sẻ với ai.")
+                .font(font_medium(ds::TEXT_SMALL))
+                .color(tokens.muted_fg),
+        );
+    } else {
+        let mut remove_idx: Option<usize> = None;
+        for (idx, grant) in state.share_grants.iter_mut().enumerate() {
+            let principal_name = match grant.principal_type {
+                PrincipalType::User => share
+                    .people
+                    .iter()
+                    .find(|u| u.id == grant.principal_id)
+                    .map(|u| format!("{} ({})", u.name, u.email))
+                    .unwrap_or_else(|| grant.principal_id.clone()),
+                PrincipalType::Group => share
+                    .groups
+                    .iter()
+                    .find(|g| g.id == grant.principal_id)
+                    .map(|g| format!("Nhóm: {}", g.name))
+                    .unwrap_or_else(|| grant.principal_id.clone()),
+            };
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    vec2(190.0, 28.0),
+                    egui::Label::new(
+                        RichText::new(&principal_name)
+                            .font(font_medium(12.5))
+                            .color(tokens.heading),
+                    )
+                    .truncate(),
+                );
+                let role_cb = egui::ComboBox::from_id_salt(("share_role", idx))
+                    .selected_text(grant_role_label(grant.role))
+                    .width(156.0)
+                    .show_ui(ui, |ui| {
+                        for role in [
+                            GrantRole::Busy,
+                            GrantRole::Details,
+                            GrantRole::Edit,
+                            GrantRole::Manage,
+                        ] {
+                            ui.selectable_value(&mut grant.role, role, grant_role_label(role));
+                        }
+                    });
+                let role_label = format!("Quyền của {principal_name}");
+                role_cb.response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, role_label.clone())
+                });
+                let rm = ui.button("Bỏ");
+                let rm_label = format!("Bỏ quyền của {principal_name}");
+                rm.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, rm_label.clone())
+                });
+                if rm.clicked() {
+                    remove_idx = Some(idx);
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if let Some(idx) = remove_idx {
+            state.share_grants.remove(idx);
+        }
+    }
+
+    ui.add_space(10.0);
+    separator(ui, tokens);
+    field_label(ui, tokens, "Thêm người hoặc nhóm");
+    ui.horizontal(|ui| {
+        let selected_label = if state.share_add_principal.is_empty() {
+            "Chọn người hoặc nhóm…".to_string()
+        } else if state.share_add_is_group {
+            share
+                .groups
+                .iter()
+                .find(|g| g.id == state.share_add_principal)
+                .map(|g| format!("Nhóm: {}", g.name))
+                .unwrap_or_else(|| state.share_add_principal.clone())
+        } else {
+            share
+                .people
+                .iter()
+                .find(|u| u.id == state.share_add_principal)
+                .map(|u| u.name.clone())
+                .unwrap_or_else(|| state.share_add_principal.clone())
+        };
+        let principal_cb = egui::ComboBox::from_id_salt("share_add_principal")
+            .selected_text(selected_label)
+            .width(196.0)
+            .show_ui(ui, |ui| {
+                for u in share.people {
+                    let already = state
+                        .share_grants
+                        .iter()
+                        .any(|g| g.principal_type == PrincipalType::User && g.principal_id == u.id);
+                    if already {
+                        continue;
+                    }
+                    if ui
+                        .selectable_label(
+                            !state.share_add_is_group && state.share_add_principal == u.id,
+                            format!("{} · {}", u.name, u.email),
+                        )
+                        .clicked()
+                    {
+                        state.share_add_principal = u.id.clone();
+                        state.share_add_is_group = false;
+                    }
+                }
+                for g in share.groups {
+                    let already = state.share_grants.iter().any(|gr| {
+                        gr.principal_type == PrincipalType::Group && gr.principal_id == g.id
+                    });
+                    if already {
+                        continue;
+                    }
+                    if ui
+                        .selectable_label(
+                            state.share_add_is_group && state.share_add_principal == g.id,
+                            format!("Nhóm: {}", g.name),
+                        )
+                        .clicked()
+                    {
+                        state.share_add_principal = g.id.clone();
+                        state.share_add_is_group = true;
+                    }
+                }
+            });
+        principal_cb.response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Chọn người hoặc nhóm")
+        });
+
+        let mut add_role = state.share_add_role.unwrap_or(GrantRole::Details);
+        let add_role_cb = egui::ComboBox::from_id_salt("share_add_role")
+            .selected_text(grant_role_label(add_role))
+            .width(142.0)
+            .show_ui(ui, |ui| {
+                for role in [
+                    GrantRole::Busy,
+                    GrantRole::Details,
+                    GrantRole::Edit,
+                    GrantRole::Manage,
+                ] {
+                    ui.selectable_value(&mut add_role, role, grant_role_label(role));
+                }
+            });
+        add_role_cb.response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Chọn quyền chia sẻ")
+        });
+        state.share_add_role = Some(add_role);
+
+        let can_add = !state.share_add_principal.is_empty();
+        ui.add_enabled_ui(can_add, |ui| {
+            if vs_button(ui, tokens, "Thêm", VsButtonVariant::Secondary, 0.0, true).clicked() {
+                state.share_grants.push(Grant {
+                    principal_type: if state.share_add_is_group {
+                        PrincipalType::Group
+                    } else {
+                        PrincipalType::User
+                    },
+                    principal_id: std::mem::take(&mut state.share_add_principal),
+                    role: add_role,
+                });
+                state.share_add_is_group = false;
+            }
+        });
+    });
+
+    let (b, p) = footer(ui, tokens, "Đóng", "Lưu", true);
+    if b {
+        *close = true;
+    }
+    if p {
+        *action =
+            AccountDialogAction::SaveCalendarGrants(cal_id.to_string(), state.share_grants.clone());
+        *close = true;
+    }
+}
+
 /// The small … menu of an account (sync now, choose calendars, remove) or a calendar (colour,
-/// sync now, stop syncing).
+/// share, sync now, stop syncing).
 fn show_menu(
     ctx: &egui::Context,
     tokens: &ThemeTokens,
     state: &mut AccountDialogState,
     groups: &[AccountGroup],
+    calendars: &[Calendar],
     action: &mut AccountDialogAction,
 ) {
     let Some((target, pos)) = state.menu.clone() else {
@@ -1068,6 +1347,16 @@ fn show_menu(
                         let group = groups
                             .iter()
                             .find(|g| g.calendars.iter().any(|c| &c.id == id));
+                        let is_manageable_server_cal = group
+                            .is_some_and(|g| g.kind == ProviderKind::FEco || g.account.is_none())
+                            && calendars
+                                .iter()
+                                .find(|c| &c.id == id)
+                                .is_some_and(|c| c.effective_role == EffectiveRole::Manage);
+                        if is_manageable_server_cal && item(ui, "Chia sẻ lịch…", false) {
+                            *action = AccountDialogAction::OpenShareCalendar(id.clone());
+                            done = true;
+                        }
                         if let Some(g) = group.filter(|g| g.account.is_some() && !g.is_device())
                             && item(ui, "Đồng bộ lại", false)
                         {

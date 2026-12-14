@@ -11,9 +11,12 @@ use crate::fonts::{font_bold, font_medium};
 use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
 use crate::local::AccountGroup;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
+use crate::org::{
+    OrgPerson, OrgProvider, OrgSearchGroup, OrgSearchStatus, OrgSource, status_explanation,
+};
 use crate::people::{
-    FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonOverlay, matches_vi, next_free_color_index,
-    person_color,
+    FollowedPerson, MAX_FOLLOWED_PEOPLE, PersonAccess, PersonOverlay, matches_vi,
+    next_free_color_index, person_color,
 };
 use crate::theme::{ThemeMode, ThemeTokens, ds};
 use crate::views::{CalendarView, monday_of_week, month_grid_days, shift_months};
@@ -829,6 +832,7 @@ pub struct SidebarState<'a> {
     pub today: NaiveDate,
     pub lunar_mode: LunarDisplayMode,
     pub people_query: &'a mut String,
+    pub org_search_groups: &'a [OrgSearchGroup],
     pub directory_people: &'a [User],
     pub directory_departments: &'a [Department],
     pub followed_people: &'a mut Vec<FollowedPerson>,
@@ -860,7 +864,10 @@ pub struct SidebarResult {
     pub add_anchor: Option<egui::Pos2>,
     /// A … menu was requested.
     pub menu: Option<(MenuTarget, egui::Pos2)>,
-    pub add_person: bool,
+    pub add_person: Option<(OrgSource, OrgPerson)>,
+    pub meet_with_person: Option<(OrgSource, OrgPerson)>,
+    pub request_org_consent: Option<OrgSource>,
+    pub retry_org_search: bool,
     pub open_feco: bool,
 }
 
@@ -875,7 +882,10 @@ impl Default for SidebarResult {
             people_box_rect: Rect::NOTHING,
             add_anchor: None,
             menu: None,
-            add_person: false,
+            add_person: None,
+            meet_with_person: None,
+            request_org_consent: None,
+            retry_org_search: false,
             open_feco: false,
         }
     }
@@ -1743,7 +1753,7 @@ fn section_add_button(ui: &mut egui::Ui, tokens: &ThemeTokens, label: &str) -> O
     resp.clicked().then_some(resp.rect)
 }
 
-/// One checkbox row: colour box, name, optional lock, and a … button on hover.
+/// One checkbox row: colour box, name, optional lock, and a keyboard-accessible … button.
 fn grouped_calendar_row(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
@@ -1753,14 +1763,27 @@ fn grouped_calendar_row(
     menu: &mut Option<(MenuTarget, egui::Pos2)>,
 ) {
     let color = tokens.resolve_calendar_color(&cal.color);
-    let (row_rect, row_resp) = ui.allocate_exact_size(vec2(ROW_W, 30.0), egui::Sense::click());
+    let (_, row_rect) = ui.allocate_space(vec2(ROW_W, 30.0));
     let more_rect = Rect::from_center_size(
         pos2(row_rect.right() - 14.0, row_rect.center().y),
         vec2(24.0, 24.0),
     );
-    let pointer = ui.input(|i| i.pointer.hover_pos());
-    let on_more = pointer.is_some_and(|p| more_rect.contains(p));
-    if row_resp.hovered() {
+    let main_rect = Rect::from_min_max(
+        row_rect.min,
+        pos2(more_rect.left() - 2.0, row_rect.bottom()),
+    );
+    let row_resp = ui.interact(
+        main_rect,
+        ui.scope_id().with(("cal_row", &cal.id)),
+        egui::Sense::click(),
+    );
+    let more_resp = ui.interact(
+        more_rect,
+        ui.scope_id().with(("cal_more", &cal.id)),
+        egui::Sense::click(),
+    );
+    let row_hovered = row_resp.hovered() || more_resp.hovered() || more_resp.has_focus();
+    if row_hovered {
         ui.painter()
             .rect_filled(row_rect, CornerRadius::same(6), tokens.muted_bg);
     }
@@ -1803,28 +1826,40 @@ fn grouped_calendar_row(
             tokens.muted_fg,
         );
     }
-    if row_resp.hovered() {
-        ui.painter().text(
-            more_rect.center(),
-            Align2::CENTER_CENTER,
-            "⋯",
-            font_bold(16.0),
-            tokens.muted_fg,
+    if more_resp.has_focus() {
+        ui.painter().rect_stroke(
+            more_rect,
+            CornerRadius::same(4),
+            Stroke::new(2.0, tokens.ring),
+            egui::StrokeKind::Inside,
         );
     }
+    let more_color = if row_hovered {
+        tokens.heading
+    } else {
+        tokens.muted_fg.gamma_multiply(0.55)
+    };
+    ui.painter().text(
+        more_rect.center(),
+        Align2::CENTER_CENTER,
+        "⋯",
+        font_bold(16.0),
+        more_color,
+    );
     let label = cal.name.clone();
     row_resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, true, cal.visible, label.clone())
     });
-    if row_resp.clicked() {
-        if on_more {
-            *menu = Some((
-                MenuTarget::Calendar(cal.id.clone()),
-                pos2(row_rect.right() - 8.0, row_rect.bottom()),
-            ));
-        } else {
-            cal.visible = !cal.visible;
-        }
+    let more_label = format!("Tùy chọn lịch {}", cal.name);
+    more_resp
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, more_label.clone()));
+    if more_resp.on_hover_text(&more_label).clicked() {
+        *menu = Some((
+            MenuTarget::Calendar(cal.id.clone()),
+            pos2(row_rect.right() - 8.0, row_rect.bottom()),
+        ));
+    } else if row_resp.clicked() {
+        cal.visible = !cal.visible;
     }
 }
 
@@ -1983,88 +2018,322 @@ fn show_grouped_body(
         result.add_anchor = Some(pos2(r.left(), r.bottom() + 4.0));
     }
 
-    // Lịch người khác: shared / organization calendars and followed colleagues (F-Eco only).
-    let has_others = state
-        .calendars
-        .iter()
-        .any(|c| c.group == CalendarGroup::Other && !grouped_ids.contains(&c.id))
-        || !state.followed_people.is_empty();
-    if state.session_name.is_some() || has_others {
-        ui.add_space(8.0);
-        section_title(ui, tokens, "Lịch người khác");
-        ui.add_space(2.0);
-        for cal in state
-            .calendars
-            .iter_mut()
-            .filter(|c| c.group == CalendarGroup::Other && !grouped_ids.contains(&c.id))
-        {
-            let locked = cal.effective_role != crate::data::EffectiveRole::Edit
-                && cal.effective_role != crate::data::EffectiveRole::Manage;
-            grouped_calendar_row(ui, tokens, cal, 0.0, locked, &mut result.menu);
-        }
-        let mut removed: Option<String> = None;
-        for person in state.followed_people.iter_mut() {
-            let color = person_color(tokens, person.color_index);
-            let (row, resp) = ui.allocate_exact_size(vec2(ROW_W, 30.0), egui::Sense::click());
-            if resp.hovered() {
-                ui.painter()
-                    .rect_filled(row, CornerRadius::same(6), tokens.muted_bg);
-            }
-            let cb = Rect::from_min_size(
-                pos2(row.left() + 6.0, row.center().y - 8.0),
-                vec2(16.0, 16.0),
-            );
-            if person.shown {
-                ui.painter().rect_filled(cb, CornerRadius::same(3), color);
-                paint_icon(ui.painter(), cb.shrink(1.0), Icon::Check, Color32::WHITE);
-            } else {
-                ui.painter().rect_stroke(
-                    cb,
-                    CornerRadius::same(3),
-                    Stroke::new(2.0, color),
-                    egui::StrokeKind::Inside,
+    // Lịch người khác: ONE "Tìm người" search field with inline grouped results,
+    // followed colleagues as checkbox rows, and shared server calendars.
+    ui.add_space(10.0);
+    section_title(ui, tokens, "Lịch người khác");
+    ui.add_space(4.0);
+
+    // Single accessible "Tìm người" search input (no separate "+ Thêm người" button)
+    let people_frame = Frame::new()
+        .fill(tokens.bg)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(ds::RADIUS_SM)
+        .inner_margin(Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width(ROW_W - 22.0);
+            ui.horizontal(|ui| {
+                let (ir, _) = ui.allocate_exact_size(vec2(16.0, 16.0), egui::Sense::hover());
+                paint_icon(ui.painter(), ir, Icon::Search, tokens.muted_fg);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(state.people_query)
+                        .hint_text("Tìm người")
+                        .frame(Frame::NONE)
+                        .desired_width(ROW_W - 46.0),
                 );
-            }
-            ui.painter().text(
-                pos2(cb.right() + 10.0, row.center().y),
-                Align2::LEFT_CENTER,
-                &person.name,
-                FontId::proportional(13.5),
-                tokens.ink,
-            );
-            let name = person.name.clone();
-            resp.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::CheckBox, true, person.shown, name.clone())
-            });
-            let x_rect =
-                Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(22.0, 22.0));
-            let on_x = ui
-                .input(|i| i.pointer.hover_pos())
-                .is_some_and(|p| x_rect.contains(p));
-            if resp.hovered() {
-                paint_icon(
-                    ui.painter(),
-                    x_rect.shrink(5.0),
-                    Icon::Close,
-                    tokens.muted_fg,
-                );
-            }
-            if resp.clicked() {
-                if on_x {
-                    removed = Some(person.id.clone());
-                } else {
-                    person.shown = !person.shown;
-                    *state.people_changed = true;
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tìm người")
+                });
+                if resp.changed() {
+                    *state.people_query_changed = true;
                 }
+            });
+        });
+    result.people_box_rect = people_frame.response.rect;
+
+    // Inline search results panel grouped by source when query is non-empty
+    let pq = state.people_query.trim();
+    if !pq.is_empty() && !state.org_search_groups.is_empty() {
+        ui.add_space(4.0);
+        let results_frame = Frame::new()
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(ds::RADIUS_SM)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(ROW_W - 22.0);
+                for (g_idx, grp) in state.org_search_groups.iter().enumerate() {
+                    if g_idx > 0 {
+                        ui.add_space(6.0);
+                        let (sep, _) =
+                            ui.allocate_exact_size(vec2(ROW_W - 24.0, 1.0), egui::Sense::hover());
+                        ui.painter().line_segment(
+                            [sep.left_center(), sep.right_center()],
+                            Stroke::new(1.0, tokens.border),
+                        );
+                        ui.add_space(6.0);
+                    }
+                    ui.label(
+                        RichText::new(&grp.label)
+                            .font(font_medium(11.5))
+                            .color(tokens.muted_fg),
+                    );
+                    ui.add_space(2.0);
+
+                    match &grp.status {
+                        OrgSearchStatus::Ready => {
+                            let visible_people: Vec<&OrgPerson> = grp
+                                .people
+                                .iter()
+                                .filter(|p| p.opaque_id != state.own_user_id)
+                                .take(5)
+                                .collect();
+                            if visible_people.is_empty() {
+                                ui.label(
+                                    RichText::new("Không tìm thấy kết quả.")
+                                        .font(font_medium(11.5))
+                                        .color(tokens.muted_fg),
+                                );
+                            } else {
+                                for person in visible_people {
+                                    ui.add_space(2.0);
+                                    ui.label(
+                                        RichText::new(&person.name)
+                                            .font(font_bold(13.0))
+                                            .color(tokens.heading),
+                                    );
+                                    let already_added = state.followed_people.iter().any(|f| {
+                                        f.id == person.opaque_id
+                                            || f.email.eq_ignore_ascii_case(&person.email)
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 12.0;
+                                        if already_added {
+                                            ui.label(
+                                                RichText::new("Đã thêm")
+                                                    .font(font_medium(12.0))
+                                                    .color(tokens.muted_fg),
+                                            );
+                                        } else {
+                                            let add_btn = ui.add(
+                                                egui::Button::new(
+                                                    RichText::new("Thêm")
+                                                        .font(font_medium(12.5))
+                                                        .color(tokens.link_color()),
+                                                )
+                                                .fill(Color32::TRANSPARENT)
+                                                .stroke(Stroke::NONE)
+                                                .min_size(vec2(0.0, 22.0)),
+                                            );
+                                            let add_label = format!("Thêm {}", person.name);
+                                            add_btn.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    add_label.clone(),
+                                                )
+                                            });
+                                            if add_btn.clicked() {
+                                                result.add_person =
+                                                    Some((grp.source.clone(), person.clone()));
+                                            }
+                                        }
+                                        let meet_btn = ui.add(
+                                            egui::Button::new(
+                                                RichText::new("Họp với…")
+                                                    .font(font_medium(12.5))
+                                                    .color(tokens.link_color()),
+                                            )
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::NONE)
+                                            .min_size(vec2(0.0, 22.0)),
+                                        );
+                                        let meet_label = format!("Họp với {}", person.name);
+                                        meet_btn.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                meet_label.clone(),
+                                            )
+                                        });
+                                        if meet_btn.clicked() {
+                                            result.meet_with_person =
+                                                Some((grp.source.clone(), person.clone()));
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                        status => {
+                            if let Some(msg) = status_explanation(grp.source.provider, status) {
+                                ui.label(
+                                    RichText::new(msg)
+                                        .font(font_medium(11.5))
+                                        .color(tokens.muted_fg),
+                                );
+                            }
+                            match status {
+                                OrgSearchStatus::ConsentRequired => {
+                                    let btn_text = if grp.source.provider
+                                        == OrgProvider::VietCalendar
+                                        && state.session_name.is_none()
+                                    {
+                                        "Đăng nhập F-Eco"
+                                    } else {
+                                        "Bật tìm người"
+                                    };
+                                    let btn = ui.add(
+                                        egui::Button::new(
+                                            RichText::new(btn_text)
+                                                .font(font_bold(12.0))
+                                                .color(tokens.link_color()),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE)
+                                        .min_size(vec2(0.0, 22.0)),
+                                    );
+                                    if btn.clicked() {
+                                        if grp.source.provider == OrgProvider::VietCalendar
+                                            && state.session_name.is_none()
+                                        {
+                                            result.open_feco = true;
+                                        } else {
+                                            result.request_org_consent = Some(grp.source.clone());
+                                        }
+                                    }
+                                }
+                                OrgSearchStatus::PersonalUnsupported { .. } => {
+                                    let btn = ui.add(
+                                        egui::Button::new(
+                                            RichText::new("Thêm tài khoản công việc")
+                                                .font(font_bold(12.0))
+                                                .color(tokens.link_color()),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE)
+                                        .min_size(vec2(0.0, 22.0)),
+                                    );
+                                    if btn.clicked() {
+                                        result.add_anchor = Some(pos2(
+                                            people_frame.response.rect.left(),
+                                            people_frame.response.rect.bottom() + 4.0,
+                                        ));
+                                    }
+                                }
+                                OrgSearchStatus::Failed(_) => {
+                                    let btn = ui.add(
+                                        egui::Button::new(
+                                            RichText::new("Thử lại")
+                                                .font(font_bold(12.0))
+                                                .color(tokens.link_color()),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE)
+                                        .min_size(vec2(0.0, 22.0)),
+                                    );
+                                    if btn.clicked() {
+                                        result.retry_org_search = true;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            });
+        if *state.people_query_changed {
+            ui.scroll_to_rect(results_frame.response.rect, Some(egui::Align::BOTTOM));
+        }
+    }
+
+    // Shared server calendars in "Lịch người khác"
+    for cal in state
+        .calendars
+        .iter_mut()
+        .filter(|c| c.group == CalendarGroup::Other && !grouped_ids.contains(&c.id))
+    {
+        let locked = cal.effective_role != crate::data::EffectiveRole::Edit
+            && cal.effective_role != crate::data::EffectiveRole::Manage;
+        grouped_calendar_row(ui, tokens, cal, 0.0, locked, &mut result.menu);
+    }
+
+    // Followed people as checkbox rows
+    if !state.followed_people.is_empty() {
+        ui.add_space(4.0);
+    }
+    let mut removed: Option<String> = None;
+    for person in state.followed_people.iter_mut() {
+        let access = state
+            .overlays
+            .iter()
+            .find(|o| o.person.id == person.id)
+            .map(|o| o.access);
+        let color = if access == Some(PersonAccess::Busy) {
+            Color32::from_rgb(0x64, 0x74, 0x8b)
+        } else {
+            person_color(tokens, person.color_index)
+        };
+        let (row, resp) = ui.allocate_exact_size(vec2(ROW_W, 30.0), egui::Sense::click());
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(row, CornerRadius::same(6), tokens.muted_bg);
+        }
+        let cb = Rect::from_min_size(
+            pos2(row.left() + 6.0, row.center().y - 8.0),
+            vec2(16.0, 16.0),
+        );
+        if person.shown {
+            ui.painter().rect_filled(cb, CornerRadius::same(3), color);
+            paint_icon(ui.painter(), cb.shrink(1.0), Icon::Check, Color32::WHITE);
+        } else {
+            ui.painter().rect_stroke(
+                cb,
+                CornerRadius::same(3),
+                Stroke::new(2.0, color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let display_name = match access {
+            Some(PersonAccess::Busy) => format!("{} · Chỉ xem bận", person.name),
+            Some(PersonAccess::None) => format!("{} · Không xem được lịch", person.name),
+            _ => person.name.clone(),
+        };
+        ui.painter().text(
+            pos2(cb.right() + 10.0, row.center().y),
+            Align2::LEFT_CENTER,
+            &display_name,
+            FontId::proportional(13.0),
+            tokens.ink,
+        );
+        let name = display_name.clone();
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::CheckBox, true, person.shown, name.clone())
+        });
+        let x_rect =
+            Rect::from_center_size(pos2(row.right() - 14.0, row.center().y), vec2(22.0, 22.0));
+        let on_x = ui
+            .input(|i| i.pointer.hover_pos())
+            .is_some_and(|p| x_rect.contains(p));
+        if resp.hovered() {
+            paint_icon(
+                ui.painter(),
+                x_rect.shrink(5.0),
+                Icon::Close,
+                tokens.muted_fg,
+            );
+        }
+        if resp.clicked() {
+            if on_x {
+                removed = Some(person.id.clone());
+            } else {
+                person.shown = !person.shown;
+                *state.people_changed = true;
             }
         }
-        if let Some(id) = removed {
-            state.followed_people.retain(|p| p.id != id);
-            *state.people_changed = true;
-        }
-        if section_add_button(ui, tokens, "+ Thêm người").is_some() {
-            result.add_person = true;
-        }
+    }
+    if let Some(id) = removed {
+        state.followed_people.retain(|p| p.id != id);
+        *state.people_changed = true;
     }
 
     // F-Eco entry: small, at the end of the list.

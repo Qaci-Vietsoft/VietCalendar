@@ -1,21 +1,22 @@
 # Tìm người
 
-Mục đích: xem lịch của đồng nghiệp chồng lên lịch của bạn, mỗi người một màu.
+Mục đích: xem lịch của đồng nghiệp chồng lên lịch của bạn hoặc bắt đầu cuộc họp trực tiếp từ kết quả tìm kiếm.
 
-1. Gõ tên vào ô **Tìm người** ở cột bên trái (có thể gõ không dấu, ví dụ `dat` để tìm **Phạm Thành Đạt**).
-2. Chọn người trong mục **Người trong tổ chức** (danh sách được sắp xếp theo tên tiếng Việt). Lịch của họ hiện lên lịch của bạn.
-3. Muốn bỏ một người, bấm **Bỏ {tên}**.
-4. Nếu chọn quá nhiều người, ứng dụng báo **Tối đa** và số người cho phép.
-5. Muốn họp chung, dùng **Tìm giờ chung** để so lịch bận rảnh của mọi người theo múi giờ của từng người.
+1. Gõ tên hoặc email vào ô **Tìm người** dưới mục **Lịch người khác** ở cột bên trái (hỗ trợ gõ không dấu, ví dụ `minh` hoặc `dat`).
+2. Kết quả hiện ngay bên dưới ô tìm kiếm, nhóm theo từng nguồn: **Tổ chức VietCalendar**, **Google Workspace** và **Microsoft 365**.
+3. Trên mỗi kết quả:
+   - Bấm **Thêm** để thêm đồng nghiệp thành một dòng hộp kiểm dưới mục **Lịch người khác**.
+   - Bấm **Họp với…** để mở cửa sổ tạo cuộc họp với khách mời đã điền sẵn và bảng **Tìm giờ chung**.
+4. Bấm hộp kiểm cạnh tên đồng nghiệp để ẩn/hiện lịch của họ; bấm dấu **×** để bỏ.
 
 **Bạn thấy gì của người khác**
 
-| Quyền họ dành cho bạn | Bạn thấy                              |
-| --------------------- | ------------------------------------- |
-| Xem chi tiết          | Tiêu đề, giờ và địa điểm của sự kiện. |
-| Chỉ bận/rảnh          | Chỉ giờ bận, không có tiêu đề.        |
-| Không xem được        | Ghi chú **Không xem được lịch**.      |
+| Quyền họ dành cho bạn | Bạn thấy                                                |
+| --------------------- | ------------------------------------------------------- |
+| Xem chi tiết          | Tiêu đề, giờ và địa điểm của sự kiện.                   |
+| Chỉ xem bận           | Khối màu xám chỉ ghi **Bận** (không lộ tiêu đề sự kiện). |
+| Không xem được        | Ghi chú **Không xem được lịch**.                        |
 
-> Mẹo: người chưa chia sẻ lịch bận sẽ không được tính vào gợi ý giờ chung. Ứng dụng sẽ ghi tên họ ngay trong kết quả.
+> Mẹo: tài khoản Gmail hoặc Outlook cá nhân không có danh bạ tổ chức; hãy liên kết tài khoản Google Workspace, Microsoft 365 công việc hoặc đăng nhập F-Eco để tìm đồng nghiệp.
 
 Tiếp theo: [Chia sẻ lịch](/help/chia-se)
