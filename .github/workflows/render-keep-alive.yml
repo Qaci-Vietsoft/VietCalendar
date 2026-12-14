@@ -1,0 +1,21 @@
+name: Render keep-alive
+
+on:
+  schedule:
+    - cron: '3,13,23,33,43,53 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      RENDER_API_URL: ${{ vars.RENDER_API_URL }}
+    steps:
+      - name: Check Render API health
+        run: |
+          : "${RENDER_API_URL:?Set the RENDER_API_URL repository variable}"
+          curl --fail --silent --show-error --max-time 100 \
+            "${RENDER_API_URL%/}/healthz"

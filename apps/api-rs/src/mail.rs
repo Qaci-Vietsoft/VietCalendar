@@ -10,6 +10,10 @@ use sqlx::PgPool;
 use std::{env, time::Duration};
 use url::Url;
 
+mod mailjet;
+
+use mailjet::Mailjet;
+
 type Smtp = AsyncSmtpTransport<Tokio1Executor>;
 
 pub fn public_url(path: &str) -> Result<String> {
@@ -105,23 +109,9 @@ fn calendar(m: &Value, recipient: &str) -> Result<String> {
     Ok(ics::lines(out))
 }
 
-fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Message> {
-    let to = recipient.parse().map_err(internal)?;
-    if let Some(reminder) = m.get("reminder") {
-        return Message::builder()
-            .from(sender.cloned().unwrap_or_else(|| {
-                "VietCalendar <no-reply@vietcalendar.local>"
-                    .parse()
-                    .unwrap()
-            }))
-            .to(to)
-            .subject(text(&reminder["subject"]))
-            .singlepart(SinglePart::plain(text(&reminder["text"]).to_owned()))
-            .map_err(internal);
-    }
+fn invitation_text(m: &Value) -> Result<String> {
     let title = text(&m["body"]["title"]);
     let method = text(&m["method"]);
-    let calendar = calendar(m, recipient)?;
     let mut content = format!("{method}\n{title}");
     if method == "REQUEST" && m["key"].is_null() && m["body"]["repeat"]["frequency"].is_string() {
         content.push_str("\nSự kiện lặp lại theo âm lịch. / This event repeats on the Vietnamese lunar calendar.");
@@ -138,6 +128,25 @@ fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Messa
         content.push('\n');
         content.push_str(&public_url(&link)?);
     }
+    Ok(content)
+}
+
+fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Message> {
+    let to = recipient.parse().map_err(internal)?;
+    if let Some(reminder) = m.get("reminder") {
+        return Message::builder()
+            .from(sender.cloned().unwrap_or_else(|| {
+                "VietCalendar <no-reply@vietcalendar.local>"
+                    .parse()
+                    .unwrap()
+            }))
+            .to(to)
+            .subject(text(&reminder["subject"]))
+            .singlepart(SinglePart::plain(text(&reminder["text"]).to_owned()))
+            .map_err(internal);
+    }
+    let method = text(&m["method"]);
+    let calendar = calendar(m, recipient)?;
     let calendar_type =
         ContentType::parse(&format!("text/calendar; charset=utf-8; method={method}"))
             .map_err(internal)?;
@@ -149,12 +158,12 @@ fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Messa
             None => text(&m["organizer"]).parse().map_err(internal)?,
         })
         .to(to)
-        .subject(title)
+        .subject(text(&m["body"]["title"]))
         .multipart(
             MultiPart::mixed()
                 .multipart(
                     MultiPart::alternative()
-                        .singlepart(SinglePart::plain(content))
+                        .singlepart(SinglePart::plain(invitation_text(m)?))
                         .singlepart(
                             SinglePart::builder()
                                 .header(calendar_type)
@@ -166,14 +175,48 @@ fn message(m: &Value, recipient: &str, sender: Option<&Mailbox>) -> Result<Messa
         .map_err(internal)
 }
 
+enum Transport {
+    Smtp(Smtp, Option<Mailbox>),
+    Mailjet(Mailjet),
+}
+
 pub struct Mailer {
-    smtp: Smtp,
-    sender: Option<Mailbox>,
+    transport: Transport,
     max_attempts: i32,
 }
 
 impl Mailer {
     pub fn from_env() -> anyhow::Result<Self> {
+        use anyhow::{Context, ensure};
+
+        let sender = env::var("SMTP_FROM")
+            .ok()
+            .map(|value| value.parse())
+            .transpose()
+            .context("Invalid SMTP_FROM mailbox")?;
+        let max_attempts = env::var("SMTP_MAX_ATTEMPTS")
+            .map_or(Ok(6), |value| value.parse())
+            .context("Invalid SMTP_MAX_ATTEMPTS")?;
+        ensure!(
+            (1..=20).contains(&max_attempts),
+            "SMTP_MAX_ATTEMPTS must be 1–20"
+        );
+        let transport = match env::var("MAIL_TRANSPORT") {
+            Err(env::VarError::NotPresent) => Self::smtp(sender)?,
+            Ok(value) if value == "smtp" => Self::smtp(sender)?,
+            Ok(value) if value == "mailjet" => {
+                let sender = sender.context("SMTP_FROM is required with Mailjet")?;
+                Transport::Mailjet(Mailjet::from_env(sender)?)
+            }
+            _ => anyhow::bail!("MAIL_TRANSPORT must be smtp or mailjet"),
+        };
+        Ok(Self {
+            transport,
+            max_attempts,
+        })
+    }
+
+    fn smtp(sender: Option<Mailbox>) -> anyhow::Result<Transport> {
         use anyhow::{Context, ensure};
 
         let host = env::var("SMTP_HOST").unwrap_or_else(|_| "127.0.0.1".into());
@@ -187,18 +230,6 @@ impl Mailer {
         let port: u16 = env::var("SMTP_PORT")
             .map_or(Ok(default_port), |value| value.parse())
             .context("Invalid SMTP_PORT")?;
-        let sender = env::var("SMTP_FROM")
-            .ok()
-            .map(|value| value.parse())
-            .transpose()
-            .context("Invalid SMTP_FROM mailbox")?;
-        let max_attempts = env::var("SMTP_MAX_ATTEMPTS")
-            .map_or(Ok(6), |value| value.parse())
-            .context("Invalid SMTP_MAX_ATTEMPTS")?;
-        ensure!(
-            (1..=20).contains(&max_attempts),
-            "SMTP_MAX_ATTEMPTS must be 1–20"
-        );
         let builder = match (env::var("SMTP_USER").ok(), env::var("SMTP_PASS").ok()) {
             (None, None) if security == "plain" => builder,
             (Some(user), Some(pass))
@@ -214,14 +245,13 @@ impl Mailer {
                 "Use SMTP_USER and SMTP_PASS together with TLS, or explicitly select plain development SMTP without credentials"
             ),
         };
-        Ok(Self {
-            smtp: builder
+        Ok(Transport::Smtp(
+            builder
                 .port(port)
                 .timeout(Some(Duration::from_secs(10)))
                 .build(),
             sender,
-            max_attempts,
-        })
+        ))
     }
 
     async fn claim(&self, pool: &PgPool) -> Result<Option<Value>> {
@@ -244,16 +274,19 @@ impl Mailer {
     }
 
     async fn send(&self, row: &Value) -> std::result::Result<(), DeliveryFailure> {
-        let message = message(
-            &row["payload"],
-            text(&row["recipient"]),
-            self.sender.as_ref(),
-        )
-        .map_err(|_| DeliveryFailure::new("Invalid email payload", true))?;
-        match tokio::time::timeout(Duration::from_secs(12), self.smtp.send(message)).await {
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(error)) => Err(smtp_failure(&error)),
-            Err(_) => Err(DeliveryFailure::new("SMTP delivery timed out", false)),
+        let payload = &row["payload"];
+        let recipient = text(&row["recipient"]);
+        match &self.transport {
+            Transport::Smtp(smtp, sender) => {
+                let message = message(payload, recipient, sender.as_ref())
+                    .map_err(|_| DeliveryFailure::new("Invalid email payload", true))?;
+                match tokio::time::timeout(Duration::from_secs(12), smtp.send(message)).await {
+                    Ok(Ok(_)) => Ok(()),
+                    Ok(Err(error)) => Err(smtp_failure(&error)),
+                    Err(_) => Err(DeliveryFailure::new("SMTP delivery timed out", false)),
+                }
+            }
+            Transport::Mailjet(mailjet) => mailjet.send(payload, recipient).await,
         }
     }
 
@@ -382,8 +415,10 @@ mod tests {
                 write!(stream, "{code} test rejection\r\n").unwrap();
             });
             let mailer = Mailer {
-                smtp: Smtp::builder_dangerous("127.0.0.1").port(port).build(),
-                sender: None,
+                transport: Transport::Smtp(
+                    Smtp::builder_dangerous("127.0.0.1").port(port).build(),
+                    None,
+                ),
                 max_attempts: 2,
             };
             let id: i64 = sqlx::query_scalar(
