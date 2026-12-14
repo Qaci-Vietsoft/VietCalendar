@@ -183,7 +183,7 @@ jobs:
           {
             echo '### Rust workspace coverage'
             echo
-            echo 'Mục tiêu VietSoft cho mã mới là ≥ 70%. Số liệu bên dưới đo toàn workspace và chỉ dùng để báo cáo.'
+            echo 'Số liệu bên dưới đo toàn workspace và chỉ dùng để báo cáo.'
             echo
             echo '~~~text'
             cat coverage.txt

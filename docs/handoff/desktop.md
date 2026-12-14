@@ -53,8 +53,7 @@ Milestones D1, D2, D3, and D4 (`add-egui-desktop-client` + `add-device-notificat
   ```
   - `tests/ui_tests.rs`: `egui_kittest` tests for view switching, theme toggle, lunar toggle (`L` + button), quick-create (`C` + `Enter`/`Esc` + undo), editor save with recurring `ScopeDialog`, drag/resize 15-min snap + `Ctrl/Cmd+Z` undo, shortcuts (`n`/`p`/`j`/`k`/`?`), offline manual search, 4-step tour, D3 guest autocomplete (no diacritics), RSVP/proposal/organizer view/invitation list, `Tìm người` 5-person overlay (details vs `Bận`), room conflict detection, `.ics` round-trip, and notification click-to-focus.
   - `tests/client_tests.rs`: `egui_kittest` + mock `TcpListener` HTTP server for dev login, HTTP 500 + `Thử lại` recovery, `exchange_feco`, `InMemoryTokenStore`, plus ignored E2E tests against isolated Compose.
-- **Screenshots (`apps/desktop/screenshots/`):** `week-light.png`, `week-dark.png`, `month-light.png`, `month-dark.png`, `quick-create-light.png`, `people-overlay-light.png`, `popover-rsvp-light.png`, `week-live.png`.
-  - Regenerate UI v2 fixtures: `cargo test -p vietcalendar-desktop --test ui_tests -- --ignored` (requires GPU/wgpu).
+- **Screenshots (`apps/desktop/screenshots/`):** `week-light.png`, `week-dark.png`, `month-light.png`, `month-dark.png`, `sidebar-accounts.png`, `add-calendar-chooser.png`, `event-dialog-calendar-picker.png` (used by the README, taken from the release build with demo data). No test regenerates them.
 
 ## 5. Local E2E Setup (Isolated Ports)
 
