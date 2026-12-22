@@ -13,6 +13,15 @@ DIST_DIR="${DIST_DIR:-$ROOT_DIR/target/feco-dist}"
 MANIFEST="$APP_DIR/f-app.toml"
 TARGETS="${1:-host}"
 
+stage_common() {
+  local dest="$1"
+  mkdir -p "$dest/assets/fonts"
+  cp "$APP_DIR/LICENSE" "$dest/LICENSE"
+  cp "$APP_DIR/assets/vietcalendar-icon.svg" "$dest/assets/"
+  cp "$APP_DIR/assets/vietcalendar-icon-128.png" "$dest/assets/"
+  cp "$APP_DIR/assets/fonts/OFL-be-vietnam-pro.txt" "$dest/assets/fonts/"
+}
+
 if [ "$TARGETS" = "--prebuilt" ]; then
   platform="${2:?Specify a platform}"
   input="${3:?Specify the built executable or app bundle}"
@@ -47,15 +56,6 @@ fi
 
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
-
-stage_common() {
-  local dest="$1"
-  mkdir -p "$dest/assets/fonts"
-  cp "$APP_DIR/LICENSE" "$dest/LICENSE"
-  cp "$APP_DIR/assets/vietcalendar-icon.svg" "$dest/assets/"
-  cp "$APP_DIR/assets/vietcalendar-icon-128.png" "$dest/assets/"
-  cp "$APP_DIR/assets/fonts/OFL-be-vietnam-pro.txt" "$dest/assets/fonts/"
-}
 
 build_host() {
   echo "==> Building host release binary..."
