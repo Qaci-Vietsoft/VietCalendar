@@ -35,9 +35,9 @@ arch = "arm64"
 entry = "VietCalendar.app/Contents/MacOS/vietcalendar-desktop"
 
 [[platforms]]
-os = "macos"
+os = "linux"
 arch = "x64"
-entry = "VietCalendar.app/Contents/MacOS/vietcalendar-desktop"
+entry = "vietcalendar-desktop"
 
 [scopes.profile]
 required = true
