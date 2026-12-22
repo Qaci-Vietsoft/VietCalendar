@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Build release binaries for VietCalendar desktop and package for F-Launcher.
 # Usage:
+#   package-feco.sh --prebuilt <platform> <binary-or-app-bundle> <output.zip>
 #   ./apps/desktop/scripts/package-feco.sh [--targets "host|all|windows-x64,macos-arm64,macos-x64,linux-x64"]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -11,6 +12,38 @@ BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/target/feco-build}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/target/feco-dist}"
 MANIFEST="$APP_DIR/f-app.toml"
 TARGETS="${1:-host}"
+
+if [ "$TARGETS" = "--prebuilt" ]; then
+  platform="${2:?Specify a platform}"
+  input="${3:?Specify the built executable or app bundle}"
+  archive="${4:?Specify the output ZIP}"
+  mkdir -p "$(dirname "$archive")"
+  archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
+  stage="$(mktemp -d)"
+  trap 'rm -rf "$stage"' EXIT
+  case "$platform" in
+    windows-x64)
+      stage_common "$stage"
+      cp "$input" "$stage/vietcalendar-desktop.exe"
+      shopt -s nullglob
+      dlls=("$(dirname "$input")"/*.dll)
+      if (( ${#dlls[@]} )); then
+        cp "${dlls[@]}" "$stage/"
+      fi
+      ;;
+    macos-arm64)
+      cp -pR "$input" "$stage/VietCalendar.app"
+      ;;
+    linux-x64)
+      stage_common "$stage"
+      install -m 755 "$input" "$stage/vietcalendar-desktop"
+      ;;
+    *) echo "Unknown prebuilt platform: $platform" >&2; exit 1 ;;
+  esac
+  python_bin="$(command -v python || command -v python3)"
+  (cd "$stage" && "$python_bin" -m zipfile -c "$archive" *)
+  exit
+fi
 
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"

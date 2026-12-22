@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/desktop-release.yml'
       - 'apps/desktop/scripts/**'
+      - 'apps/desktop/f-app.toml'
       - 'apps/desktop/assets/vietcalendar-icon*'
       - 'apps/desktop/src/main.rs'
 
@@ -89,15 +90,87 @@ jobs:
             echo 'Description: VietCalendar desktop calendar'
           } > stage/DEBIAN/control
           dpkg-deb --root-owner-group --build stage dist/VietCalendar-linux-x64.deb
+      - name: Stage Windows runtime DLLs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory |
+            Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (!$crt) { throw 'Visual C++ x64 redistributable files are missing' }
+          Copy-Item "$($crt.FullName)/*.dll" target/release/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and check V-Launcher ZIP
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          case "$PLATFORM" in
+            windows-x64) input=target/release/vietcalendar-desktop.exe ;;
+            macos-arm64) input=stage/VietCalendar.app ;;
+            linux-x64) input=target/release/vietcalendar-desktop ;;
+          esac
+          archive="dist/VietCalendar-$PLATFORM-feco.zip"
+          bash apps/desktop/scripts/package-feco.sh --prebuilt "$PLATFORM" "$input" "$archive"
+          if command -v unzip >/dev/null; then
+            unzip -l "$archive"
+          else
+            python -m zipfile -l "$archive"
+          fi
+          python - "$PLATFORM" "$archive" <<'PY'
+          import re
+          import sys
+          import tomllib
+          import zipfile
+          from pathlib import Path
+
+          platform, archive = sys.argv[1:]
+          manifest = tomllib.loads(Path("apps/desktop/f-app.toml").read_text(encoding="utf-8"))
+          entries = [
+              item["entry"] for item in manifest["platforms"]
+              if f'{item["os"]}-{item["arch"]}' == platform
+          ]
+          if len(entries) != 1:
+              sys.exit(f"Expected one manifest entry for {platform}, got {entries}")
+          entry = entries[0]
+          if len(entry) > 255 or not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", entry) or any(
+              part.startswith(".") or part.endswith(".") for part in entry.split("/")
+          ):
+              sys.exit(f"Unsafe manifest entry for {platform}: {entry!r}")
+          with zipfile.ZipFile(archive) as package:
+              if package.namelist().count(entry) != 1:
+                  sys.exit(f"{archive} must contain exactly one {entry}")
+              if platform != "windows-x64" and not (package.getinfo(entry).external_attr >> 16) & 0o111:
+                  sys.exit(f"{entry} is missing executable permissions")
+          print(f"Verified {entry} in {archive}")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.platform }}
           path: dist/*
           if-no-files-found: error
 
+  validate-manifest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate V-Eco manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=feco-1.26.2-x86_64-unknown-linux-gnu.zip
+          gh release download v1.26.2 --repo thanhlnt3/f-ecosystem-software \
+            --pattern "$archive" --dir "$RUNNER_TEMP"
+          echo "95661478cb30180fe68395a89e28d6da7484bed138c2a775d23990ed742454a2  $RUNNER_TEMP/$archive" | sha256sum --check
+          unzip -j "$RUNNER_TEMP/$archive" '*/bin/v-dev' -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/v-dev" validate --manifest apps/desktop/f-app.toml
+
   release:
     if: github.ref_type == 'tag'
-    needs: package
+    needs: [package, validate-manifest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
