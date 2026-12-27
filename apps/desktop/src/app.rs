@@ -6,7 +6,7 @@ use crate::cache::wipe_account_cache;
 use crate::data::{
     AttendeeAnswer, BIRTHDAYS_CALENDAR_ID, Calendar, CalendarSource, EffectiveRole,
     InMemoryFixtureSource, MutationOutcome, Occurrence, VietCalClientSource, When,
-    birthdays_calendar, event_to_input, format_local_rfc3339, occurrence_to_fallback_event,
+    birthdays_calendar, event_to_input, format_local_rfc3339, 
 };
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::paint_vietcalendar_logo;
@@ -47,7 +47,7 @@ use crate::widgets::popovers::{
 use crate::widgets::vs::{VsButtonVariant, VsTone, vs_button, vs_dialog_frame, vs_message};
 use crate::widgets::{HeaderState, SidebarState, show_header, show_sidebar};
 use crate::workspace::Workspace;
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveTime, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use egui::{Color32, Frame, Key, Margin, Rect, RichText, Stroke, vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
@@ -160,6 +160,8 @@ pub struct VietCalendarApp {
     event_popover: Option<EventPopoverState>,
     pub event_editor: Option<EventEditorState>,
     scope_dialog: Option<PendingScopeAction>,
+    /// A drag waiting for the occurrence to be read: occurrence, new start and end.
+    pending_drag: Option<(Occurrence, NaiveDateTime, NaiveDateTime)>,
     time_grid_drag: TimeGridDragState,
     undo_stack: Vec<UndoEntry>,
     undo_snackbar: Option<String>,
@@ -309,6 +311,7 @@ impl VietCalendarApp {
             event_popover: None,
             event_editor: None,
             scope_dialog: None,
+            pending_drag: None,
             time_grid_drag: TimeGridDragState::default(),
             undo_stack: Vec::new(),
             undo_snackbar: None,
@@ -466,6 +469,7 @@ impl VietCalendarApp {
             event_popover: None,
             event_editor: None,
             scope_dialog: None,
+            pending_drag: None,
             time_grid_drag: TimeGridDragState::default(),
             undo_stack: Vec::new(),
             undo_snackbar: None,
@@ -718,16 +722,25 @@ impl VietCalendarApp {
 
     fn open_event_popover(&mut self, occ: Occurrence, anchor_rect: Rect, ctx: &egui::Context) {
         self.quick_create = None;
-        // A cached series carries its first date, not this occurrence's: always read again.
-        let cached = self
-            .source
-            .get_cached_event(&occ.event_id)
-            .filter(|event| event.repeat.is_none());
-        if cached.is_none() {
-            self.source
-                .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
-        }
-        self.event_popover = Some(EventPopoverState::new(occ, cached, anchor_rect));
+        self.pending_drag = None;
+        // Always read again: a cached series carries its first date, and a cached event may
+        // have started repeating since. Edit and Delete wait for the answer.
+        self.source
+            .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
+        self.event_popover = Some(EventPopoverState::new(occ, None, anchor_rect));
+    }
+
+    /// Move or resize an occurrence once its own fields have been read.
+    fn drag_occurrence(
+        &mut self,
+        occ: Occurrence,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        ctx: &egui::Context,
+    ) {
+        self.source
+            .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
+        self.pending_drag = Some((occ, start, end));
     }
 
     fn perform_undo(&mut self, ctx: &egui::Context) {
@@ -765,22 +778,34 @@ impl VietCalendarApp {
         self.status_hint = Some("Đã hoàn tác.".to_string());
     }
 
-    fn poll_source_events(&mut self) {
-        while let Some(ev) = self.source.take_fetched_event() {
+    fn poll_source_events(&mut self, ctx: &egui::Context) {
+        while let Some((ev, key)) = self.source.take_fetched_event() {
+            if let Some((occ, start, end)) = self.pending_drag.take_if(|(occ, ..)| {
+                occ.event_id == ev.id && key.as_deref() == Some(occ.instance_key.as_str())
+            }) {
+                let mut input = event_to_input(&ev);
+                input.when = ApiWhen::Timed(ApiTimed {
+                    start: format_local_rfc3339(start),
+                    end: format_local_rfc3339(end),
+                    timezone: match &ev.when {
+                        ApiWhen::Timed(t) => t.timezone.clone(),
+                        ApiWhen::AllDay(a) => a.timezone.clone(),
+                    },
+                });
+                self.source.update_event(
+                    &occ.event_id,
+                    Scope::This,
+                    Some(&occ.instance_key),
+                    input,
+                    Some(ev.clone()),
+                    ctx,
+                );
+            }
             if let Some(pop) = &mut self.event_popover
                 && pop.occ.event_id == ev.id
+                && key.as_deref() == Some(pop.occ.instance_key.as_str())
             {
-                pop.full_event = Some(ev.clone());
-            }
-            if let Some(ed) = &mut self.event_editor
-                && ed.editing_event_id.as_deref() == Some(ev.id.as_str())
-            {
-                if ed.from_fallback {
-                    *ed = EventEditorState::from_event(&ev, ed.instance_key.clone());
-                    continue;
-                }
-                ed.had_repeat_originally = ev.repeat.is_some();
-                ed.original_event = Some(ev);
+                pop.full_event = Some(ev);
             }
         }
 
@@ -1663,7 +1688,7 @@ impl eframe::App for VietCalendarApp {
         if self.device_first {
             self.poll_account_results();
         }
-        self.poll_source_events();
+        self.poll_source_events(&ctx);
         while let Some(res) = self.source.take_rsvp_feedback() {
             match res {
                 Ok(msg) => {
@@ -2199,52 +2224,12 @@ impl eframe::App for VietCalendarApp {
                                     self.open_quick_create_at(day, s, e, rect);
                                 }
                                 if let Some(mv) = grid_res.move_event {
-                                    let prev = self
-                                        .source
-                                        .get_cached_event(&mv.occ.event_id)
-                                        .unwrap_or_else(|| occurrence_to_fallback_event(&mv.occ));
-                                    let mut input = event_to_input(&prev);
-                                    input.when = ApiWhen::Timed(ApiTimed {
-                                        start: format_local_rfc3339(mv.new_start),
-                                        end: format_local_rfc3339(mv.new_end),
-                                        timezone: match &prev.when {
-                                            ApiWhen::Timed(t) => t.timezone.clone(),
-                                            ApiWhen::AllDay(a) => a.timezone.clone(),
-                                        },
-                                    });
-                                    self.source.update_event(
-                                        &mv.occ.event_id,
-                                        Scope::This,
-                                        Some(&mv.occ.instance_key),
-                                        input,
-                                        Some(prev),
-                                        &ctx,
-                                    );
+                                    self.drag_occurrence(mv.occ, mv.new_start, mv.new_end, &ctx);
                                 }
-                                if let Some(rz) = grid_res.resize_event {
-                                    let prev = self
-                                        .source
-                                        .get_cached_event(&rz.occ.event_id)
-                                        .unwrap_or_else(|| occurrence_to_fallback_event(&rz.occ));
-                                    let mut input = event_to_input(&prev);
-                                    if let When::Timed { start, .. } = rz.occ.when {
-                                        input.when = ApiWhen::Timed(ApiTimed {
-                                            start: format_local_rfc3339(start),
-                                            end: format_local_rfc3339(rz.new_end),
-                                            timezone: match &prev.when {
-                                                ApiWhen::Timed(t) => t.timezone.clone(),
-                                                ApiWhen::AllDay(a) => a.timezone.clone(),
-                                            },
-                                        });
-                                        self.source.update_event(
-                                            &rz.occ.event_id,
-                                            Scope::This,
-                                            Some(&rz.occ.instance_key),
-                                            input,
-                                            Some(prev),
-                                            &ctx,
-                                        );
-                                    }
+                                if let Some(rz) = grid_res.resize_event
+                                    && let When::Timed { start, .. } = rz.occ.when
+                                {
+                                    self.drag_occurrence(rz.occ, start, rz.new_end, &ctx);
                                 }
                             }
                             CalendarView::Month => {
@@ -2370,13 +2355,25 @@ impl eframe::App for VietCalendarApp {
 
         // Event detail popover (skip closing on the exact click that opened it)
         if let Some(mut pop) = self.event_popover.take() {
-            match show_event_popover(
+            let mut action = show_event_popover(
                 &ctx,
                 &tokens,
                 &self.calendars,
                 self.source.as_mut(),
                 &mut pop,
+            );
+            if matches!(
+                action,
+                EventPopoverAction::Edit | EventPopoverAction::Delete
             ) {
+                pop.requested = Some(std::mem::replace(&mut action, EventPopoverAction::None));
+            }
+            if pop.full_event.is_some()
+                && let Some(requested) = pop.requested.take()
+            {
+                action = requested;
+            }
+            match action {
                 EventPopoverAction::None => {
                     self.event_popover = Some(pop);
                 }
@@ -2396,19 +2393,14 @@ impl eframe::App for VietCalendarApp {
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::Edit => {
-                    let from_fallback = pop.full_event.is_none();
-                    let ev = pop
-                        .full_event
-                        .unwrap_or_else(|| occurrence_to_fallback_event(&pop.occ));
-                    let mut editor = EventEditorState::from_event(&ev, Some(pop.occ.instance_key));
-                    editor.from_fallback = from_fallback;
-                    self.event_editor = Some(editor);
+                    if let Some(ev) = pop.full_event {
+                        let editor =
+                            EventEditorState::from_event(&ev, Some(pop.occ.instance_key));
+                        self.event_editor = Some(editor);
+                    }
                 }
                 EventPopoverAction::Delete => {
-                    let ev = pop
-                        .full_event
-                        .or_else(|| self.source.get_cached_event(&pop.occ.event_id))
-                        .unwrap_or_else(|| occurrence_to_fallback_event(&pop.occ));
+                    if let Some(ev) = pop.full_event {
                     let date = match &pop.occ.when {
                         When::AllDay { start_date, .. } => *start_date,
                         When::Timed { start, .. } => start.date(),
@@ -2435,6 +2427,7 @@ impl eframe::App for VietCalendarApp {
                             Some(ev),
                             &ctx,
                         );
+                    }
                     }
                 }
                 EventPopoverAction::History => {

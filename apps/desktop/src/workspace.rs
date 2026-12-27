@@ -201,7 +201,7 @@ impl CalendarSource for Workspace {
         }
     }
 
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         self.device
             .take_fetched_event()
             .or_else(|| self.feco.as_mut().and_then(|f| f.take_fetched_event()))

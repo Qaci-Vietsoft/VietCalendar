@@ -198,12 +198,12 @@ enum Msg {
         range: (NaiveDate, NaiveDate),
         items: Vec<(vietcal_client::Occurrence, EventSync)>,
     },
-    Fetched(Box<ApiEvent>),
+    Fetched(Box<ApiEvent>, Option<String>),
     /// The event is no longer in the local store (deleted or moved by a remote sync).
     Gone(String),
     Mutated(Box<MutationOutcome>),
     /// An event read for the form, as one occurrence shows it.
-    FetchedForForm(Box<ApiEvent>),
+    FetchedForForm(Box<ApiEvent>, Option<String>),
     Restored,
     Exported(Result<(String, String), String>),
     Failed(String),
@@ -240,7 +240,7 @@ pub struct DeviceSource {
     requested_range: Option<(NaiveDate, NaiveDate)>,
     focused: bool,
     events_cache: HashMap<String, ApiEvent>,
-    fetched: VecDeque<ApiEvent>,
+    fetched: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
     error: Option<String>,
     connect_result: Option<Result<(), String>>,
@@ -641,9 +641,9 @@ impl CalendarSource for DeviceSource {
                         })
                         .collect();
                 }
-                Msg::Fetched(event) => {
+                Msg::Fetched(event, key) => {
                     self.events_cache.insert(event.id.clone(), (*event).clone());
-                    self.fetched.push_back(*event);
+                    self.fetched.push_back((*event, key));
                 }
                 Msg::Mutated(outcome) => {
                     self.error = None;
@@ -657,7 +657,7 @@ impl CalendarSource for DeviceSource {
                     self.loaded_range = None;
                     self.requested_range = None;
                 }
-                Msg::FetchedForForm(event) => self.fetched.push_back(*event),
+                Msg::FetchedForForm(event, key) => self.fetched.push_back((*event, key)),
                 Msg::Restored => {
                     self.error = None;
                     self.loaded_range = None;
@@ -916,17 +916,17 @@ impl CalendarSource for DeviceSource {
                 Err(_) => return Msg::Gone(id),
             };
             if series.repeat.is_none() {
-                return Msg::Fetched(Box::new(series));
+                return Msg::Fetched(Box::new(series), key);
             }
             // The occurrence's own date and fields; the series stays in the cache.
             match store.event_for_form(calendar, &id, key.as_deref()).await {
-                Ok(event) => Msg::FetchedForForm(Box::new(event)),
-                Err(_) => Msg::Fetched(Box::new(series)),
+                Ok(event) => Msg::FetchedForForm(Box::new(event), key),
+                Err(_) => Msg::Gone(id),
             }
         });
     }
 
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         self.fetched.pop_front()
     }
 

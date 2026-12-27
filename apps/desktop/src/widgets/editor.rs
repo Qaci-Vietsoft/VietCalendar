@@ -237,8 +237,6 @@ pub struct EventEditorState {
     pub instance_key: Option<String>,
     pub had_repeat_originally: bool,
     pub original_event: Option<ApiEvent>,
-    /// Filled from the grid occurrence because the event had not been read yet.
-    pub from_fallback: bool,
     /// Start date of the event or occurrence that was opened.
     pub opened_date: Option<NaiveDate>,
     /// The form's values when opened: an untouched time or rule is saved as it was.
@@ -315,7 +313,6 @@ impl EventEditorState {
             instance_key: None,
             had_repeat_originally: false,
             original_event: None,
-            from_fallback: false,
             opened_date: None,
             opened: None,
             title: qc.title.clone(),
@@ -461,7 +458,6 @@ impl EventEditorState {
             instance_key,
             had_repeat_originally: ev.repeat.is_some(),
             original_event: Some(ev.clone()),
-            from_fallback: false,
             opened_date: Some(s_date),
             opened: None,
             title: ev.title.clone(),

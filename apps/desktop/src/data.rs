@@ -383,7 +383,8 @@ pub trait CalendarSource {
         None
     }
     fn fetch_event(&mut self, _event_id: &str, _instance_key: Option<&str>, _ctx: &egui::Context) {}
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    /// The next event read by `fetch_event`, with the instance key that was asked for.
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         None
     }
     fn create_event(&mut self, _input: EventInput, _ctx: &egui::Context) {}
@@ -676,7 +677,7 @@ enum ClientMsg {
         range: (NaiveDate, NaiveDate),
         result: Result<(Vec<Occurrence>, Vec<vietcal_client::Occurrence>), String>,
     },
-    FetchedEvent(Box<Result<ApiEvent, String>>),
+    FetchedEvent(Box<Result<ApiEvent, String>>, Option<String>),
     Mutated(Box<Result<MutationOutcome, String>>),
     MutationTransportFailed {
         kind: MutationKind,
@@ -741,7 +742,7 @@ pub struct VietCalClientSource {
     calendars: Vec<Calendar>,
     occurrences: Vec<Occurrence>,
     events_cache: HashMap<String, ApiEvent>,
-    fetched_events: VecDeque<ApiEvent>,
+    fetched_events: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
     loaded_range: Option<(NaiveDate, NaiveDate)>,
     in_flight_range: Option<(NaiveDate, NaiveDate)>,
@@ -1175,13 +1176,13 @@ impl CalendarSource for VietCalClientSource {
                         }
                     }
                 }
-                ClientMsg::FetchedEvent(res) => match *res {
+                ClientMsg::FetchedEvent(res, key) => match *res {
                     Ok(ev) => {
                         self.events_cache.insert(ev.id.clone(), ev.clone());
                         if let Some(store) = &self.store {
                             let _ = store.save_event(&ev);
                         }
-                        self.fetched_events.push_back(ev);
+                        self.fetched_events.push_back((ev, key));
                     }
                     Err(err) => {
                         self.error = Some(err);
@@ -1527,12 +1528,12 @@ impl CalendarSource for VietCalClientSource {
                 .event(&event_id, instance_key.as_deref())
                 .await
                 .map_err(format_client_error);
-            let _ = tx.send(ClientMsg::FetchedEvent(Box::new(res)));
+            let _ = tx.send(ClientMsg::FetchedEvent(Box::new(res), instance_key));
             ctx.request_repaint();
         });
     }
 
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         self.fetched_events.pop_front()
     }
 
@@ -2532,7 +2533,7 @@ pub struct InMemoryFixtureSource {
     calendars: Vec<Calendar>,
     occurrences: Vec<Occurrence>,
     events: HashMap<String, ApiEvent>,
-    fetched_events: VecDeque<ApiEvent>,
+    fetched_events: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
     next_id: usize,
     people: Vec<User>,
@@ -3218,13 +3219,14 @@ impl CalendarSource for InMemoryFixtureSource {
         self.events.get(event_id).cloned()
     }
 
-    fn fetch_event(&mut self, event_id: &str, _instance_key: Option<&str>, _ctx: &egui::Context) {
+    fn fetch_event(&mut self, event_id: &str, instance_key: Option<&str>, _ctx: &egui::Context) {
         if let Some(ev) = self.events.get(event_id).cloned() {
-            self.fetched_events.push_back(ev);
+            let key = instance_key.map(str::to_string);
+            self.fetched_events.push_back((ev, key));
         }
     }
 
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         self.fetched_events.pop_front()
     }
 

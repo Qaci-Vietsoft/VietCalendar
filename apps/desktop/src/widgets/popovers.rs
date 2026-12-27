@@ -441,6 +441,8 @@ pub fn show_quick_create_popover(
 pub struct EventPopoverState {
     pub occ: Occurrence,
     pub full_event: Option<ApiEvent>,
+    /// Edit or Delete pressed before `full_event` was read; run once it arrives.
+    pub requested: Option<EventPopoverAction>,
     pub anchor_rect: Rect,
     pub rsvp_note: String,
     pub rsvp_note_loaded: bool,
@@ -469,6 +471,7 @@ impl EventPopoverState {
         Self {
             occ,
             full_event,
+            requested: None,
             anchor_rect,
             rsvp_note: String::new(),
             rsvp_note_loaded: false,
@@ -482,6 +485,7 @@ impl EventPopoverState {
     }
 }
 
+#[derive(Debug, Clone)]
 pub enum EventPopoverAction {
     None,
     Edit,

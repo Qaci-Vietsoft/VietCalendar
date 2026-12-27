@@ -131,7 +131,7 @@ impl World {
             .fetch_event(&occ.event_id, Some(&occ.instance_key), &self.ctx);
         for _ in 0..400 {
             self.source.poll();
-            if let Some(event) = self.source.take_fetched_event() {
+            if let Some((event, _)) = self.source.take_fetched_event() {
                 return EventEditorState::from_event(&event, Some(occ.instance_key));
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
