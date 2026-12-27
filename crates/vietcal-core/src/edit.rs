@@ -89,10 +89,10 @@ fn moved_when(base: &Value, shown: &Value, edited: &Value) -> Result<Value> {
     )
 }
 
-/// Keep a rule that names days in step with a series that moved.
-fn moved_repeat(repeat: &mut Value, before: &Value, after: &Value) -> Result<()> {
-    let (before, after) = (span(before)?.start.date(), span(after)?.start.date());
-    let days = (after - before).num_days();
+/// Keep a rule that names days in step with an occurrence moved from `shown` to `edited`.
+/// `slot` is the time the rule generated for that occurrence.
+fn moved_repeat(repeat: &mut Value, slot: &Value, shown: &Value, edited: &Value) -> Result<()> {
+    let days = (span(edited)?.start.date() - span(shown)?.start.date()).num_days();
     if days == 0 || repeat.is_null() {
         return Ok(());
     }
@@ -132,7 +132,8 @@ fn moved_repeat(repeat: &mut Value, before: &Value, after: &Value) -> Result<()>
             .collect();
         repeat["rrule"] = json!(parts.join(";"));
     } else {
-        let moved = lunar::solar_to_lunar(after)?;
+        // From the occurrence, not the series start, which need not fall on the rule's date.
+        let moved = lunar::solar_to_lunar(span(slot)?.start.date() + Duration::days(days))?;
         repeat["day"] = json!(moved.day);
         if repeat.get("month").is_some_and(|m| !m.is_null()) {
             repeat["month"] = json!(moved.month);
@@ -163,16 +164,60 @@ fn field_edit(base: &Value, shown: &Value, edited: &Value) -> Map<String, Value>
 }
 
 /// "All events" and "this and following": only what the user changed reaches the series.
-pub fn series_edit(base: &Value, shown: &Value, edited: &Value) -> Result<Value> {
-    let mut out = field_edit(base, shown, edited);
+/// `key` is the occurrence that was opened.
+pub fn series_edit(
+    series: &Value,
+    shown: &Value,
+    edited: &Value,
+    key: &str,
+    following: bool,
+) -> Result<Value> {
+    let slot = slot_when(&series["when"], key)?;
+    let mut base = series.clone();
+    if following {
+        base["when"] = slot.clone();
+    }
+    let mut out = field_edit(&base, shown, edited);
     let when = moved_when(&base["when"], &shown["when"], &edited["when"])?;
     if shown.get("repeat") == edited.get("repeat")
         && let Some(repeat) = out.get_mut("repeat")
     {
-        moved_repeat(repeat, &base["when"], &when)?;
+        // The new series only gets the occurrences the old one has not used.
+        if following {
+            count_from(repeat, series, key)?;
+        }
+        moved_repeat(repeat, &slot, &shown["when"], &edited["when"])?;
     }
     out.insert("when".into(), when);
     Ok(Value::Object(out))
+}
+
+/// Lower `COUNT` by the occurrences of `series` before `key`.
+fn count_from(repeat: &mut Value, series: &Value, key: &str) -> Result<()> {
+    let Some(rule) = repeat["rrule"].as_str() else {
+        return Ok(());
+    };
+    if !rule.split(';').any(|p| p.starts_with("COUNT=")) {
+        return Ok(());
+    }
+    let mut before = 0;
+    time::instances(series, time::FAR_END, |when, ordinal| {
+        before = ordinal;
+        time::key(&when).is_ok_and(|k| k != key)
+    })?;
+    let parts: Vec<String> = rule
+        .split(';')
+        .map(|part| {
+            part.strip_prefix("COUNT=")
+                .and_then(|value| value.parse::<usize>().ok())
+                .map_or_else(
+                    || part.to_owned(),
+                    |count| format!("COUNT={}", count.saturating_sub(before).max(1)),
+                )
+        })
+        .collect();
+    repeat["rrule"] = json!(parts.join(";"));
+    Ok(())
 }
 
 /// "This event only": `base` is the occurrence as stored now.
@@ -200,7 +245,7 @@ mod tests {
             "2026-12-25T04:00:00Z",
             "Asia/Ho_Chi_Minh",
         );
-        let out = series_edit(&base, &shown, &edited).unwrap();
+        let out = series_edit(&base, &shown, &edited, "2026-12-24T03:00:00.000Z", false).unwrap();
         assert_eq!(out["when"]["start"], "2026-12-23T03:00:00.000Z");
         assert_eq!(
             out["repeat"]["rrule"],
@@ -217,7 +262,22 @@ mod tests {
         shown["when"] = timed("2027-03-16T13:00:00Z", "2027-03-16T14:00:00Z", zone);
         let mut edited = shown.clone();
         edited["when"] = timed("2027-03-16T14:00:00Z", "2027-03-16T15:00:00Z", zone);
-        let out = series_edit(&base, &shown, &edited).unwrap();
+        let out = series_edit(&base, &shown, &edited, "2027-03-16T13:00:00.000Z", false).unwrap();
         assert_eq!(out["when"]["start"], "2027-03-02T15:00:00.000Z");
+    }
+
+    #[test]
+    fn a_lunar_rule_follows_the_occurrence_that_was_moved() {
+        // Series starts 2/12 lunar but repeats on 15/8; 6 October 2025 is one 15/8.
+        let zone = "Asia/Ho_Chi_Minh";
+        let base = json!({"when": timed("2025-01-01T02:00:00Z", "2025-01-01T03:00:00Z", zone),
+            "repeat": {"frequency": "yearly", "day": 15, "month": 8, "leapMonth": "regular"}});
+        let mut shown = base.clone();
+        shown["when"] = timed("2025-10-06T02:00:00Z", "2025-10-06T03:00:00Z", zone);
+        let mut edited = shown.clone();
+        edited["when"] = timed("2025-10-07T02:00:00Z", "2025-10-07T03:00:00Z", zone);
+        let out = series_edit(&base, &shown, &edited, "2025-10-06T02:00:00.000Z", false).unwrap();
+        assert_eq!(out["repeat"]["day"], 16);
+        assert_eq!(out["repeat"]["month"], 8);
     }
 }

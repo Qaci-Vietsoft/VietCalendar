@@ -2,11 +2,11 @@
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use egui_kittest::{Harness, kittest::Queryable};
 use std::sync::{Arc, Mutex};
+use vietcal_client::{Event as ApiEvent, EventInput, Scope};
 use vietcalendar_desktop::VietCalendarApp;
 use vietcalendar_desktop::data::{
     AttendeeAnswer, Calendar, CalendarGroup, CalendarSource, EffectiveRole, Occurrence, When,
 };
-use vietcal_client::{Event as ApiEvent, EventInput, Scope};
 
 #[derive(Default)]
 struct Shared {
@@ -132,7 +132,10 @@ fn delete_pressed_before_the_event_is_read_waits_and_then_asks_the_scope() {
     open_popover(&mut harness);
     harness.get_by_label("Xóa").click();
     harness.run();
-    assert!(shared.lock().unwrap().deletes.is_empty(), "nothing deleted yet");
+    assert!(
+        shared.lock().unwrap().deletes.is_empty(),
+        "nothing deleted yet"
+    );
     shared.lock().unwrap().release = true;
     harness.run();
     harness.run();
@@ -146,7 +149,10 @@ fn edit_pressed_before_the_event_is_read_opens_the_full_event() {
     open_popover(&mut harness);
     harness.get_by_label("Sửa").click();
     harness.run();
-    assert!(!harness.state().has_event_editor(), "no form with partial data");
+    assert!(
+        !harness.state().has_event_editor(),
+        "no form with partial data"
+    );
     shared.lock().unwrap().release = true;
     harness.run();
     harness.run();
@@ -166,7 +172,10 @@ fn drag_before_the_event_is_read_keeps_its_other_fields() {
     harness.step();
     harness.drop_at(to);
     harness.run();
-    assert!(shared.lock().unwrap().updates.is_empty(), "waits for the event");
+    assert!(
+        shared.lock().unwrap().updates.is_empty(),
+        "waits for the event"
+    );
     shared.lock().unwrap().release = true;
     harness.run();
     harness.run();

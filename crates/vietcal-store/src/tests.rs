@@ -282,3 +282,254 @@ async fn removing_an_account_does_not_need_the_keychain() {
     assert!(accounts.iter().all(|a| a.id != account));
     assert!(accounts.iter().any(|a| a.id == DEVICE_ACCOUNT));
 }
+
+async fn series_store(rule: &str) -> (Profile, Store, String) {
+    let profile = Profile::new();
+    let store = Store::open_with_config(profile.0.clone(), StoreConfig::default())
+        .await
+        .unwrap();
+    let mut input = event("Họp");
+    input.repeat = Some(Repeat::SolarRule(SolarRule { rrule: rule.into() }));
+    let id = store
+        .mutate(DEVICE_CALENDAR, EventMutation::Create(input))
+        .await
+        .unwrap()
+        .event
+        .id;
+    (profile, store, id)
+}
+
+fn days(from: &str, to: &str) -> Range {
+    Range {
+        start: format!("{from}T00:00:00Z"),
+        end: format!("{to}T00:00:00Z"),
+    }
+}
+
+/// (start instant, title) of everything shown in the range, in order.
+async fn shown(store: &Store, calendar: CalendarId, range: Range) -> Vec<(String, String)> {
+    let mut out: Vec<_> = store
+        .occurrences(calendar, range)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(item, _)| {
+            let When::Timed(when) = item.when else {
+                panic!("timed")
+            };
+            (when.start, item.title)
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Open the occurrence at `key`, change it, and save with `scope`.
+async fn save_on(
+    store: &Store,
+    calendar: CalendarId,
+    id: &str,
+    key: &str,
+    scope: Scope,
+    change: impl FnOnce(&mut EventInput),
+) {
+    let form = store.event_for_form(calendar, id, Some(key)).await.unwrap();
+    let mut input: EventInput =
+        serde_json::from_value(serde_json::to_value(form).unwrap()).unwrap();
+    change(&mut input);
+    store
+        .update_event(calendar, id, input, scope, Some(key))
+        .await
+        .unwrap();
+}
+
+fn set_when(input: &mut EventInput, start: &str, end: &str) {
+    input.when = When::Timed(Timed {
+        start: start.into(),
+        end: end.into(),
+        timezone: "Asia/Ho_Chi_Minh".into(),
+    });
+}
+
+#[tokio::test]
+async fn following_from_an_exception_keeps_the_edit_on_the_clicked_occurrence() {
+    let (_profile, store, id) = series_store("FREQ=DAILY").await;
+    let key = "2026-12-15T02:00:00.000Z";
+    save_on(&store, DEVICE_CALENDAR, &id, key, Scope::This, |e| {
+        e.title = "Đặc biệt".into();
+        set_when(e, "2026-12-15T06:00:00Z", "2026-12-15T07:00:00Z");
+    })
+    .await;
+    save_on(&store, DEVICE_CALENDAR, &id, key, Scope::Following, |e| {
+        e.title = "Mới".into();
+        set_when(e, "2026-12-15T08:00:00Z", "2026-12-15T09:00:00Z");
+    })
+    .await;
+    let out = shown(&store, DEVICE_CALENDAR, days("2026-12-15", "2026-12-17")).await;
+    assert_eq!(
+        out,
+        [
+            ("2026-12-15T08:00:00Z".into(), "Mới".into()),
+            ("2026-12-16T04:00:00.000Z".into(), "Mới".into()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn following_keeps_an_exceptions_own_fields_that_were_not_changed() {
+    let (_profile, store, id) = series_store("FREQ=DAILY").await;
+    let key = "2026-12-15T02:00:00.000Z";
+    save_on(&store, DEVICE_CALENDAR, &id, key, Scope::This, |e| {
+        e.title = "Đặc biệt".into();
+    })
+    .await;
+    save_on(&store, DEVICE_CALENDAR, &id, key, Scope::Following, |e| {
+        e.location = Some("Phòng 2".into());
+    })
+    .await;
+    let out = shown(&store, DEVICE_CALENDAR, days("2026-12-15", "2026-12-17")).await;
+    let titles: Vec<_> = out.into_iter().map(|(_, title)| title).collect();
+    assert_eq!(titles, ["Đặc biệt", "Họp"]);
+}
+
+#[tokio::test]
+async fn following_with_a_new_pattern_keeps_the_end_and_drops_old_positions() {
+    let (_profile, store, id) = series_store("FREQ=DAILY").await;
+    let calendar = DEVICE_CALENDAR;
+    save_on(
+        &store,
+        calendar,
+        &id,
+        "2026-12-19T02:00:00.000Z",
+        Scope::This,
+        |e| {
+            e.title = "Ngoại lệ".into();
+        },
+    )
+    .await;
+    store
+        .delete_event(
+            calendar,
+            &id,
+            Scope::Following,
+            Some("2026-12-21T02:00:00.000Z"),
+        )
+        .await
+        .unwrap();
+    save_on(
+        &store,
+        calendar,
+        &id,
+        "2026-12-16T02:00:00.000Z",
+        Scope::Following,
+        |e| {
+            e.repeat = Some(Repeat::SolarRule(SolarRule {
+                rrule: "FREQ=MONTHLY".into(),
+            }));
+        },
+    )
+    .await;
+    // "All events" with a new pattern keeps the end too.
+    let (_other, all, series) = series_store("FREQ=DAILY").await;
+    all.delete_event(
+        calendar,
+        &series,
+        Scope::Following,
+        Some("2026-12-21T02:00:00.000Z"),
+    )
+    .await
+    .unwrap();
+    save_on(
+        &all,
+        calendar,
+        &series,
+        "2026-12-13T02:00:00.000Z",
+        Scope::All,
+        |e| {
+            e.repeat = Some(Repeat::SolarRule(SolarRule {
+                rrule: "FREQ=MONTHLY".into(),
+            }));
+        },
+    )
+    .await;
+    assert_eq!(
+        shown(&all, calendar, days("2026-12-13", "2027-06-01"))
+            .await
+            .len(),
+        1
+    );
+    // Monthly from the 16th: nothing on or after the deleted 21 December.
+    let out = shown(&store, calendar, days("2026-12-16", "2027-06-01")).await;
+    assert_eq!(out, [("2026-12-16T02:00:00.000Z".into(), "Họp".into())]);
+}
+
+#[tokio::test]
+async fn following_counts_the_occurrences_left_when_weekdays_move_with_the_date() {
+    // 13 December 2026 is a Sunday: the series runs Sunday and Tuesday.
+    let (_profile, store, id) = series_store("FREQ=WEEKLY;BYDAY=SU,TU;COUNT=6").await;
+    save_on(
+        &store,
+        DEVICE_CALENDAR,
+        &id,
+        "2026-12-15T02:00:00.000Z",
+        Scope::Following,
+        |e| set_when(e, "2026-12-16T02:00:00Z", "2026-12-16T03:00:00Z"),
+    )
+    .await;
+    let out = shown(&store, DEVICE_CALENDAR, days("2026-12-01", "2027-03-01")).await;
+    assert_eq!(out.len(), 6, "{out:?}");
+}
+
+#[tokio::test]
+async fn undo_works_on_an_event_pulled_from_an_account() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let account = AccountId(Uuid::new_v4());
+    {
+        let db = store.db().unwrap();
+        db.execute(
+            "INSERT INTO account(id,provider,label,identity,ready) VALUES (?1,'microsoft','Outlook','a',1)",
+            [account.to_string()],
+        )
+        .unwrap();
+        sync::install_snapshot(
+            &db,
+            account,
+            RemoteCalendar {
+                locator: "primary".into(),
+                label: "Calendar".into(),
+                writable: true,
+                color: None,
+            },
+            Subscription {
+                full: true,
+                cursor: None,
+                changes: vec![RemoteChange {
+                    remote_id: "pulled".into(),
+                    version: None,
+                    snapshot: Some(Snapshot::new(event("Từ máy chủ"))),
+                }],
+            },
+        )
+        .unwrap();
+    }
+    let calendar = store.calendars(account).await.unwrap()[0].id;
+    let id = store.occurrences(calendar, range()).await.unwrap()[0]
+        .0
+        .event_id
+        .clone();
+    let (_, undo) = store
+        .mutate_undoable(
+            calendar,
+            EventMutation::Delete {
+                event_id: id,
+                expected_revision: 1,
+                scope: Scope::All,
+                instance_key: None,
+            },
+        )
+        .await
+        .unwrap();
+    store.undo(&undo.unwrap()).await.unwrap();
+    assert_eq!(store.occurrences(calendar, range()).await.unwrap().len(), 1);
+}

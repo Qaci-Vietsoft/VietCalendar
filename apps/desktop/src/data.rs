@@ -2446,12 +2446,10 @@ fn series_input(
     use vietcal_core::edit;
     shown.repeat.clone_from(&series.repeat);
     let shown = serde_json::to_value(event_to_input(&shown)).ok()?;
-    let mut base = serde_json::to_value(event_to_input(series)).ok()?;
-    if scope == Scope::Following {
-        base["when"] = edit::slot_when(&base["when"], key).ok()?;
-    }
+    let base = serde_json::to_value(event_to_input(series)).ok()?;
     let edited = serde_json::to_value(input).ok()?;
-    serde_json::from_value(edit::series_edit(&base, &shown, &edited).ok()?).ok()
+    let following = scope == Scope::Following;
+    serde_json::from_value(edit::series_edit(&base, &shown, &edited, key, following).ok()?).ok()
 }
 
 fn now_label() -> String {

@@ -6,7 +6,7 @@ use crate::cache::wipe_account_cache;
 use crate::data::{
     AttendeeAnswer, BIRTHDAYS_CALENDAR_ID, Calendar, CalendarSource, EffectiveRole,
     InMemoryFixtureSource, MutationOutcome, Occurrence, VietCalClientSource, When,
-    birthdays_calendar, event_to_input, format_local_rfc3339, 
+    birthdays_calendar, event_to_input, format_local_rfc3339,
 };
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::paint_vietcalendar_logo;
@@ -2394,40 +2394,39 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventPopoverAction::Edit => {
                     if let Some(ev) = pop.full_event {
-                        let editor =
-                            EventEditorState::from_event(&ev, Some(pop.occ.instance_key));
+                        let editor = EventEditorState::from_event(&ev, Some(pop.occ.instance_key));
                         self.event_editor = Some(editor);
                     }
                 }
                 EventPopoverAction::Delete => {
                     if let Some(ev) = pop.full_event {
-                    let date = match &pop.occ.when {
-                        When::AllDay { start_date, .. } => *start_date,
-                        When::Timed { start, .. } => start.date(),
-                    };
-                    if ev.repeat.is_some() {
-                        self.scope_dialog = Some(PendingScopeAction {
-                            dialog: ScopeDialogState {
-                                action: ScopeActionKind::Delete,
-                                date,
-                                selected: Scope::This,
-                            },
-                            payload: PendingScopePayload::Delete {
-                                event_id: ev.id.clone(),
-                                instance_key: Some(pop.occ.instance_key),
-                                previous: Some(Box::new(ev)),
-                            },
-                        });
-                    } else {
-                        let ev_id = ev.id.clone();
-                        self.source.delete_event(
-                            &ev_id,
-                            Scope::All,
-                            Some(&pop.occ.instance_key),
-                            Some(ev),
-                            &ctx,
-                        );
-                    }
+                        let date = match &pop.occ.when {
+                            When::AllDay { start_date, .. } => *start_date,
+                            When::Timed { start, .. } => start.date(),
+                        };
+                        if ev.repeat.is_some() {
+                            self.scope_dialog = Some(PendingScopeAction {
+                                dialog: ScopeDialogState {
+                                    action: ScopeActionKind::Delete,
+                                    date,
+                                    selected: Scope::This,
+                                },
+                                payload: PendingScopePayload::Delete {
+                                    event_id: ev.id.clone(),
+                                    instance_key: Some(pop.occ.instance_key),
+                                    previous: Some(Box::new(ev)),
+                                },
+                            });
+                        } else {
+                            let ev_id = ev.id.clone();
+                            self.source.delete_event(
+                                &ev_id,
+                                Scope::All,
+                                Some(&pop.occ.instance_key),
+                                Some(ev),
+                                &ctx,
+                            );
+                        }
                     }
                 }
                 EventPopoverAction::History => {

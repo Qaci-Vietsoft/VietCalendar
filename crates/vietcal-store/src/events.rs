@@ -156,29 +156,59 @@ impl Snapshot {
         input: &EventInput,
     ) -> Result<EventInput, StoreError> {
         let series = serde_json::to_value(&self.body)?;
-        let slot = edit::slot_when(&series["when"], key)?;
         let mut shown = match self.exceptions.get(key) {
             Some(Some(body)) => serde_json::to_value(body)?,
             _ => {
                 let mut shown = series.clone();
-                shown["when"] = slot.clone();
+                shown["when"] = edit::slot_when(&series["when"], key)?;
                 shown
             }
         };
         shown["repeat"] = series["repeat"].clone();
-        let mut base = series;
-        if following {
-            base["when"] = slot;
-        }
         Ok(serde_json::from_value(edit::series_edit(
-            &base,
+            &series,
             &shown,
             &serde_json::to_value(input)?,
+            key,
+            following,
         )?)?)
     }
 
-    /// Carry exceptions of `old` over to `self`, a moved copy of it, by occurrence position.
-    /// `first` is the position in `old` of the first occurrence of `self`.
+    /// Keep a series ended where "this and following" ended it, after its pattern changed.
+    fn keep_end(&mut self, stop: Option<String>) -> Result<(), StoreError> {
+        if self.body.repeat.is_some()
+            && let Some(stop) = stop
+            && let Some((first, _)) = self.slots(&[0].into())?.remove(&0)
+            && first < stop
+        {
+            self.stop = Some(stop);
+        }
+        Ok(())
+    }
+
+    /// Make the first occurrence show `shown`, as an exception if the series differs.
+    fn show_first(&mut self, shown: EventInput) -> Result<(), StoreError> {
+        if self.body.repeat.is_none() {
+            self.body = shown;
+            return Ok(());
+        }
+        let Some((key, when)) = self.slots(&[0].into())?.remove(&0) else {
+            return Ok(());
+        };
+        let mut generated = self.body.clone();
+        generated.repeat = None;
+        generated.when = serde_json::from_value(when)?;
+        let bounds = |input: &EventInput| -> Result<_, StoreError> {
+            Ok(time::bounds(&serde_json::to_value(&input.when)?)?)
+        };
+        let same_time = bounds(&generated)? == bounds(&shown)?;
+        generated.when = shown.when.clone();
+        if !same_time || generated != shown {
+            self.exceptions.insert(key, Some(shown));
+        }
+        Ok(())
+    }
+
     fn carry(
         &mut self,
         old: &Snapshot,
@@ -929,6 +959,12 @@ fn modify(
         )
         .optional()?
         .ok_or(StoreError::InvalidSource)?;
+    // A pulled event has no stored revision yet; undo needs the state being replaced.
+    db.execute(
+        "INSERT OR IGNORE INTO revision SELECT calendar,id,revision,snapshot,deleted,?3
+        FROM event WHERE calendar=?1 AND id=?2",
+        params![calendar.to_string(), id, Utc::now().to_rfc3339()],
+    )?;
     let mut snapshot: Snapshot = serde_json::from_str(&encoded)?;
     let mut deleted = false;
     if scope == Scope::All || snapshot.body.repeat.is_none() {
@@ -957,6 +993,8 @@ fn modify(
                             .map(|(key, _)| key);
                     }
                     snapshot.carry(&old, 0, exceptions)?;
+                } else {
+                    snapshot.keep_end(stop)?;
                 }
             } else {
                 snapshot.body = body;
@@ -981,32 +1019,37 @@ fn modify(
                 Some(input) => {
                     let mut body = snapshot.series_input(&key, true, &input)?;
                     validate(&mut body, calendar)?;
-                    Some(body)
+                    Some((body, input))
                 }
                 None => None,
             };
             let old_stop = snapshot.stop.replace(key.clone());
-            if let Some(mut body) = replacement {
-                if let Some(vietcal_client::Repeat::SolarRule(rule)) = &mut body.repeat
-                    && snapshot.body.repeat.as_ref().is_some_and(|old|matches!(old,vietcal_client::Repeat::SolarRule(old) if old.rrule==rule.rrule)) {
-                    rule.rrule = rule.rrule.split(';').map(|part| {
-                        part.strip_prefix("COUNT=").and_then(|value|value.parse::<usize>().ok())
-                            .map(|count|format!("COUNT={}",count.saturating_sub(ordinal).max(1))).unwrap_or_else(||part.to_owned())
-                    }).collect::<Vec<_>>().join(";");
-                }
-                let tail = snapshot.exceptions.split_off(&key);
+            if let Some((body, mut edited)) = replacement {
+                let mut tail = snapshot.exceptions.split_off(&key);
+                // The clicked occurrence shows what was saved, not its old exception.
+                let own = tail.remove(&key).flatten().is_some();
                 let mut source = original;
                 source.stop = old_stop.clone();
+                let same = same_pattern(&source.body.repeat, &body.repeat);
                 let mut next = Snapshot::new(body);
-                if let Some(stop) = &old_stop {
-                    let cut = {
-                        let mut uncut = source.clone();
-                        uncut.stop = None;
-                        uncut.instance_ordinal(stop)? - ordinal
-                    };
-                    next.stop = next.slots(&[cut].into())?.remove(&cut).map(|(key, _)| key);
+                if !same {
+                    next.keep_end(old_stop)?;
+                } else {
+                    if let Some(stop) = &old_stop {
+                        let cut = {
+                            let mut uncut = source.clone();
+                            uncut.stop = None;
+                            uncut.instance_ordinal(stop)? - ordinal
+                        };
+                        next.stop = next.slots(&[cut].into())?.remove(&cut).map(|(key, _)| key);
+                    }
+                    next.carry(&source, ordinal, tail)?;
                 }
-                next.carry(&source, ordinal, tail)?;
+                if own {
+                    edited.repeat = None;
+                    validate(&mut edited, calendar)?;
+                    next.show_first(edited)?;
+                }
                 let split = Uuid::new_v4().to_string();
                 let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
                 save_revision(db, calendar, &split, &next, false)?;
