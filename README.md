@@ -50,8 +50,8 @@ Tải bộ cài từ trang [v0.1.3](https://github.com/Qaci-Vietsoft/VietCalenda
 
 > Repo theo [quy trình phát triển VietSoft ECO-QT-01 v1.3](docs/quy-trinh/README.md).
 
-- **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **69 yêu cầu** và **114 kịch bản** (`openspec/specs/`).
-- **Phát triển:** Bản thử nghiệm **[v0.1.3](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.3)** kèm bộ cài đặt cho Windows, macOS và Linux sửa lỗi sửa/xóa một lần của sự kiện lặp (biểu mẫu hiện đúng ngày đã bấm, không tạo bản trùng) và lỗi múi giờ của sự kiện (lưu theo múi giờ đã chọn, lịch hiện theo giờ của máy). Máy chủ thử nghiệm chạy trên Render và Supabase, gửi thư qua Mailjet ([deploy/test/README.md](deploy/test/README.md)). Bộ test Rust toàn workspace chạy **210 bài test pass** (0 lỗi, 7 bài `--ignored` cần môi trường riêng); CI trên GitHub Actions đang xanh (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện).
+- **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **75 yêu cầu** và **134 kịch bản** (`openspec/specs/`).
+- **Phát triển:** Bản thử nghiệm **[v0.1.3](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.3)** kèm bộ cài đặt cho Windows, macOS và Linux sửa lỗi sửa/xóa một lần của sự kiện lặp (biểu mẫu hiện đúng ngày đã bấm, không tạo bản trùng) và lỗi múi giờ của sự kiện (lưu theo múi giờ đã chọn, lịch hiện theo giờ của máy); hoàn tác khôi phục đúng chuỗi lặp và lịch trên máy xuất được tệp `.ics`. Máy chủ thử nghiệm chạy trên Render và Supabase, gửi thư qua Mailjet ([deploy/test/README.md](deploy/test/README.md)). Bộ test Rust toàn workspace chạy **210 bài test pass** (0 lỗi, 7 bài `--ignored` cần môi trường riêng); CI trên GitHub Actions đang xanh (logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop, giao diện).
 - **Tiếp theo:** Workspace chung VietSoft cùng VietMail/V-Eco; kiểm thử Apple Calendar trên macOS; chuyển từ hạ tầng thử nghiệm sang môi trường production.
 
 ## Tính năng chính
