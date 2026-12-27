@@ -94,6 +94,16 @@ pub fn show_month_view(
         let is_today = day == today;
         let in_month = day.month() == anchor_date.month() && day.year() == anchor_date.year();
 
+        // Registered before the chips and tooltips, which are on top and take their own pointer.
+        let cell = ui.interact(
+            cell_rect,
+            ui.scope_id().with(("month_cell", day)),
+            egui::Sense::click(),
+        );
+        if cell.clicked() {
+            result.clicked_date = Some(day);
+        }
+
         // Day number top-center
         let num_center = pos2(cell_rect.center().x, cell_rect.top() + 14.0);
         if is_today {
@@ -249,7 +259,6 @@ pub fn show_month_view(
 
         let busy_bg = egui::Color32::from_rgb(0x64, 0x74, 0x8b);
         let cell_clip = p.with_clip_rect(cell_rect.shrink2(vec2(2.0, 2.0)));
-        let mut event_clicked_in_cell = false;
         for (slot, item) in day_items.iter().take(visible_count).enumerate() {
             let y = start_y + slot as f32 * (item_h + 2.0);
             let item_rect = Rect::from_min_size(
@@ -291,21 +300,25 @@ pub fn show_month_view(
                             tokens.ink,
                         );
                     }
-                    let item_resp = ui.interact(
-                        item_rect,
-                        ui.scope_id().with((
-                            "month_occ",
-                            day,
-                            &occ.calendar_id,
-                            &occ.event_id,
-                            &occ.instance_key,
-                            slot,
-                        )),
-                        egui::Sense::click(),
-                    );
+                    let item_resp = ui
+                        .interact(
+                            item_rect,
+                            ui.scope_id().with((
+                                "month_occ",
+                                day,
+                                &occ.calendar_id,
+                                &occ.event_id,
+                                &occ.instance_key,
+                                slot,
+                            )),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    item_resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &occ.title)
+                    });
                     if item_resp.clicked() {
                         result.clicked_event = Some(((*occ).clone(), item_rect));
-                        event_clicked_in_cell = true;
                     }
                 }
                 MonthItem::Busy { person_id, idx, .. } => {
@@ -340,15 +353,6 @@ pub fn show_month_view(
                 FontId::proportional(11.5),
                 tokens.muted,
             );
-        }
-
-        let resp = ui.interact(
-            cell_rect,
-            ui.scope_id().with(("month_cell", day)),
-            egui::Sense::click(),
-        );
-        if resp.clicked() && !event_clicked_in_cell {
-            result.clicked_date = Some(day);
         }
     }
 
