@@ -1185,11 +1185,26 @@ pub fn computer_zone(date: &str) -> String {
     {
         return VIETNAM.to_string();
     }
-    std::env::var("TZ")
-        .ok()
-        .or_else(|| iana_time_zone::get_timezone().ok())
-        .filter(|zone| vietcal_core::time::zone(zone).is_ok())
-        .unwrap_or_else(|| VIETNAM.to_string())
+    pick_zone(
+        std::env::var("TZ").ok(),
+        iana_time_zone::get_timezone().ok(),
+    )
+    .unwrap_or_else(|| VIETNAM.to_string())
+}
+
+/// The first usable zone name: `TZ` (also written `:Area/City` or as a zoneinfo path), then
+/// the system's own setting.
+fn pick_zone(tz: Option<String>, system: Option<String>) -> Option<String> {
+    let tz = tz.map(|value| {
+        let name = value.strip_prefix(':').unwrap_or(&value);
+        name.rsplit_once("zoneinfo/")
+            .map_or(name, |(_, zone)| zone)
+            .to_string()
+    });
+    [tz, system]
+        .into_iter()
+        .flatten()
+        .find(|zone| vietcal_core::time::zone(zone).is_ok())
 }
 
 /// The civil time of an instant in the event's zone.
@@ -2145,5 +2160,26 @@ fn form_bounds(state: &EventEditorState) -> Option<(NaiveDateTime, NaiveDateTime
         let s = NaiveDateTime::new(sd, st);
         let e = NaiveDateTime::new(ed, et);
         (e > s).then_some((s, e))
+    }
+}
+
+#[cfg(test)]
+mod zone_tests {
+    use super::pick_zone;
+
+    #[test]
+    fn a_tz_variable_with_a_prefix_or_no_value_still_finds_the_zone() {
+        let system = || Some("America/New_York".to_string());
+        for tz in [
+            ":America/New_York",
+            "/usr/share/zoneinfo/America/New_York",
+            "",
+            "EST5EDT,M3.2.0,M11.1.0",
+        ] {
+            let found = pick_zone(Some(tz.to_string()), system());
+            assert_eq!(found, system(), "TZ={tz:?}");
+        }
+        let posix = pick_zone(Some("EST5EDT".to_string()), system()).unwrap();
+        assert!(["EST5EDT", "America/New_York"].contains(&posix.as_str()));
     }
 }

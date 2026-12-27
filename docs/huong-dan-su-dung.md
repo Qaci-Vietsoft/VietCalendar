@@ -287,7 +287,7 @@ Có người chưa chia sẻ lịch bận, hoặc khách ngoài tổ chức. Ứ
 
 ### Ứng dụng báo “Không kết nối được máy chủ”?
 
-Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và sửa sự kiện được lưu cục bộ. Ứng dụng gửi các thay đổi đang chờ khi kết nối trở lại.
+Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và sửa sự kiện được lưu cục bộ. Ứng dụng gửi các thay đổi đang chờ khi kết nối trở lại. Sau khi đổi cả chuỗi sự kiện lặp trên lịch F-Eco lúc ngoại tuyến, hãy kết nối mạng trước khi sửa tiếp chuỗi đó. Sự kiện chưa từng mở trên máy này chỉ xóa được khi có mạng.
 
 ### Tôi cài VietCalendar lên máy được không?
 

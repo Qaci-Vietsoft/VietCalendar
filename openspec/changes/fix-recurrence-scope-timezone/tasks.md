@@ -13,3 +13,9 @@
 
 - [x] 3.1 Build, tests of changed packages, `openspec validate --all --strict`
 - [x] 3.2 Check both faults in the app on a private X display
+
+## 4. Review findings
+
+- [x] 4.1 Failing tests for the review findings
+- [x] 4.2 Wait for the occurrence; "following" fixes; undo of pulled events; offline queue; `TZ` detection
+

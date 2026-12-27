@@ -27,3 +27,36 @@ The form for one occurrence of a repeating event SHALL show that occurrence's da
 - **GIVEN** an occurrence that already differs from its series
 - **WHEN** the user opens it and saves another change to it
 - **THEN** the form showed the exception's values and the series is unchanged.
+
+#### Scenario: Change this and following from an exception
+
+- **GIVEN** an occurrence that already differs from its series
+- **WHEN** the user opens it, changes it and saves "this and following"
+- **THEN** that occurrence shows what was saved and the later occurrences take the changed fields.
+
+#### Scenario: Change the pattern after occurrences were deleted
+
+- **GIVEN** a series whose occurrences from some date on were deleted
+- **WHEN** the user changes its repeat pattern
+- **THEN** no occurrence appears on or after that date.
+
+#### Scenario: Move weekdays of a counted series
+
+- **WHEN** the user moves "this and following" of a weekly series with a number of occurrences to other weekdays
+- **THEN** the total number of occurrences is unchanged.
+
+#### Scenario: Move a lunar series from an occurrence
+
+- **WHEN** the user moves an occurrence of a lunar series by one day and saves "all events"
+- **THEN** the rule's lunar date moves by one day from that occurrence's lunar date.
+
+### Requirement: Actions wait for the occurrence
+**Đợt:** MVP
+
+Editing, deleting, moving or resizing an occurrence MUST NOT act until the occurrence has been read, and MUST NOT fall back to the whole series.
+
+#### Scenario: Delete pressed while the event is loading
+
+- **WHEN** the user presses delete before the occurrence of a repeating event has been read
+- **THEN** nothing is deleted, and the scope is asked once the occurrence has been read.
+

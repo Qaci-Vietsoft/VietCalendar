@@ -35,6 +35,39 @@ On device and linked calendars, undo after an edit or a delete SHALL restore the
 - **WHEN** the user edits "this and following" and chooses undo
 - **THEN** the original series is restored and the split series is removed.
 
+#### Scenario: Undo the first change to a synced event
+
+- **GIVEN** an event pulled from a linked account and never changed on the device
+- **WHEN** the user deletes it and chooses undo
+- **THEN** the event is restored.
+
+### Requirement: Offline changes to a server series
+**Đợt:** MVP
+
+While offline, a change to an F-Eco series SHALL keep each occurrence on its own date, moved only by the difference the user made. A further change that the queue could not apply after an earlier one MUST be refused with a message instead of being queued.
+
+#### Scenario: Retitle all occurrences offline
+
+- **WHEN** the user changes only the title of "all events" while offline
+- **THEN** every occurrence keeps its date and shows the new title.
+
+#### Scenario: Second change after a queued series change
+
+- **GIVEN** a queued "all events" change to a series
+- **WHEN** the user changes the same series again while offline
+- **THEN** nothing is queued and the user is told to reconnect first.
+
+#### Scenario: Change an event that was never opened
+
+- **GIVEN** an event whose definition was never read on this device
+- **WHEN** the user edits it offline and later reconnects
+- **THEN** only the changed fields are applied, to that one occurrence if it repeats.
+
+#### Scenario: Delete an event that was never opened
+
+- **WHEN** the user tries to delete such an event
+- **THEN** nothing is deleted and the user is told to reconnect.
+
 ### Requirement: Device calendar export
 **Đợt:** MVP
 
