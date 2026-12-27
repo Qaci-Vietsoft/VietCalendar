@@ -3,7 +3,7 @@
 
 use crate::data::{
     Calendar, CalendarGroup, CalendarSource, EffectiveRole, MutationOutcome, Occurrence,
-    map_occurrence,
+    event_to_input, map_occurrence,
 };
 use crate::org::{
     AddPersonOutcome, OrgFollowMode, OrgPerson, OrgSearchGroup, OrgSource, SubjectAvailability,
@@ -24,7 +24,7 @@ use vietcal_store::{
     AccountId, AccountView, Availability, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT,
     EventMutation, EventSync, Follow, FollowMode, FollowOverlay, OrgSource as StoreOrgSource,
     PeopleGroup, Person as StorePerson, Provider, Secret, Store, StoreChange, StoreError, Subject,
-    SyncState, UtcRange,
+    SyncState, UndoPoint, UtcRange,
 };
 
 pub use vietcal_store::SyncState as AccountSyncState;
@@ -202,6 +202,10 @@ enum Msg {
     /// The event is no longer in the local store (deleted or moved by a remote sync).
     Gone(String),
     Mutated(Box<MutationOutcome>),
+    /// An event read for the form, as one occurrence shows it.
+    FetchedForForm(Box<ApiEvent>),
+    Restored,
+    Exported(Result<(String, String), String>),
     Failed(String),
     Connected(Result<AccountId, String>),
     Removed(Result<(), String>),
@@ -246,6 +250,7 @@ pub struct DeviceSource {
     last_used: Option<String>,
     remove_result: Option<Result<(), String>>,
     ics_import: Option<Result<ImportResult, String>>,
+    ics_export: Option<Result<(String, String), String>>,
     timetable_import: Option<Result<TimetableImportResult, String>>,
     refreshing: usize,
     sync_task: Option<tokio::task::JoinHandle<()>>,
@@ -302,6 +307,7 @@ impl DeviceSource {
             last_used: None,
             remove_result: None,
             ics_import: None,
+            ics_export: None,
             timetable_import: None,
             refreshing: 0,
             sync_task: None,
@@ -516,6 +522,25 @@ impl DeviceSource {
     }
 }
 
+/// An edit of one occurrence: what was changed on top of what the occurrence holds now.
+async fn this_occurrence(
+    store: &Store,
+    calendar: CalendarId,
+    id: &str,
+    key: &str,
+    previous: &ApiEvent,
+    input: &EventInput,
+) -> Result<EventInput, StoreError> {
+    let now = store.event_for_form(calendar, id, Some(key)).await?;
+    Ok(serde_json::from_value(
+        vietcal_core::edit::occurrence_edit(
+            &serde_json::to_value(event_to_input(&now))?,
+            &serde_json::to_value(event_to_input(previous))?,
+            &serde_json::to_value(input)?,
+        ),
+    )?)
+}
+
 async fn load_accounts(
     store: &Store,
 ) -> Result<Vec<(AccountView, Vec<vietcal_store::CalendarView>)>, StoreError> {
@@ -632,6 +657,13 @@ impl CalendarSource for DeviceSource {
                     self.loaded_range = None;
                     self.requested_range = None;
                 }
+                Msg::FetchedForForm(event) => self.fetched.push_back(*event),
+                Msg::Restored => {
+                    self.error = None;
+                    self.loaded_range = None;
+                    self.requested_range = None;
+                }
+                Msg::Exported(res) => self.ics_export = Some(res),
                 Msg::Gone(id) => {
                     self.event_calendar.remove(&id);
                     self.events_cache.remove(&id);
@@ -869,18 +901,27 @@ impl CalendarSource for DeviceSource {
         self.events_cache.get(event_id).cloned()
     }
 
-    fn fetch_event(&mut self, event_id: &str, _instance_key: Option<&str>, _ctx: &egui::Context) {
+    fn fetch_event(&mut self, event_id: &str, instance_key: Option<&str>, _ctx: &egui::Context) {
         let Some(calendar) = self.event_calendar.get(event_id).copied() else {
             return;
         };
         let store = self.store.clone();
         let id = event_id.to_string();
+        let key = instance_key.map(str::to_string);
         self.spawn(async move {
             // `event` reads the current snapshot. Events pulled from Google/Microsoft have no
             // local revision rows, so `history` is empty for them.
-            match store.event(calendar, &id).await {
-                Ok((event, _, _)) => Msg::Fetched(Box::new(event)),
-                Err(_) => Msg::Gone(id),
+            let series = match store.event(calendar, &id).await {
+                Ok((event, _, _)) => event,
+                Err(_) => return Msg::Gone(id),
+            };
+            if series.repeat.is_none() {
+                return Msg::Fetched(Box::new(series));
+            }
+            // The occurrence's own date and fields; the series stays in the cache.
+            match store.event_for_form(calendar, &id, key.as_deref()).await {
+                Ok(event) => Msg::FetchedForForm(Box::new(event)),
+                Err(_) => Msg::Fetched(Box::new(series)),
             }
         });
     }
@@ -909,7 +950,7 @@ impl CalendarSource for DeviceSource {
         scope: Scope,
         instance_key: Option<&str>,
         input: EventInput,
-        _previous: Option<ApiEvent>,
+        previous: Option<ApiEvent>,
         _ctx: &egui::Context,
     ) {
         let Some(calendar) = self
@@ -928,8 +969,18 @@ impl CalendarSource for DeviceSource {
                 Ok(current) => current,
                 Err(err) => return Msg::Failed(store_error_text(err)),
             };
+            // Apply only what this edit changed, so a drag keeps an exception's own fields.
+            let input = match (scope, instance_key.as_deref(), previous) {
+                (Scope::This, Some(key), Some(previous)) if latest.event.repeat.is_some() => {
+                    match this_occurrence(&store, calendar, &id, key, &previous, &input).await {
+                        Ok(merged) => merged,
+                        Err(err) => return Msg::Failed(store_error_text(err)),
+                    }
+                }
+                _ => input,
+            };
             match store
-                .mutate(
+                .mutate_undoable(
                     calendar,
                     EventMutation::Update {
                         event_id: id,
@@ -941,10 +992,12 @@ impl CalendarSource for DeviceSource {
                 )
                 .await
             {
-                Ok(rev) => Msg::Mutated(Box::new(MutationOutcome::Updated {
+                Ok((rev, restore)) => Msg::Mutated(Box::new(MutationOutcome::Updated {
                     scope,
+                    instance_key: None,
                     previous: Some(Box::new(latest.event)),
                     current: Box::new(rev.event),
+                    restore,
                 })),
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
@@ -971,7 +1024,7 @@ impl CalendarSource for DeviceSource {
                 Err(err) => return Msg::Failed(store_error_text(err)),
             };
             match store
-                .mutate(
+                .mutate_undoable(
                     calendar,
                     EventMutation::Delete {
                         event_id: id.clone(),
@@ -982,11 +1035,23 @@ impl CalendarSource for DeviceSource {
                 )
                 .await
             {
-                Ok(_) => Msg::Mutated(Box::new(MutationOutcome::Deleted {
+                Ok((_, restore)) => Msg::Mutated(Box::new(MutationOutcome::Deleted {
                     scope,
                     event_id: id,
                     previous: Some(Box::new(latest.event)),
+                    restore,
                 })),
+                Err(err) => Msg::Failed(store_error_text(err)),
+            }
+        });
+    }
+
+    fn undo_restore(&mut self, point: &UndoPoint) {
+        let store = self.store.clone();
+        let point = point.clone();
+        self.spawn(async move {
+            match store.undo(&point).await {
+                Ok(()) => Msg::Restored,
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
         });
@@ -1002,6 +1067,28 @@ impl CalendarSource for DeviceSource {
 
     fn events_cache(&self) -> &HashMap<String, ApiEvent> {
         &self.events_cache
+    }
+
+    fn export_ics(&mut self, calendar_id: &str, _ctx: &egui::Context) {
+        let Some(calendar) = parse_calendar(calendar_id) else {
+            self.ics_export = Some(Err("Chọn một lịch để xuất.".to_string()));
+            return;
+        };
+        let store = self.store.clone();
+        let id = calendar_id.to_string();
+        self.spawn(async move {
+            Msg::Exported(
+                store
+                    .export_ics(calendar)
+                    .await
+                    .map(|ics| (id, ics))
+                    .map_err(store_error_text),
+            )
+        });
+    }
+
+    fn take_ics_export(&mut self) -> Option<Result<(String, String), String>> {
+        self.ics_export.take()
     }
 
     fn import_ics(&mut self, calendar_id: &str, source: String, _ctx: &egui::Context) {

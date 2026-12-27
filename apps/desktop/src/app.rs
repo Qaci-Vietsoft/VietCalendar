@@ -32,7 +32,9 @@ use crate::widgets::d3::{
     show_conflict_dialog, show_contacts_dialog, show_history_dialog, show_ics_dialog,
     show_subscription_dialog, show_timetable_dialog,
 };
-use crate::widgets::editor::{EventEditorAction, EventEditorState, show_event_editor};
+use crate::widgets::editor::{
+    EventEditorAction, EventEditorState, computer_zone, show_event_editor,
+};
 use crate::widgets::help::{
     ManualState, TourAnchors, TourState, load_tour_seen, save_tour_seen, show_manual_window,
     show_shortcuts_dialog, show_tour_overlay,
@@ -51,6 +53,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use tokio::runtime::Runtime;
 use vietcal_client::{Event as ApiEvent, EventInput, Scope, Timed as ApiTimed, When as ApiWhen};
+use vietcal_store::UndoPoint;
 
 #[cfg(test)]
 mod tests;
@@ -80,6 +83,7 @@ enum UndoEntry {
     Deleted {
         previous: ApiEvent,
     },
+    Restore(UndoPoint),
 }
 
 #[derive(Debug, Clone)]
@@ -714,7 +718,11 @@ impl VietCalendarApp {
 
     fn open_event_popover(&mut self, occ: Occurrence, anchor_rect: Rect, ctx: &egui::Context) {
         self.quick_create = None;
-        let cached = self.source.get_cached_event(&occ.event_id);
+        // A cached series carries its first date, not this occurrence's: always read again.
+        let cached = self
+            .source
+            .get_cached_event(&occ.event_id)
+            .filter(|event| event.repeat.is_none());
         if cached.is_none() {
             self.source
                 .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
@@ -726,7 +734,8 @@ impl VietCalendarApp {
         let Some(entry) = self.undo_stack.pop() else {
             return;
         };
-        self.suppress_next_undo_push = true;
+        // A restored revision reports no outcome, so there is nothing to suppress.
+        self.suppress_next_undo_push = !matches!(entry, UndoEntry::Restore(_));
         self.undo_snackbar = None;
         match entry {
             UndoEntry::Created { event_id } => {
@@ -748,6 +757,7 @@ impl VietCalendarApp {
                     ctx,
                 );
             }
+            UndoEntry::Restore(point) => self.source.undo_restore(&point),
             UndoEntry::Deleted { previous } => {
                 self.source.create_event(event_to_input(&previous), ctx);
             }
@@ -765,6 +775,10 @@ impl VietCalendarApp {
             if let Some(ed) = &mut self.event_editor
                 && ed.editing_event_id.as_deref() == Some(ev.id.as_str())
             {
+                if ed.from_fallback {
+                    *ed = EventEditorState::from_event(&ev, ed.instance_key.clone());
+                    continue;
+                }
                 ed.had_repeat_originally = ev.repeat.is_some();
                 ed.original_event = Some(ev);
             }
@@ -781,15 +795,31 @@ impl VietCalendarApp {
                     self.undo_snackbar = Some("Đã tạo sự kiện".to_string());
                 }
                 MutationOutcome::Updated {
+                    restore: Some(point),
+                    ..
+                } => {
+                    self.undo_stack.push(UndoEntry::Restore(point));
+                    self.undo_snackbar = Some("Đã cập nhật sự kiện".to_string());
+                }
+                MutationOutcome::Deleted {
+                    restore: Some(point),
+                    ..
+                } => {
+                    self.undo_stack.push(UndoEntry::Restore(point));
+                    self.undo_snackbar = Some("Đã xóa sự kiện".to_string());
+                }
+                MutationOutcome::Updated {
                     scope,
+                    instance_key,
                     previous,
                     current,
+                    ..
                 } => {
                     if let Some(prev) = previous {
                         self.undo_stack.push(UndoEntry::Updated {
                             event_id: current.id,
                             scope,
-                            instance_key: None,
+                            instance_key,
                             previous: *prev,
                         });
                         self.undo_snackbar = Some("Đã cập nhật sự kiện".to_string());
@@ -2297,7 +2327,8 @@ impl eframe::App for VietCalendarApp {
                     self.quick_create = Some(qc);
                 }
                 QuickCreateAction::Save => {
-                    let input = qc.to_event_input("Asia/Ho_Chi_Minh");
+                    let day = qc.day.format("%Y-%m-%d").to_string();
+                    let input = qc.to_event_input(&computer_zone(&day));
                     self.source.set_last_used_calendar(&input.calendar_id);
                     self.source.create_event(input, &ctx);
                 }
@@ -2365,13 +2396,13 @@ impl eframe::App for VietCalendarApp {
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::Edit => {
+                    let from_fallback = pop.full_event.is_none();
                     let ev = pop
                         .full_event
                         .unwrap_or_else(|| occurrence_to_fallback_event(&pop.occ));
-                    self.event_editor = Some(EventEditorState::from_event(
-                        &ev,
-                        Some(pop.occ.instance_key),
-                    ));
+                    let mut editor = EventEditorState::from_event(&ev, Some(pop.occ.instance_key));
+                    editor.from_fallback = from_fallback;
+                    self.event_editor = Some(editor);
                 }
                 EventPopoverAction::Delete => {
                     let ev = pop
@@ -2453,8 +2484,8 @@ impl eframe::App for VietCalendarApp {
                     self.source.set_last_used_calendar(&input.calendar_id);
                     if let Some(event_id) = ed.editing_event_id.clone() {
                         if ed.had_repeat_originally {
-                            let date = NaiveDate::parse_from_str(ed.start_date.trim(), "%d/%m/%Y")
-                                .unwrap_or(self.anchor_date);
+                            // The dialog names the occurrence that was opened, not an edited date.
+                            let date = ed.opened_date.unwrap_or(self.anchor_date);
                             self.scope_dialog = Some(PendingScopeAction {
                                 dialog: ScopeDialogState {
                                     action: ScopeActionKind::Edit,
@@ -2485,8 +2516,8 @@ impl eframe::App for VietCalendarApp {
                 EventEditorAction::Delete => {
                     if let Some(event_id) = ed.editing_event_id.clone() {
                         if ed.had_repeat_originally {
-                            let date = NaiveDate::parse_from_str(ed.start_date.trim(), "%d/%m/%Y")
-                                .unwrap_or(self.anchor_date);
+                            // The dialog names the occurrence that was opened, not an edited date.
+                            let date = ed.opened_date.unwrap_or(self.anchor_date);
                             self.scope_dialog = Some(PendingScopeAction {
                                 dialog: ScopeDialogState {
                                     action: ScopeActionKind::Delete,

@@ -254,6 +254,10 @@ impl CalendarSource for Workspace {
         }
     }
 
+    fn undo_restore(&mut self, point: &vietcal_store::UndoPoint) {
+        self.device.undo_restore(point);
+    }
+
     fn take_mutation(&mut self) -> Option<MutationOutcome> {
         self.device
             .take_mutation()

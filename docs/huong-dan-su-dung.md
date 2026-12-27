@@ -56,6 +56,8 @@ Mục đích: thêm sự kiện mới, sửa, dời hoặc xóa sự kiện có 
 4. Cần thêm chi tiết thì bấm **Thêm địa điểm**, **Thêm mô tả**, **Đổi múi giờ** hoặc **Loại và trạng thái**.
 5. Bấm **Lưu**.
 
+Ngày và giờ trong biểu mẫu tính theo múi giờ đã chọn. Lịch hiển thị sự kiện theo giờ của máy: 10:00 ở Tokyo hiện thành 08:00 ở Việt Nam.
+
 **Sửa, dời và xóa**
 
 1. Bấm sự kiện để xem **Chi tiết sự kiện**, rồi bấm **Sửa**.
@@ -72,6 +74,8 @@ Mục đích: thêm sự kiện mới, sửa, dời hoặc xóa sự kiện có 
 | **Chỉ sự kiện này**                | Chỉ lần bạn chọn.                            |
 | **Sự kiện này và các sự kiện sau** | Từ ngày đó trở đi; các lần trước giữ nguyên. |
 | **Tất cả sự kiện trong chuỗi**     | Toàn bộ chuỗi, kể cả các lần đã qua.         |
+
+Biểu mẫu hiện ngày giờ của đúng lần bạn bấm. Với hai phạm vi sau, chỉ phần bạn sửa được áp dụng; nếu bạn đổi ngày hoặc giờ, chuỗi dời đúng bằng khoảng đó.
 
 Bấm **Xác nhận** để áp dụng.
 

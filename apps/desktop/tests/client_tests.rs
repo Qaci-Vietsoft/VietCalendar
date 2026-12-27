@@ -514,6 +514,9 @@ fn offline_queue_replay_and_409_conflict_resolution() {
     // Go offline and edit "Họp D4" -> queued in SQLite
     harness.state_mut().set_offline_simulated(true);
     harness.run();
+    // The live app scrolls the grid to the real time of day, which may leave the event out of view.
+    harness.get_by_label("Họp D4").scroll_to_me();
+    harness.run();
     harness.get_by_label("Họp D4").click();
     harness.run();
     harness.get_by_label("Sửa").click();

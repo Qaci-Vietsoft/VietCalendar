@@ -73,7 +73,7 @@ impl RepeatPreset {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RepeatForm {
     pub preset: RepeatPreset,
     pub interval: u32,
@@ -221,6 +221,14 @@ impl RepeatForm {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Opened {
+    time: [String; 4],
+    all_day: bool,
+    timezone: String,
+    repeat: RepeatForm,
+}
+
 #[derive(Debug, Clone)]
 pub struct EventEditorState {
     pub phrase_preview: bool,
@@ -229,6 +237,12 @@ pub struct EventEditorState {
     pub instance_key: Option<String>,
     pub had_repeat_originally: bool,
     pub original_event: Option<ApiEvent>,
+    /// Filled from the grid occurrence because the event had not been read yet.
+    pub from_fallback: bool,
+    /// Start date of the event or occurrence that was opened.
+    pub opened_date: Option<NaiveDate>,
+    /// The form's values when opened: an untouched time or rule is saved as it was.
+    opened: Option<Opened>,
 
     pub title: String,
     pub all_day: bool,
@@ -264,6 +278,29 @@ pub struct EventEditorState {
 
 impl EventEditorState {
     pub fn from_quick_create(qc: &QuickCreateState) -> Self {
+        let mut editor = Self::in_grid_time(qc);
+        editor.timezone = computer_zone(editor.start_date.as_str());
+        editor.grid_time_to_zone();
+        editor
+    }
+
+    /// Re-express date and time typed or picked on the grid in the selected zone.
+    fn grid_time_to_zone(&mut self) {
+        if self.all_day {
+            return;
+        }
+        let Some((start, end)) = form_bounds(self) else {
+            return;
+        };
+        let shift = |wall: NaiveDateTime| parse_zoned(&format_local_rfc3339(wall), &self.timezone);
+        let (start, end) = (shift(start), shift(end));
+        self.start_date = start.format("%d/%m/%Y").to_string();
+        self.start_time = start.format("%H:%M").to_string();
+        self.end_date = end.format("%d/%m/%Y").to_string();
+        self.end_time = end.format("%H:%M").to_string();
+    }
+
+    fn in_grid_time(qc: &QuickCreateState) -> Self {
         let start_date_val = qc.day;
         let end_date_val = if qc.end_min >= 24 * 60 {
             qc.day + Duration::days(1)
@@ -278,6 +315,9 @@ impl EventEditorState {
             instance_key: None,
             had_repeat_originally: false,
             original_event: None,
+            from_fallback: false,
+            opened_date: None,
+            opened: None,
             title: qc.title.clone(),
             all_day: qc.all_day,
             start_date: start_date_val.format("%d/%m/%Y").to_string(),
@@ -341,7 +381,7 @@ impl EventEditorState {
     pub fn from_phrase(qc: &QuickCreateState, draft: vietcal_core::quick_create::Draft) -> Self {
         use vietcal_core::quick_create::DraftRepeat;
 
-        let mut editor = Self::from_quick_create(qc);
+        let mut editor = Self::in_grid_time(qc);
         editor.phrase_preview = true;
         editor.title = draft.title;
         editor.location = draft.location.unwrap_or_default();
@@ -374,6 +414,13 @@ impl EventEditorState {
             }
             None => {}
         }
+        // Lunar rules are only kept in Vietnam time.
+        editor.timezone = if editor.repeat.preset == RepeatPreset::LunarYearly {
+            "Asia/Ho_Chi_Minh".to_string()
+        } else {
+            computer_zone(editor.start_date.as_str())
+        };
+        editor.grid_time_to_zone();
         editor
     }
 
@@ -395,8 +442,8 @@ impl EventEditorState {
                 )
             }
             ApiWhen::Timed(t) => {
-                let s_dt = parse_rfc3339_or_naive(&t.start);
-                let e_dt = parse_rfc3339_or_naive(&t.end);
+                let s_dt = parse_zoned(&t.start, &t.timezone);
+                let e_dt = parse_zoned(&t.end, &t.timezone);
                 (
                     false,
                     s_dt.date(),
@@ -407,13 +454,16 @@ impl EventEditorState {
                 )
             }
         };
-        Self {
+        let mut editor = Self {
             phrase_preview: false,
             meeting_with_name: None,
             editing_event_id: Some(ev.id.clone()),
             instance_key,
             had_repeat_originally: ev.repeat.is_some(),
             original_event: Some(ev.clone()),
+            from_fallback: false,
+            opened_date: Some(s_date),
+            opened: None,
             title: ev.title.clone(),
             all_day,
             start_date: s_date.format("%d/%m/%Y").to_string(),
@@ -444,6 +494,22 @@ impl EventEditorState {
             repeat: RepeatForm::from_repeat(ev.repeat.as_ref(), s_date),
             error: None,
             focus_requested: false,
+        };
+        editor.opened = Some(editor.snapshot());
+        editor
+    }
+
+    fn snapshot(&self) -> Opened {
+        Opened {
+            time: [
+                self.start_date.clone(),
+                self.start_time.clone(),
+                self.end_date.clone(),
+                self.end_time.clone(),
+            ],
+            all_day: self.all_day,
+            timezone: self.timezone.clone(),
+            repeat: self.repeat.clone(),
         }
     }
 
@@ -458,7 +524,28 @@ impl EventEditorState {
         let e_date = parse_date_flexible(self.end_date.trim())
             .ok_or_else(|| "Ngày kết thúc không hợp lệ (dùng dd/mm/yyyy).".to_string())?;
 
-        let when = if self.all_day {
+        if [s_date, e_date]
+            .iter()
+            .any(|date| !(1900..=2099).contains(&date.year()))
+        {
+            return Err("Năm phải từ 1900 đến 2099, ví dụ 22/12/2026.".to_string());
+        }
+
+        let now = self.snapshot();
+        let kept = self
+            .original_event
+            .as_ref()
+            .zip(self.opened.as_ref())
+            .filter(|(_, opened)| {
+                opened.time == now.time
+                    && opened.all_day == now.all_day
+                    && opened.timezone == now.timezone
+            })
+            .map(|(event, _)| event.when.clone());
+
+        let when = if let Some(when) = kept {
+            when
+        } else if self.all_day {
             if e_date < s_date {
                 return Err("Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.".to_string());
             }
@@ -477,14 +564,40 @@ impl EventEditorState {
             if e_dt <= s_dt {
                 return Err("Thời gian kết thúc phải sau thời gian bắt đầu.".to_string());
             }
+            let (start, end) = (
+                format_zoned(s_dt, &self.timezone),
+                format_zoned(e_dt, &self.timezone),
+            );
+            // A clock change can put two different wall times on the same instant.
+            if DateTime::parse_from_rfc3339(&end).ok() <= DateTime::parse_from_rfc3339(&start).ok()
+            {
+                return Err("Thời gian kết thúc phải sau thời gian bắt đầu.".to_string());
+            }
             ApiWhen::Timed(ApiTimed {
-                start: format_local_rfc3339(s_dt),
-                end: format_local_rfc3339(e_dt),
+                start,
+                end,
                 timezone: self.timezone.clone(),
             })
         };
 
-        let repeat = self.repeat.to_repeat(self.all_day)?;
+        // The form cannot show every part of a rule, so only rewrite one that was changed.
+        let untouched = self
+            .original_event
+            .as_ref()
+            .zip(self.opened.as_ref())
+            .filter(|(_, opened)| opened.repeat == now.repeat && opened.all_day == now.all_day);
+        let repeat = match untouched {
+            Some((event, _)) => event.repeat.clone(),
+            None => self.repeat.to_repeat(self.all_day)?,
+        };
+        if matches!(repeat, Some(Repeat::LunarRule(_)))
+            && !self.all_day
+            && self.timezone != "Asia/Ho_Chi_Minh"
+        {
+            return Err(
+                "Sự kiện lặp theo âm lịch có giờ phải dùng múi giờ Asia/Ho_Chi_Minh.".to_string(),
+            );
+        }
         let location = non_empty(&self.location);
         let description = non_empty(&self.description);
         let meeting_url =
@@ -550,14 +663,9 @@ pub fn show_event_editor(
             ScrollArea::vertical()
                 .id_salt("event_editor_scroll")
                 .auto_shrink([false, false])
-                .max_height(610.0)
+                .max_height(if state.error.is_some() { 550.0 } else { 610.0 })
                 .show(ui, |ui| {
                     ui.set_width(536.0);
-
-                    if let Some(err) = &state.error {
-                        vs_message(ui, tokens, VsTone::Error, err, |_| {});
-                        ui.add_space(10.0);
-                    }
 
                     // Title
                     let title_resp = ui.add(
@@ -977,6 +1085,12 @@ pub fn show_event_editor(
                     );
                 });
 
+            // Outside the scroll area, so it is seen wherever the form is scrolled.
+            if let Some(err) = &state.error {
+                ui.add_space(10.0);
+                vs_message(ui, tokens, VsTone::Error, err, |_| {});
+            }
+
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 if state.editing_event_id.is_some()
@@ -1060,6 +1174,48 @@ fn parse_rfc3339_or_naive(raw: &str) -> NaiveDateTime {
     }
     NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S")
         .unwrap_or_else(|_| Local::now().naive_local())
+}
+
+/// The zone new events start in: Vietnam's when the computer keeps Vietnam's time (or its
+/// zone is unknown), else the computer's own zone, so typed times stay as typed.
+pub fn computer_zone(date: &str) -> String {
+    const VIETNAM: &str = "Asia/Ho_Chi_Minh";
+    let wall = parse_date_flexible(date)
+        .unwrap_or_else(|| Local::now().date_naive())
+        .and_time(NaiveTime::MIN);
+    let vietnam = format_zoned(wall, VIETNAM);
+    if DateTime::parse_from_rfc3339(&vietnam).ok()
+        == DateTime::parse_from_rfc3339(&format_local_rfc3339(wall)).ok()
+    {
+        return VIETNAM.to_string();
+    }
+    std::env::var("TZ")
+        .ok()
+        .or_else(|| iana_time_zone::get_timezone().ok())
+        .filter(|zone| vietcal_core::time::zone(zone).is_ok())
+        .unwrap_or_else(|| VIETNAM.to_string())
+}
+
+/// The civil time of an instant in the event's zone.
+fn parse_zoned(raw: &str, zone: &str) -> NaiveDateTime {
+    match (
+        DateTime::parse_from_rfc3339(raw),
+        vietcal_core::time::zone(zone),
+    ) {
+        (Ok(instant), Ok(zone)) => vietcal_core::time::local(instant.timestamp_millis(), zone),
+        _ => parse_rfc3339_or_naive(raw),
+    }
+}
+
+/// The instant of a civil time in the event's zone, resolved as recurrence expansion does.
+fn format_zoned(wall: NaiveDateTime, zone: &str) -> String {
+    vietcal_core::time::zone(zone)
+        .ok()
+        .and_then(|zone| {
+            DateTime::from_timestamp_millis(vietcal_core::time::wall(wall, zone))
+                .map(|utc| utc.with_timezone(&zone).to_rfc3339())
+        })
+        .unwrap_or_else(|| format_local_rfc3339(wall))
 }
 
 fn non_empty(s: &str) -> Option<String> {
@@ -1601,6 +1757,8 @@ fn show_slot_suggestions(
                     .stroke(Stroke::new(1.0, tokens.line))
                     .corner_radius(CornerRadius::same(12));
                 if ui.add(btn).clicked() {
+                    let s_dt = parse_zoned(&slot.start, &state.timezone);
+                    let e_dt = parse_zoned(&slot.end, &state.timezone);
                     state.all_day = false;
                     state.start_date = s_dt.date().format("%d/%m/%Y").to_string();
                     state.start_time = s_dt.format("%H:%M").to_string();
@@ -1731,8 +1889,14 @@ fn show_room_picker(
         || !state.resource_ids.is_empty()
         || state.meeting_with_name.is_some();
     let check_key = format!(
-        "{}|{}|{}|{}|{}|{}",
-        state.all_day, state.start_date, state.start_time, state.end_date, state.end_time, wanted
+        "{}|{}|{}|{}|{}|{}|{}",
+        state.all_day,
+        state.start_date,
+        state.start_time,
+        state.end_date,
+        state.end_time,
+        state.timezone,
+        wanted
     );
     if wanted
         && state.room_check_key != check_key
@@ -1961,7 +2125,17 @@ fn show_room_picker(
     }
 }
 
+/// The form's span in the computer's time, for comparison with busy intervals.
 fn editor_time_bounds(state: &EventEditorState) -> Option<(NaiveDateTime, NaiveDateTime)> {
+    let (start, end) = form_bounds(state)?;
+    if state.all_day {
+        return Some((start, end));
+    }
+    let local = |wall| parse_rfc3339_or_naive(&format_zoned(wall, &state.timezone));
+    Some((local(start), local(end)))
+}
+
+fn form_bounds(state: &EventEditorState) -> Option<(NaiveDateTime, NaiveDateTime)> {
     let sd = parse_date_flexible(state.start_date.trim())?;
     let ed = parse_date_flexible(state.end_date.trim())?;
     if state.all_day {
