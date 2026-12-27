@@ -56,6 +56,8 @@ Mục đích: thêm sự kiện mới, sửa, dời hoặc xóa sự kiện có 
 4. Cần thêm chi tiết thì bấm **Thêm địa điểm**, **Thêm mô tả**, **Đổi múi giờ** hoặc **Loại và trạng thái**.
 5. Bấm **Lưu**.
 
+Ngày và giờ trong biểu mẫu tính theo múi giờ đã chọn. Lịch hiển thị sự kiện theo giờ của máy: 10:00 ở Tokyo hiện thành 08:00 ở Việt Nam.
+
 **Sửa, dời và xóa**
 
 1. Bấm sự kiện để xem **Chi tiết sự kiện**, rồi bấm **Sửa**.
@@ -72,6 +74,8 @@ Mục đích: thêm sự kiện mới, sửa, dời hoặc xóa sự kiện có 
 | **Chỉ sự kiện này**                | Chỉ lần bạn chọn.                            |
 | **Sự kiện này và các sự kiện sau** | Từ ngày đó trở đi; các lần trước giữ nguyên. |
 | **Tất cả sự kiện trong chuỗi**     | Toàn bộ chuỗi, kể cả các lần đã qua.         |
+
+Biểu mẫu hiện ngày giờ của đúng lần bạn bấm. Với hai phạm vi sau, chỉ phần bạn sửa được áp dụng; nếu bạn đổi ngày hoặc giờ, chuỗi dời đúng bằng khoảng đó.
 
 Bấm **Xác nhận** để áp dụng.
 
@@ -283,7 +287,7 @@ Có người chưa chia sẻ lịch bận, hoặc khách ngoài tổ chức. Ứ
 
 ### Ứng dụng báo “Không kết nối được máy chủ”?
 
-Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và sửa sự kiện được lưu cục bộ. Ứng dụng gửi các thay đổi đang chờ khi kết nối trở lại.
+Khi ngoại tuyến, bạn có thể xem các khoảng lịch đã tải và sửa sự kiện được lưu cục bộ. Ứng dụng gửi các thay đổi đang chờ khi kết nối trở lại. Sau khi đổi cả chuỗi sự kiện lặp trên lịch F-Eco lúc ngoại tuyến, hãy kết nối mạng trước khi sửa tiếp chuỗi đó. Sự kiện chưa từng mở trên máy này chỉ xóa được khi có mạng.
 
 ### Tôi cài VietCalendar lên máy được không?
 

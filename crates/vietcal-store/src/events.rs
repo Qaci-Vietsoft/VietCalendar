@@ -2,7 +2,7 @@ use super::*;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use vietcal_core::{ics, time, timetable};
+use vietcal_core::{edit, ics, time, timetable};
 
 pub use vietcal_core::lunar::almanac;
 
@@ -29,6 +29,17 @@ pub struct Revision {
     pub event: Event,
     pub deleted: bool,
     pub saved_at: String,
+}
+
+/// Enough to take back one saved edit or delete.
+#[derive(Clone, Debug)]
+pub struct UndoPoint {
+    pub calendar: CalendarId,
+    pub event_id: String,
+    before: i64,
+    after: i64,
+    /// The series split off by "this and following".
+    split: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -85,23 +96,145 @@ impl Snapshot {
         Ok(serde_json::from_value(value)?)
     }
 
+    fn export(&self, id: &str) -> Result<ics::ExportEvent, StoreError> {
+        Ok(ics::ExportEvent {
+            uid: self.remote_uid.clone().unwrap_or_else(|| id.to_owned()),
+            sequence: 0,
+            body: serde_json::to_value(&self.body)?,
+            stop: self.stop.clone(),
+            exceptions: self
+                .exceptions
+                .iter()
+                .map(|(key, body)| serde_json::json!({"instance_key": key, "replacement": body}))
+                .collect(),
+        })
+    }
+
     pub(super) fn to_ics(&self, id: &str) -> Result<String, StoreError> {
         Ok(ics::serialize(
-            &[ics::ExportEvent {
-                uid: self.remote_uid.clone().unwrap_or_else(|| id.to_owned()),
-                sequence: 0,
-                body: serde_json::to_value(&self.body)?,
-                stop: self.stop.clone(),
-                exceptions: self
-                    .exceptions
-                    .iter()
-                    .map(
-                        |(key, body)| serde_json::json!({"instance_key": key, "replacement": body}),
-                    )
-                    .collect(),
-            }],
+            &[self.export(id)?],
             Utc::now().timestamp_millis(),
         )?)
+    }
+
+    /// The generated occurrences at these positions, as (key, when).
+    fn slots(
+        &self,
+        ordinals: &std::collections::BTreeSet<usize>,
+    ) -> Result<BTreeMap<usize, (String, Value)>, StoreError> {
+        let mut out = BTreeMap::new();
+        let Some(&last) = ordinals.last() else {
+            return Ok(out);
+        };
+        let mut failed = None;
+        time::instances(
+            &serde_json::to_value(&self.body)?,
+            time::FAR_END,
+            |when, ordinal| {
+                if ordinals.contains(&ordinal) {
+                    match time::key(&when) {
+                        Ok(key) => {
+                            out.insert(ordinal, (key, when));
+                        }
+                        Err(error) => failed = Some(error),
+                    }
+                }
+                ordinal < last
+            },
+        )?;
+        match failed {
+            Some(error) => Err(error.into()),
+            None => Ok(out),
+        }
+    }
+
+    /// The body "all" or "following" saves, given what was changed on the occurrence at `key`.
+    fn series_input(
+        &self,
+        key: &str,
+        following: bool,
+        input: &EventInput,
+    ) -> Result<EventInput, StoreError> {
+        let series = serde_json::to_value(&self.body)?;
+        let mut shown = match self.exceptions.get(key) {
+            Some(Some(body)) => serde_json::to_value(body)?,
+            _ => {
+                let mut shown = series.clone();
+                shown["when"] = edit::slot_when(&series["when"], key)?;
+                shown
+            }
+        };
+        shown["repeat"] = series["repeat"].clone();
+        Ok(serde_json::from_value(edit::series_edit(
+            &series,
+            &shown,
+            &serde_json::to_value(input)?,
+            key,
+            following,
+        )?)?)
+    }
+
+    /// Keep a series ended where "this and following" ended it, after its pattern changed.
+    fn keep_end(&mut self, stop: Option<String>) -> Result<(), StoreError> {
+        if self.body.repeat.is_some()
+            && let Some(stop) = stop
+            && let Some((first, _)) = self.slots(&[0].into())?.remove(&0)
+            && first < stop
+        {
+            self.stop = Some(stop);
+        }
+        Ok(())
+    }
+
+    /// Make the first occurrence show `shown`, as an exception if the series differs.
+    fn show_first(&mut self, shown: EventInput) -> Result<(), StoreError> {
+        if self.body.repeat.is_none() {
+            self.body = shown;
+            return Ok(());
+        }
+        let Some((key, when)) = self.slots(&[0].into())?.remove(&0) else {
+            return Ok(());
+        };
+        let mut generated = self.body.clone();
+        generated.repeat = None;
+        generated.when = serde_json::from_value(when)?;
+        let bounds = |input: &EventInput| -> Result<_, StoreError> {
+            Ok(time::bounds(&serde_json::to_value(&input.when)?)?)
+        };
+        let same_time = bounds(&generated)? == bounds(&shown)?;
+        generated.when = shown.when.clone();
+        if !same_time || generated != shown {
+            self.exceptions.insert(key, Some(shown));
+        }
+        Ok(())
+    }
+
+    fn carry(
+        &mut self,
+        old: &Snapshot,
+        first: usize,
+        exceptions: BTreeMap<String, Option<EventInput>>,
+    ) -> Result<(), StoreError> {
+        let mut positions = BTreeMap::new();
+        for (key, body) in exceptions {
+            positions.insert(old.instance_ordinal(&key)? - first, (key, body));
+        }
+        let mut slots = self.slots(&positions.keys().copied().collect())?;
+        let series_when = serde_json::to_value(&old.body.when)?;
+        for (position, (key, mut body)) in positions {
+            let Some((new_key, when)) = slots.remove(&position) else {
+                continue;
+            };
+            // An exception that never left its slot moves with the series.
+            if let Some(body) = &mut body
+                && time::bounds(&serde_json::to_value(&body.when)?)?
+                    == time::bounds(&edit::slot_when(&series_when, &key)?)?
+            {
+                body.when = serde_json::from_value(when)?;
+            }
+            self.exceptions.insert(new_key, body);
+        }
+        Ok(())
     }
 
     pub(super) fn occurrence(&self, id: &str, key: String, body: &EventInput) -> Occurrence {
@@ -382,6 +515,93 @@ impl Store {
         Ok(event)
     }
 
+    /// The definition of a series and the same event as its occurrence at `key` shows it,
+    /// both carrying the series repeat rule.
+    pub async fn event_for_form(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        key: Option<&str>,
+    ) -> Result<Event, StoreError> {
+        let (series, _, _) = self.event(calendar, id).await?;
+        match key {
+            Some(key) if series.repeat.is_some() => {
+                let mut shown = self.event_at(calendar, id, Some(key)).await?;
+                shown.repeat = series.repeat;
+                Ok(shown)
+            }
+            _ => Ok(series),
+        }
+    }
+
+    /// An `.ics` document of every event in the calendar.
+    pub async fn export_ics(&self, calendar: CalendarId) -> Result<String, StoreError> {
+        let rows = {
+            let db = self.db()?;
+            let mut stmt = db.prepare(
+                "SELECT id,snapshot FROM event WHERE calendar=?1 AND deleted=0 ORDER BY id",
+            )?;
+            stmt.query_map([calendar.to_string()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let events = rows
+            .into_iter()
+            .map(|(id, value)| serde_json::from_str::<Snapshot>(&value)?.export(&id))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        Ok(ics::serialize(&events, Utc::now().timestamp_millis())?)
+    }
+
+    /// Put an event back as it was before an edit or delete, unless it changed since.
+    pub async fn undo(&self, point: &UndoPoint) -> Result<(), StoreError> {
+        let UndoPoint {
+            calendar,
+            event_id,
+            before,
+            after,
+            split,
+        } = point;
+        {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            ensure_writable(&tx, *calendar)?;
+            ensure_revision(&tx, *calendar, event_id, *after)?;
+            let snapshot: String = tx
+                .query_row(
+                    "SELECT snapshot FROM revision WHERE calendar=?1 AND event=?2 AND number=?3",
+                    params![calendar.to_string(), event_id, before],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or(StoreError::InvalidSource)?;
+            save_revision(
+                &tx,
+                *calendar,
+                event_id,
+                &serde_json::from_str(&snapshot)?,
+                false,
+            )?;
+            if let Some(split) = split {
+                let snapshot: String = tx.query_row(
+                    "SELECT snapshot FROM event WHERE calendar=?1 AND id=?2",
+                    params![calendar.to_string(), split],
+                    |row| row.get(0),
+                )?;
+                save_revision(
+                    &tx,
+                    *calendar,
+                    split,
+                    &serde_json::from_str(&snapshot)?,
+                    true,
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.local_events_changed(*calendar);
+        Ok(())
+    }
+
     pub async fn occurrences(
         &self,
         calendar: CalendarId,
@@ -484,20 +704,39 @@ impl Store {
         calendar: CalendarId,
         op: EventMutation,
     ) -> Result<Revision, StoreError> {
+        Ok(self.mutate_undoable(calendar, op).await?.0)
+    }
+
+    /// [`Store::mutate`], also returning how to undo an update or delete.
+    pub async fn mutate_undoable(
+        &self,
+        calendar: CalendarId,
+        op: EventMutation,
+    ) -> Result<(Revision, Option<UndoPoint>), StoreError> {
         let result = {
             let mut db = self.db()?;
             let tx = db.transaction()?;
             ensure_writable(&tx, calendar)?;
+            let undo = |event_id: &str, before: i64, after: &Revision, split: Option<String>| {
+                Some(UndoPoint {
+                    calendar,
+                    event_id: event_id.to_owned(),
+                    before,
+                    after: after.number,
+                    split,
+                })
+            };
             let result = match op {
                 EventMutation::Create(mut input) => {
                     validate(&mut input, calendar)?;
-                    save_revision(
+                    let revision = save_revision(
                         &tx,
                         calendar,
                         &Uuid::new_v4().to_string(),
                         &Snapshot::new(input),
                         false,
-                    )?
+                    )?;
+                    (revision, None)
                 }
                 EventMutation::Update {
                     event_id,
@@ -507,7 +746,7 @@ impl Store {
                     instance_key,
                 } => {
                     validate(&mut input, calendar)?;
-                    modify(
+                    let (revision, split) = modify(
                         &tx,
                         calendar,
                         &event_id,
@@ -515,22 +754,28 @@ impl Store {
                         Some(input),
                         scope,
                         instance_key,
-                    )?
+                    )?;
+                    let point = undo(&event_id, expected_revision, &revision, split);
+                    (revision, point)
                 }
                 EventMutation::Delete {
                     event_id,
                     expected_revision,
                     scope,
                     instance_key,
-                } => modify(
-                    &tx,
-                    calendar,
-                    &event_id,
-                    expected_revision,
-                    None,
-                    scope,
-                    instance_key,
-                )?,
+                } => {
+                    let (revision, split) = modify(
+                        &tx,
+                        calendar,
+                        &event_id,
+                        expected_revision,
+                        None,
+                        scope,
+                        instance_key,
+                    )?;
+                    let point = undo(&event_id, expected_revision, &revision, split);
+                    (revision, point)
+                }
             };
             tx.commit()?;
             result
@@ -704,7 +949,7 @@ fn modify(
     replacement: Option<EventInput>,
     scope: Scope,
     key: Option<String>,
-) -> Result<Revision, StoreError> {
+) -> Result<(Revision, Option<String>), StoreError> {
     ensure_revision(db, calendar, id, expected)?;
     let encoded: String = db
         .query_row(
@@ -714,15 +959,46 @@ fn modify(
         )
         .optional()?
         .ok_or(StoreError::InvalidSource)?;
+    // A pulled event has no stored revision yet; undo needs the state being replaced.
+    db.execute(
+        "INSERT OR IGNORE INTO revision SELECT calendar,id,revision,snapshot,deleted,?3
+        FROM event WHERE calendar=?1 AND id=?2",
+        params![calendar.to_string(), id, Utc::now().to_rfc3339()],
+    )?;
     let mut snapshot: Snapshot = serde_json::from_str(&encoded)?;
     let mut deleted = false;
     if scope == Scope::All || snapshot.body.repeat.is_none() {
-        if let Some(body) = replacement {
-            if snapshot.body.repeat != body.repeat || snapshot.body.when != body.when {
-                snapshot.exceptions.clear();
-                snapshot.stop = None;
+        if let Some(mut body) = replacement {
+            // With an occurrence key the input is what was saved on that occurrence.
+            if snapshot.body.repeat.is_some()
+                && let Some(key) = &key
+            {
+                snapshot.instance_ordinal(key)?;
+                body = snapshot.series_input(key, false, &body)?;
+                validate(&mut body, calendar)?;
             }
-            snapshot.body = body;
+            if snapshot.body.repeat != body.repeat || snapshot.body.when != body.when {
+                let old = snapshot.clone();
+                let exceptions = std::mem::take(&mut snapshot.exceptions);
+                let stop = snapshot.stop.take();
+                snapshot.body = body;
+                if same_pattern(&old.body.repeat, &snapshot.body.repeat) {
+                    if let Some(stop) = stop {
+                        let mut uncut = old.clone();
+                        uncut.stop = None;
+                        let cut = uncut.instance_ordinal(&stop)?;
+                        snapshot.stop = snapshot
+                            .slots(&[cut].into())?
+                            .remove(&cut)
+                            .map(|(key, _)| key);
+                    }
+                    snapshot.carry(&old, 0, exceptions)?;
+                } else {
+                    snapshot.keep_end(stop)?;
+                }
+            } else {
+                snapshot.body = body;
+            }
         } else {
             deleted = true;
         }
@@ -737,52 +1013,74 @@ fn modify(
                     input
                 }),
             );
-            let revision = save_revision(db, calendar, id, &snapshot, false)?;
-            return Ok(revision);
         } else {
+            let original = snapshot.clone();
+            let replacement = match replacement {
+                Some(input) => {
+                    let mut body = snapshot.series_input(&key, true, &input)?;
+                    validate(&mut body, calendar)?;
+                    Some((body, input))
+                }
+                None => None,
+            };
             let old_stop = snapshot.stop.replace(key.clone());
-            let mut moved = BTreeMap::new();
-            if let Some(mut body) = replacement {
-                if let Some(vietcal_client::Repeat::SolarRule(rule)) = &mut body.repeat
-                    && snapshot.body.repeat.as_ref().is_some_and(|old|matches!(old,vietcal_client::Repeat::SolarRule(old) if old.rrule==rule.rrule)) {
-                    rule.rrule = rule.rrule.split(';').map(|part| {
-                        part.strip_prefix("COUNT=").and_then(|value|value.parse::<usize>().ok())
-                            .map(|count|format!("COUNT={}",count.saturating_sub(ordinal).max(1))).unwrap_or_else(||part.to_owned())
-                    }).collect::<Vec<_>>().join(";");
-                }
-                let tail = snapshot.exceptions.split_off(&key);
-                let mut source = snapshot.clone();
+            if let Some((body, mut edited)) = replacement {
+                let mut tail = snapshot.exceptions.split_off(&key);
+                // The clicked occurrence shows what was saved, not its old exception.
+                let own = tail.remove(&key).flatten().is_some();
+                let mut source = original;
                 source.stop = old_stop.clone();
-                for (exception, replacement) in tail {
-                    let index = source.instance_ordinal(&exception)?;
-                    moved.insert(index - ordinal, replacement);
-                }
+                let same = same_pattern(&source.body.repeat, &body.repeat);
                 let mut next = Snapshot::new(body);
-                next.stop = old_stop;
-                if let Some((&last, _)) = moved.last_key_value() {
-                    let mut mapped = Vec::new();
-                    time::instances(
-                        &serde_json::to_value(&next.body)?,
-                        time::FAR_END,
-                        |when, index| {
-                            if let Some(replacement) = moved.remove(&index) {
-                                mapped.push((when, replacement));
-                            }
-                            index < last
-                        },
-                    )?;
-                    for (when, replacement) in mapped {
-                        next.exceptions.insert(time::key(&when)?, replacement);
+                if !same {
+                    next.keep_end(old_stop)?;
+                } else {
+                    if let Some(stop) = &old_stop {
+                        let cut = {
+                            let mut uncut = source.clone();
+                            uncut.stop = None;
+                            uncut.instance_ordinal(stop)? - ordinal
+                        };
+                        next.stop = next.slots(&[cut].into())?.remove(&cut).map(|(key, _)| key);
                     }
+                    next.carry(&source, ordinal, tail)?;
                 }
+                if own {
+                    edited.repeat = None;
+                    validate(&mut edited, calendar)?;
+                    next.show_first(edited)?;
+                }
+                let split = Uuid::new_v4().to_string();
                 let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
-                save_revision(db, calendar, &Uuid::new_v4().to_string(), &next, false)?;
-                return Ok(revision);
+                save_revision(db, calendar, &split, &next, false)?;
+                return Ok((revision, Some(split)));
             }
             snapshot.exceptions.retain(|exception, _| *exception < key);
-            let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
-            return Ok(revision);
+            deleted = ordinal == 0;
         }
     }
-    save_revision(db, calendar, id, &snapshot, deleted)
+    Ok((save_revision(db, calendar, id, &snapshot, deleted)?, None))
+}
+
+/// Whether occurrence positions of one rule still mean the same in the other.
+fn same_pattern(
+    old: &Option<vietcal_client::Repeat>,
+    new: &Option<vietcal_client::Repeat>,
+) -> bool {
+    use vietcal_client::Repeat;
+    match (old, new) {
+        (Some(Repeat::SolarRule(old)), Some(Repeat::SolarRule(new))) => {
+            let shape = |rule: &str| {
+                rule.split(';')
+                    .filter(|p| p.starts_with("FREQ=") || p.starts_with("INTERVAL="))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            shape(&old.rrule) == shape(&new.rrule)
+        }
+        (Some(Repeat::LunarRule(old)), Some(Repeat::LunarRule(new))) => {
+            old.frequency == new.frequency
+        }
+        _ => false,
+    }
 }

@@ -201,7 +201,7 @@ impl CalendarSource for Workspace {
         }
     }
 
-    fn take_fetched_event(&mut self) -> Option<ApiEvent> {
+    fn take_fetched_event(&mut self) -> Option<(ApiEvent, Option<String>)> {
         self.device
             .take_fetched_event()
             .or_else(|| self.feco.as_mut().and_then(|f| f.take_fetched_event()))
@@ -252,6 +252,10 @@ impl CalendarSource for Workspace {
             self.device
                 .delete_event(event_id, scope, instance_key, previous, ctx);
         }
+    }
+
+    fn undo_restore(&mut self, point: &vietcal_store::UndoPoint) {
+        self.device.undo_restore(point);
     }
 
     fn take_mutation(&mut self) -> Option<MutationOutcome> {

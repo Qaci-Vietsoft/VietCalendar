@@ -10,7 +10,7 @@ mod sync;
 mod tests;
 
 pub use accounts::ConnectStep;
-pub use events::{EventMutation, ReminderDue, Revision, almanac};
+pub use events::{EventMutation, ReminderDue, Revision, UndoPoint, almanac};
 pub use org::*;
 pub use providers::{ConnectRequest, Secret};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
