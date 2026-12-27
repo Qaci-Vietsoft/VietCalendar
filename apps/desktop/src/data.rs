@@ -677,7 +677,11 @@ enum ClientMsg {
         range: (NaiveDate, NaiveDate),
         result: Result<(Vec<Occurrence>, Vec<vietcal_client::Occurrence>), String>,
     },
-    FetchedEvent(Box<Result<ApiEvent, String>>, Option<String>),
+    /// A transport failure names the event, so the cached copy can answer instead.
+    FetchedEvent(
+        Box<Result<ApiEvent, (Option<String>, String)>>,
+        Option<String>,
+    ),
     Mutated(Box<Result<MutationOutcome, String>>),
     MutationTransportFailed {
         kind: MutationKind,
@@ -780,6 +784,8 @@ pub struct VietCalClientSource {
     simulated_offline: bool,
     replaying_seq: Option<i64>,
     active_conflict: Option<QueuedMutation>,
+    /// Events opened offline without ever having been read: what the grid knew of them.
+    partial: HashMap<String, EventInput>,
 }
 
 impl VietCalClientSource {
@@ -862,6 +868,7 @@ impl VietCalClientSource {
             simulated_offline: false,
             replaying_seq: None,
             active_conflict: None,
+            partial: HashMap::new(),
         };
         src.fetch_calendars(ctx);
         src.fetch_directory(ctx);
@@ -1000,9 +1007,12 @@ impl VietCalClientSource {
         ev
     }
 
+    /// Show an offline edit. Each occurrence keeps its own date: a changed time moves the
+    /// affected ones by the same difference as the occurrence that was edited.
     fn apply_local_update(
         &mut self,
         event_id: &str,
+        scope: Scope,
         instance_key: Option<&str>,
         input: &EventInput,
     ) -> ApiEvent {
@@ -1023,16 +1033,30 @@ impl VietCalClientSource {
         };
         self.events_cache
             .insert(event_id.to_string(), updated.clone());
+        let new = event_to_occurrence(&updated, "").map(|o| o.when);
+        let old = self
+            .occurrences
+            .iter()
+            .find(|o| o.event_id == event_id && instance_key == Some(o.instance_key.as_str()))
+            .map(|o| o.when.clone());
         for occ in &mut self.occurrences {
-            if occ.event_id == event_id {
-                occ.title = updated.title.clone();
-                occ.calendar_id = updated.calendar_id.clone();
-                occ.location = updated.location.clone();
-                if instance_key.is_none_or(|key| occ.instance_key == key)
-                    && let Some(new_occ) = event_to_occurrence(&updated, &occ.instance_key)
-                {
-                    occ.when = new_occ.when;
-                }
+            let affected = occ.event_id == event_id
+                && instance_key.is_none_or(|key| match scope {
+                    Scope::This => occ.instance_key == key,
+                    Scope::Following => occ.instance_key.as_str() >= key,
+                    Scope::All => true,
+                });
+            if !affected {
+                continue;
+            }
+            occ.title = updated.title.clone();
+            occ.calendar_id = updated.calendar_id.clone();
+            occ.location = updated.location.clone();
+            let Some(new) = &new else { continue };
+            match &old {
+                Some(old) if old == new => {}
+                Some(old) => occ.when = moved_like(&occ.when, old, new),
+                None => occ.when = new.clone(),
             }
         }
         if let Some(store) = &self.store {
@@ -1040,6 +1064,108 @@ impl VietCalClientSource {
             let _ = store.record_history(event_id, &now_label(), "Cập nhật ngoại tuyến", &updated);
         }
         updated
+    }
+
+    /// Whether a queued change to this series will give its occurrences new keys on the
+    /// server, so that another queued change could no longer find them.
+    fn held_by_queue(&self, event_id: &str) -> bool {
+        self.store.as_ref().is_some_and(|store| {
+            store.list_pending_mutations().iter().any(|m| {
+                m.kind == MutationKind::Update
+                    && m.event_id.as_deref() == Some(event_id)
+                    && m.scope != Some(Scope::This)
+                    && serde_json::from_str::<EventInput>(&m.payload_json)
+                        .is_ok_and(|input| input.repeat.is_some())
+            })
+        })
+    }
+
+    /// The occurrence at `key` as last seen, for reading without a connection.
+    fn cached_view(&self, event_id: &str, key: Option<&str>) -> Option<ApiEvent> {
+        let cached = self.events_cache.get(event_id).cloned().or_else(|| {
+            self.store
+                .as_ref()
+                .and_then(|store| store.load_event(event_id))
+        });
+        let mut event = cached?;
+        if event.repeat.is_none() {
+            return Some(event);
+        }
+        let occ = self
+            .occurrences
+            .iter()
+            .find(|o| o.event_id == event_id && key == Some(o.instance_key.as_str()))?;
+        let timezone = match &event.when {
+            ApiWhen::Timed(t) => t.timezone.clone(),
+            ApiWhen::AllDay(a) => a.timezone.clone(),
+        };
+        event.when = match occ.when {
+            When::Timed { start, end } => ApiWhen::Timed(ApiTimed {
+                start: format_local_rfc3339(start),
+                end: format_local_rfc3339(end),
+                timezone,
+            }),
+            When::AllDay {
+                start_date,
+                end_date_exclusive,
+            } => ApiWhen::AllDay(ApiAllDay {
+                start_date: start_date.to_string(),
+                end_date: end_date_exclusive.to_string(),
+                timezone,
+            }),
+        };
+        event.title = occ.title.clone();
+        event.location = occ.location.clone();
+        event.calendar_id = occ.calendar_id.clone();
+        Some(event)
+    }
+
+    /// Queue an edit of an event that was never read. Only what changed will be applied,
+    /// and nothing partial is cached as if it were the event.
+    fn queue_partial(
+        &mut self,
+        event_id: &str,
+        key: Option<&str>,
+        input: &EventInput,
+        shown: &EventInput,
+    ) {
+        let Ok(mut payload) = serde_json::to_value(input) else {
+            return;
+        };
+        payload[PARTIAL] = serde_json::json!(shown);
+        if let Some(store) = &self.store {
+            let _ = store.enqueue_update(event_id, Scope::This, key, &payload, &now_label());
+        }
+        for occ in &mut self.occurrences {
+            if occ.event_id == event_id && key == Some(&occ.instance_key) {
+                occ.title = input.title.clone();
+                occ.location = input.location.clone();
+                let ev = ApiEvent {
+                    when: input.when.clone(),
+                    ..occurrence_to_fallback_event(occ)
+                };
+                if let Some(new) = event_to_occurrence(&ev, &occ.instance_key) {
+                    occ.when = new.when;
+                }
+            }
+        }
+    }
+
+    /// Answer a read without a connection.
+    fn read_offline(&mut self, event_id: &str, key: Option<String>) {
+        let event = self.cached_view(event_id, key.as_deref()).or_else(|| {
+            let occ = self
+                .occurrences
+                .iter()
+                .find(|o| o.event_id == event_id && key.as_deref() == Some(&o.instance_key))?;
+            let event = occurrence_to_fallback_event(occ);
+            self.partial
+                .insert(event_id.to_string(), event_to_input(&event));
+            Some(event)
+        });
+        if let Some(event) = event {
+            self.fetched_events.push_back((event, key));
+        }
     }
 
     fn spawn_replay(&mut self, item: QueuedMutation, ctx: &egui::Context) {
@@ -1066,6 +1192,7 @@ impl VietCalClientSource {
                             item.scope.unwrap_or(Scope::All),
                             item.instance_key.as_deref(),
                             input,
+                            partial_of(&item.payload_json),
                         )
                         .await
                         .map(|_| ()),
@@ -1178,13 +1305,18 @@ impl CalendarSource for VietCalClientSource {
                 }
                 ClientMsg::FetchedEvent(res, key) => match *res {
                     Ok(ev) => {
+                        self.partial.remove(&ev.id);
                         self.events_cache.insert(ev.id.clone(), ev.clone());
                         if let Some(store) = &self.store {
                             let _ = store.save_event(&ev);
                         }
                         self.fetched_events.push_back((ev, key));
                     }
-                    Err(err) => {
+                    Err((unreachable, err)) => {
+                        if let Some(id) = unreachable {
+                            self.is_offline = true;
+                            self.read_offline(&id, key);
+                        }
                         self.error = Some(err);
                     }
                 },
@@ -1261,6 +1393,10 @@ impl CalendarSource for VietCalClientSource {
                                 event_id.as_deref(),
                                 serde_json::from_str::<EventInput>(&payload_json),
                             ) {
+                                if self.held_by_queue(id) {
+                                    self.error = Some(HELD_BY_QUEUE.to_string());
+                                    continue;
+                                }
                                 if let Some(store) = &self.store {
                                     let _ = store.enqueue_update(
                                         id,
@@ -1273,7 +1409,12 @@ impl CalendarSource for VietCalClientSource {
                                 let prev = self.events_cache.get(id).cloned();
                                 let sc = scope.unwrap_or(Scope::All);
                                 let only = instance_key.clone().filter(|_| sc == Scope::This);
-                                let cur = self.apply_local_update(id, only.as_deref(), &input);
+                                let cur = self.apply_local_update(
+                                    id,
+                                    sc,
+                                    instance_key.as_deref(),
+                                    &input,
+                                );
                                 self.mutations.push_back(MutationOutcome::Updated {
                                     scope: sc,
                                     previous: prev.map(Box::new).filter(|_| sc == Scope::This),
@@ -1286,16 +1427,21 @@ impl CalendarSource for VietCalClientSource {
                         MutationKind::Delete => {
                             if let Some(id) = event_id.as_deref() {
                                 let sc = scope.unwrap_or(Scope::All);
+                                if sc != Scope::All && self.held_by_queue(id) {
+                                    self.error = Some(HELD_BY_QUEUE.to_string());
+                                    continue;
+                                }
                                 if let Some(store) = &self.store {
                                     let _ =
                                         store.enqueue_delete(id, sc, instance_key.as_deref(), &ts);
                                 }
                                 self.occurrences.retain(|o| {
                                     o.event_id != id
-                                        || (sc == Scope::This
-                                            && instance_key
-                                                .as_deref()
-                                                .is_some_and(|k| o.instance_key != k))
+                                        || kept_after_delete(
+                                            &o.instance_key,
+                                            sc,
+                                            instance_key.as_deref(),
+                                        )
                                 });
                                 let prev = self.events_cache.get(id).cloned();
                                 self.mutations.push_back(MutationOutcome::Deleted {
@@ -1518,16 +1664,22 @@ impl CalendarSource for VietCalClientSource {
         if event_id.starts_with("birthday:") {
             return;
         }
+        if self.simulated_offline || self.is_offline {
+            self.read_offline(event_id, instance_key.map(str::to_string));
+            return;
+        }
         let client = self.client.clone();
         let event_id = event_id.to_string();
         let instance_key = instance_key.map(str::to_string);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = client
-                .event(&event_id, instance_key.as_deref())
-                .await
-                .map_err(format_client_error);
+            let res = match client.event(&event_id, instance_key.as_deref()).await {
+                Err(err @ vietcal_client::Error::Transport(_)) => {
+                    Err((Some(event_id), format_client_error(err)))
+                }
+                res => res.map_err(|err| (None, format_client_error(err))),
+            };
             let _ = tx.send(ClientMsg::FetchedEvent(Box::new(res), instance_key));
             ctx.request_repaint();
         });
@@ -1586,12 +1738,20 @@ impl CalendarSource for VietCalClientSource {
         ctx: &egui::Context,
     ) {
         if self.simulated_offline || self.is_offline {
+            if self.held_by_queue(event_id) {
+                self.error = Some(HELD_BY_QUEUE.to_string());
+                return;
+            }
+            if let Some(shown) = self.partial.get(event_id).cloned() {
+                self.queue_partial(event_id, instance_key, &input, &shown);
+                return;
+            }
             if let Some(store) = &self.store {
                 let _ = store.enqueue_update(event_id, scope, instance_key, &input, &now_label());
             }
             let prev = previous.or_else(|| self.events_cache.get(event_id).cloned());
             let only = instance_key.filter(|_| scope == Scope::This);
-            let cur = self.apply_local_update(event_id, only, &input);
+            let cur = self.apply_local_update(event_id, scope, instance_key, &input);
             self.mutations.push_back(MutationOutcome::Updated {
                 scope,
                 instance_key: only.map(str::to_string),
@@ -1608,6 +1768,7 @@ impl CalendarSource for VietCalClientSource {
         let instance_key = instance_key.map(str::to_string);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
+        let partial = self.partial.get(&event_id).cloned();
         self.rt.spawn(async move {
             match send_update(
                 &client,
@@ -1615,6 +1776,7 @@ impl CalendarSource for VietCalClientSource {
                 scope,
                 instance_key.as_deref(),
                 input.clone(),
+                partial,
             )
             .await
             {
@@ -1659,13 +1821,22 @@ impl CalendarSource for VietCalClientSource {
         previous: Option<ApiEvent>,
         ctx: &egui::Context,
     ) {
+        if self.partial.contains_key(event_id) {
+            // It may be a series, which a plain delete would remove entirely.
+            self.error = Some("Hãy kết nối mạng và mở lại sự kiện trước khi xóa.".to_string());
+            return;
+        }
         if self.simulated_offline || self.is_offline {
+            // Deleting the whole series needs no occurrence key.
+            if scope != Scope::All && self.held_by_queue(event_id) {
+                self.error = Some(HELD_BY_QUEUE.to_string());
+                return;
+            }
             if let Some(store) = &self.store {
                 let _ = store.enqueue_delete(event_id, scope, instance_key, &now_label());
             }
             self.occurrences.retain(|o| {
-                o.event_id != event_id
-                    || (scope == Scope::This && instance_key.is_some_and(|k| o.instance_key != k))
+                o.event_id != event_id || kept_after_delete(&o.instance_key, scope, instance_key)
             });
             let prev = previous.or_else(|| self.events_cache.get(event_id).cloned());
             self.mutations.push_back(MutationOutcome::Deleted {
@@ -2416,7 +2587,13 @@ async fn send_update(
     scope: Scope,
     instance_key: Option<&str>,
     input: EventInput,
+    partial: Option<EventInput>,
 ) -> Result<(ApiEvent, Option<ApiEvent>), vietcal_client::Error> {
+    if let Some(shown) = partial {
+        return send_partial(client, id, instance_key, &shown, input)
+            .await
+            .map(|current| (current, None));
+    }
     let mut input = input;
     let mut series = None;
     if scope != Scope::This
@@ -2436,6 +2613,43 @@ async fn send_update(
     Ok((current, series))
 }
 
+/// Payload field holding what the grid showed, for an edit of an event never read.
+const PARTIAL: &str = "partialShown";
+
+fn partial_of(payload: &str) -> Option<EventInput> {
+    let mut value: serde_json::Value = serde_json::from_str(payload).ok()?;
+    serde_json::from_value(value.get_mut(PARTIAL)?.take()).ok()
+}
+
+/// Apply only what was changed to the event as the server holds it; on a series, to that
+/// one occurrence.
+async fn send_partial(
+    client: &vietcal_client::Client,
+    id: &str,
+    instance_key: Option<&str>,
+    shown: &EventInput,
+    input: EventInput,
+) -> Result<ApiEvent, vietcal_client::Error> {
+    let stored = client.event(id, None).await?;
+    let (target, scope, key) = match instance_key {
+        Some(key) if stored.repeat.is_some() => {
+            (client.event(id, Some(key)).await?, Scope::This, Some(key))
+        }
+        _ => (stored, Scope::All, None),
+    };
+    let merged = (|| {
+        serde_json::from_value(vietcal_core::edit::occurrence_edit(
+            &serde_json::to_value(event_to_input(&target)).ok()?,
+            &serde_json::to_value(shown).ok()?,
+            &serde_json::to_value(&input).ok()?,
+        ))
+        .ok()
+    })();
+    client
+        .update_event(id, scope, key, &merged.unwrap_or(input))
+        .await
+}
+
 fn series_input(
     series: &ApiEvent,
     mut shown: ApiEvent,
@@ -2450,6 +2664,57 @@ fn series_input(
     let edited = serde_json::to_value(input).ok()?;
     let following = scope == Scope::Following;
     serde_json::from_value(edit::series_edit(&base, &shown, &edited, key, following).ok()?).ok()
+}
+
+const HELD_BY_QUEUE: &str =
+    "Chuỗi này có thay đổi đang chờ đồng bộ. Hãy kết nối mạng rồi sửa tiếp.";
+
+/// `when` moved by the difference between `old` and `new`, taking the length of `new`.
+fn moved_like(when: &When, old: &When, new: &When) -> When {
+    match (when, old, new) {
+        (
+            When::Timed { start, .. },
+            When::Timed { start: from, .. },
+            When::Timed { start: to, end },
+        ) => {
+            let start = *start + (*to - *from);
+            When::Timed {
+                start,
+                end: start + (*end - *to),
+            }
+        }
+        _ => {
+            let date = |w: &When| match w {
+                When::Timed { start, .. } => start.date(),
+                When::AllDay { start_date, .. } => *start_date,
+            };
+            let days = date(when) + (date(new) - date(old));
+            match new {
+                When::Timed { start, end } => {
+                    let start_at = days.and_time(start.time());
+                    When::Timed {
+                        start: start_at,
+                        end: start_at + (*end - *start),
+                    }
+                }
+                When::AllDay {
+                    start_date,
+                    end_date_exclusive,
+                } => When::AllDay {
+                    start_date: days,
+                    end_date_exclusive: days + (*end_date_exclusive - *start_date),
+                },
+            }
+        }
+    }
+}
+
+fn kept_after_delete(occurrence: &str, scope: Scope, key: Option<&str>) -> bool {
+    key.is_some_and(|key| match scope {
+        Scope::This => occurrence != key,
+        Scope::Following => occurrence < key,
+        Scope::All => false,
+    })
 }
 
 fn now_label() -> String {

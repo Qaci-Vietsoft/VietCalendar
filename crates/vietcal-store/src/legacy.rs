@@ -355,7 +355,7 @@ impl OfflineStore {
         event_id: &str,
         scope: Scope,
         instance_key: Option<&str>,
-        input: &EventInput,
+        input: &impl serde::Serialize,
         created_at: &str,
     ) -> Result<i64, rusqlite::Error> {
         let payload = serde_json::to_string(input).unwrap_or_default();
