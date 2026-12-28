@@ -155,7 +155,7 @@ pub fn show_hours_form(
     ui.horizontal(|ui| {
         for (label, value) in [("Từ", &mut form.start), ("Đến", &mut form.end)] {
             ui.label(RichText::new(label).size(12.5).color(tokens.ink));
-            let field = ui.add(egui::TextEdit::singleline(value).desired_width(64.0));
+            let field = ui.add(egui::TextEdit::singleline(value).desired_width(76.0));
             changed |= field.changed();
             field.widget_info(move || {
                 egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("Giờ {label}"))
