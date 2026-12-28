@@ -21,6 +21,6 @@ Mỗi tài khoản là một dòng tiêu đề trong **Lịch của tôi**; bấ
 
 Trong hộp **Lịch** khi tạo sự kiện, các lịch được nhóm theo tài khoản; mặc định là lịch bạn dùng lần trước. Lịch chỉ đọc (ngày lễ, lịch được chia sẻ chỉ xem, liên kết .ics) hiện mờ với biểu tượng khóa và không chọn được.
 
-Sự kiện tạo hoặc sửa ở lịch Google, Microsoft, Apple được gửi lên nơi gốc. Nếu chưa gửi được (mất mạng), sự kiện vẫn được giữ trên máy với dấu **↻** và nhãn **chưa đồng bộ**, rồi tự gửi lại; bấm **Thử lại ngay** để gửi sớm. Khi có thay đổi trùng, VietCalendar tải lại bản mới nhất, áp lại chỉnh sửa của bạn và thử lại một lần; chỉnh sửa của bạn không bao giờ bị bỏ.
+Sự kiện tạo hoặc sửa ở lịch Google, Microsoft, Apple được gửi lên nơi gốc. Nếu chưa gửi được (mất mạng), sự kiện vẫn được giữ trên máy với dấu **↻** và nhãn **chưa đồng bộ**, rồi tự gửi lại; bấm **Thử lại ngay** để gửi sớm. Khi có thay đổi trùng, VietCalendar tải lại bản mới nhất, áp lại chỉnh sửa của bạn và thử lại. Nếu nơi gốc từ chối, ứng dụng ghi tên sự kiện để bạn chọn **Thử lại ngay** hoặc **Bỏ thay đổi**.
 
 Tiếp theo: [Tạo và sửa sự kiện](/help/su-kien)

@@ -40,6 +40,22 @@ impl CalendarView {
     }
 }
 
+/// Draw one line of `text`, vertically centred at `left`, ending in "…" where `width` runs out.
+fn line_in_width(
+    painter: &egui::Painter,
+    left: egui::Pos2,
+    width: f32,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+) {
+    let font = egui::FontId::proportional(size);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(0.0));
+    let galley = painter.layout_job(job);
+    painter.galley(left - egui::vec2(0.0, galley.size().y / 2.0), galley, color);
+}
+
 pub fn weekday_short_vi(wd: Weekday) -> &'static str {
     match wd {
         Weekday::Mon => "T2",

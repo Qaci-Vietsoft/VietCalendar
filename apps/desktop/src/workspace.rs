@@ -12,7 +12,7 @@ use vietcal_client::{
     Attendee, AvailabilityInput, Busy, CalendarSubscription, CalendarSubscriptionInput, Contact,
     ContactInput, Department, Event as ApiEvent, EventInput, Grant, Group, ImportResult,
     Invitation, Range, Resource, Response, Scope, Timed as ApiTimed, TimetableImportInput,
-    TimetableImportResult, User,
+    TimetableImportResult, User, Window,
 };
 use vietcal_store::AccountId;
 
@@ -112,6 +112,14 @@ impl CalendarSource for Workspace {
 
     fn sync_failure(&self) -> Option<String> {
         self.device.sync_failure()
+    }
+
+    fn rejected_change(&self) -> Option<String> {
+        self.device.rejected_change()
+    }
+
+    fn discard_rejected_change(&mut self) {
+        self.device.discard_rejected_change();
     }
 
     fn retry_sync(&mut self) {
@@ -276,26 +284,27 @@ impl CalendarSource for Workspace {
             .as_ref()
             .map_or(&[], |f| f.directory_departments())
     }
+    // Contacts live on this device, with or without a server session.
     fn contacts(&self) -> &[Contact] {
-        self.feco.as_ref().map_or(&[], |f| f.contacts())
+        self.device.contacts()
     }
     fn create_contact(&mut self, input: ContactInput, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.create_contact(input, ctx);
-        }
+        self.device.create_contact(input, ctx);
     }
     fn update_contact(&mut self, id: &str, input: ContactInput, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.update_contact(id, input, ctx);
-        }
+        self.device.update_contact(id, input, ctx);
     }
     fn delete_contact(&mut self, id: &str, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.delete_contact(id, ctx);
-        }
+        self.device.delete_contact(id, ctx);
     }
     fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
-        self.feco.as_mut().and_then(|f| f.take_contact_feedback())
+        self.device.take_contact_feedback()
+    }
+    fn working_hours(&self) -> Vec<Window> {
+        self.device.working_hours()
+    }
+    fn set_working_hours(&mut self, hours: Vec<Window>) {
+        self.device.set_working_hours(hours);
     }
     fn resources(&self) -> &[Resource] {
         self.feco.as_ref().map_or(&[], |f| f.resources())
@@ -313,6 +322,12 @@ impl CalendarSource for Workspace {
     }
     fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
         self.device.org_search_groups(query)
+    }
+    fn search_guest_directory(&mut self, query: &str, ctx: &egui::Context) {
+        self.device.search_guest_directory(query, ctx);
+    }
+    fn guest_directory_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.device.guest_directory_groups(query)
     }
     fn org_add_person(
         &mut self,
@@ -377,6 +392,12 @@ impl CalendarSource for Workspace {
     fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
         self.feco.as_mut().and_then(|f| f.take_grants_feedback())
     }
+    fn provider_meeting(&self, event_id: &str, key: &str) -> Option<vietcal_store::MeetingDetails> {
+        self.device.provider_meeting(event_id, key)
+    }
+    fn respond_provider_rsvp(&mut self, event_id: &str, key: &str, response: Response) -> bool {
+        self.device.respond_provider_rsvp(event_id, key, response)
+    }
     fn fetch_attendees(&mut self, event_id: &str, ctx: &egui::Context) {
         if let Some(f) = &mut self.feco {
             f.fetch_attendees(event_id, ctx);
@@ -404,7 +425,9 @@ impl CalendarSource for Workspace {
         }
     }
     fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
-        self.feco.as_mut().and_then(|f| f.take_rsvp_feedback())
+        self.device
+            .take_rsvp_feedback()
+            .or_else(|| self.feco.as_mut().and_then(|f| f.take_rsvp_feedback()))
     }
     fn list_invitations(&self) -> Vec<Occurrence> {
         self.feco
@@ -435,12 +458,16 @@ impl CalendarSource for Workspace {
         self.feco.as_mut().and_then(|f| f.take_availability(tag))
     }
     fn fetch_suggestions(&mut self, input: AvailabilityInput, ctx: &egui::Context) {
-        if let Some(f) = &mut self.feco {
-            f.fetch_suggestions(input, ctx);
+        match &mut self.feco {
+            Some(f) => f.fetch_suggestions(input, ctx),
+            None => self.device.fetch_suggestions(input, ctx),
         }
     }
     fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
-        self.feco.as_mut().and_then(|f| f.take_suggestions())
+        match &mut self.feco {
+            Some(f) => f.take_suggestions(),
+            None => self.device.take_suggestions(),
+        }
     }
 
     // --- import / export, routed by calendar ---

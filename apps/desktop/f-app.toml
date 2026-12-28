@@ -1,14 +1,15 @@
 id = "vietcalendar"
 name = "VietCalendar"
-version = "0.1.3"
+version = "0.1.4"
 license = "MIT"
 privacy_policy = "https://vietcalendar.vietsoft.example/privacy"
 summary = "Lịch làm việc & lịch âm Việt Nam cho hệ sinh thái VietSoft"
 description = """
 VietCalendar là ứng dụng lịch gốc trên máy tính cho hệ sinh thái VietSoft / F-Eco.
 Hỗ trợ lịch âm Việt Nam (1900–2099), ngày lễ và ngày làm việc bù, lặp lại theo âm lịch và dương lịch,
-mời họp và phản hồi RSVP, tìm lịch đồng nghiệp (Tìm người), đặt phòng họp, nhập/xuất .ics,
-thông báo nhắc lịch trên hệ điều hành, và làm việc ngoại tuyến với bộ nhớ đệm SQLite cục bộ.
+mời họp và trả lời lời mời qua tài khoản Google hoặc Microsoft đã liên kết, tìm lịch đồng nghiệp (Tìm người),
+danh bạ và sinh nhật trên máy, nhập/xuất .ics, thông báo nhắc lịch trên hệ điều hành, và làm việc ngoại tuyến
+với dữ liệu lưu trên máy.
 """
 category = "productivity"
 source = "https://github.com/XyzHuy/vietcalendar"
@@ -18,11 +19,11 @@ features = [
   "Xem Ngày, Tuần, Tháng, Năm và Lịch biểu theo chuẩn UI v2",
   "Lịch âm Việt Nam chính xác (mùng 1, rằm, tháng nhuận, lặp lại giỗ/rằm)",
   "Tìm người và so sánh lịch đồng nghiệp (tối đa 5 người)",
-  "Mời khách, trả lời RSVP, đề xuất giờ khác và đặt phòng họp",
+  "Mời khách và trả lời lời mời qua tài khoản Google hoặc Microsoft",
   "Thông báo nhắc nhở gốc trên Windows, macOS và Linux",
-  "Bộ nhớ đệm SQLite ngoại tuyến, đồng bộ hàng đợi FIFO và khôi phục lịch sử",
+  "Danh bạ, sinh nhật, giờ làm việc và lịch lưu trên máy, dùng được khi ngoại tuyến",
 ]
-release_notes = "Phiên bản D4: bộ nhớ đệm SQLite ngoại tuyến theo tài khoản, hàng đợi đồng bộ FIFO, giải quyết xung đột 409, lịch sử phiên bản cục bộ, liên kết sâu vietcalendar:// và đóng gói F-Launcher."
+release_notes = "Phiên bản 0.1.4: dùng hoàn toàn không cần máy chủ VietCalendar; danh bạ, sinh nhật và giờ làm việc lưu trên máy; mời khách và trả lời lời mời qua tài khoản Google hoặc Microsoft của bạn."
 
 [[platforms]]
 os = "windows"

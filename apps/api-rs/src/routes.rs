@@ -355,63 +355,25 @@ const CONTACT_OPTIONAL: [&str; 5] = [
     "birthdayLeapMonth",
 ];
 
-fn solar_month_max_day(year: Option<i64>, month: i64) -> i64 {
-    match month {
-        2 => match year {
-            Some(y) if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
-            Some(_) => 28,
-            None => 29,
-        },
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
 fn parse_contact_birthday(input: &Value) -> Result<(Value, Value, Value, Value, bool)> {
-    let month = input["birthdayMonth"].as_i64();
-    let day = input["birthdayDay"].as_i64();
-    let year = input["birthdayYear"].as_i64();
-    let calendar = input["birthdayCalendar"].as_str();
-    let leap = input["birthdayLeapMonth"].as_bool();
-    match (month, day) {
-        (None, None) => {
-            if year.is_some() || calendar.is_some() || leap == Some(true) {
-                return Err(error(422, "Birthday month and day required"));
-            }
-            Ok((Value::Null, Value::Null, Value::Null, Value::Null, false))
-        }
-        (Some(m), Some(d)) => {
-            if !(1..=12).contains(&m) {
-                return Err(error(422, "Invalid birthday month"));
-            }
-            if let Some(y) = year
-                && !(1900..=2099).contains(&y)
-            {
-                return Err(error(422, "Invalid birthday year"));
-            }
-            let cal = calendar.unwrap_or("solar");
-            let leap_flag = leap.unwrap_or(false);
-            match cal {
-                "solar" => {
-                    if leap_flag {
-                        return Err(error(422, "Solar birthday cannot be a leap month"));
-                    }
-                    let max_day = solar_month_max_day(year, m);
-                    if !(1..=max_day).contains(&d) {
-                        return Err(error(422, "Invalid solar birthday"));
-                    }
-                }
-                "lunar" => {
-                    if !(1..=30).contains(&d) {
-                        return Err(error(422, "Invalid lunar birthday"));
-                    }
-                }
-                _ => return Err(error(422, "Invalid birthday calendar")),
-            }
-            Ok((json!(m), json!(d), json!(year), json!(cal), leap_flag))
-        }
-        _ => Err(error(422, "Birthday month and day required")),
-    }
+    let parsed = vietcal_core::birthday::parse(
+        input["birthdayMonth"].as_i64(),
+        input["birthdayDay"].as_i64(),
+        input["birthdayYear"].as_i64(),
+        input["birthdayCalendar"].as_str(),
+        input["birthdayLeapMonth"].as_bool(),
+    )
+    .map_err(|message| error(422, message))?;
+    Ok(match parsed {
+        None => (Value::Null, Value::Null, Value::Null, Value::Null, false),
+        Some(b) => (
+            json!(b.month),
+            json!(b.day),
+            json!(b.year),
+            json!(if b.lunar { "lunar" } else { "solar" }),
+            b.leap_month,
+        ),
+    })
 }
 
 async fn contacts(

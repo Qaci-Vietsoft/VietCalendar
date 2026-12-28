@@ -10,7 +10,7 @@ Lịch có biểu tượng khóa là chỉ đọc: liên kết .ics, lịch ngà
 
 ## Tìm người và gửi lời mời cần tài khoản nào?
 
-**Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365. Để gửi lời mời, bấm **Đăng nhập V-Eco** ở thanh bên.
+**Tìm người** cần tài khoản công ty Google Workspace hoặc Microsoft 365. Để gửi lời mời, chọn lịch Google hoặc Outlook đã liên kết ở ô **Lịch** của sự kiện.
 
 ## Vì sao tôi chỉ thấy “bận” mà không thấy tên sự kiện?
 

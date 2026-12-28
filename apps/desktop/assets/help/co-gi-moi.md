@@ -1,8 +1,14 @@
 # Có gì mới
 
+## 0.1.4
+
+- **Không cần máy chủ**: ứng dụng chạy hoàn toàn trên máy bạn, chỉ kết nối tới các tài khoản lịch bạn liên kết.
+- **Mời khách qua Google hoặc Outlook**: lời mời gửi từ chính tài khoản của bạn; xem khách trả lời và trả lời lời mời trong chi tiết sự kiện.
+- **Danh bạ** lưu trên máy, gợi ý khi thêm khách. **Giờ làm việc** đặt trong **Cài đặt**; **Tìm giờ chung** gợi ý theo giờ đó.
+
 ## 12/2026
 
-- **Mở là dùng ngay**: không còn màn đăng nhập. Lịch **Thiết bị này · Cá nhân** hiện ngay và lưu trên máy, kể cả khi không có mạng. Đăng nhập V-Eco để đồng bộ lịch máy chủ và gửi lời mời.
+- **Mở là dùng ngay**: không còn màn đăng nhập. Lịch **Thiết bị này · Cá nhân** hiện ngay và lưu trên máy, kể cả khi không có mạng.
 - **Thêm lịch bằng một lần đăng nhập**: dấu **+** cạnh **Lịch của tôi** thêm lịch Google, Microsoft, Apple hoặc liên kết .ics. Lịch được nhóm theo tài khoản, lọc bằng ô vuông, sửa hai chiều (trừ lịch chỉ đọc), có dấu **chưa đồng bộ** khi chưa gửi được.
 
 - Nút mặt trăng trên thanh đầu trang (phím `L`) bật hoặc tắt ngày âm cho mọi ngày.

@@ -1,5 +1,6 @@
 //! Pure calendar calculations and interchange shared by the API and desktop.
 
+pub mod birthday;
 pub mod edit;
 pub mod holidays;
 pub mod ics;

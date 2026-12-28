@@ -17,7 +17,7 @@ mod subscriptions;
 use sqlx::postgres::PgPoolOptions;
 use std::env;
 use tokio::{signal, sync::watch};
-use vietcal_core::{holidays, lunar, time};
+use vietcal_core::{holidays, time};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

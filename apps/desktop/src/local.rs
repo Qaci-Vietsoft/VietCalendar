@@ -17,8 +17,8 @@ use std::str::FromStr;
 use std::sync::mpsc;
 use tokio::runtime::Handle;
 use vietcal_client::{
-    Event as ApiEvent, EventInput, ImportResult, Range, Scope, TimetableImportInput,
-    TimetableImportResult,
+    Answer, AvailabilityInput, Contact, ContactInput, Event as ApiEvent, EventInput, Guest,
+    ImportResult, Range, Scope, TimetableImportInput, TimetableImportResult, Window,
 };
 use vietcal_store::{
     AccountId, AccountView, Availability, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT,
@@ -105,6 +105,50 @@ impl AccountGroup {
     }
 }
 
+pub(crate) const GUEST_CALENDAR_REQUIRED: &str = "Cần lịch Google hoặc Outlook để mời khách.";
+
+pub(crate) const GUEST_EMAIL_INVALID: &str = "Email khách chưa đúng, ví dụ ten@congty.vn.";
+
+/// Take the address typed in a guest field as a guest. False when it is not an address,
+/// so the form stays open with the text.
+pub(crate) fn add_typed_guest(guests: &mut Vec<Guest>, typed: &mut String) -> bool {
+    let email = typed.trim().to_lowercase();
+    if !email.is_empty() {
+        let valid = email.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty() && domain.contains('.') && domain.split('.').all(|p| !p.is_empty())
+        }) && email.matches('@').count() == 1
+            && !email.contains(|c: char| c.is_whitespace() || ",;:<>()[]\"\\".contains(c));
+        if !valid {
+            return false;
+        }
+        if !guests.iter().any(|g| g.email.eq_ignore_ascii_case(&email)) {
+            guests.push(Guest { email, name: None });
+        }
+    }
+    typed.clear();
+    true
+}
+
+pub(crate) fn calendar_kind(groups: &[AccountGroup], calendar_id: &str) -> ProviderKind {
+    groups
+        .iter()
+        .find(|group| group.calendar_ids().any(|id| id == calendar_id))
+        .map(|group| group.kind)
+        .unwrap_or_else(|| {
+            if groups.is_empty() && calendar_id != vietcal_store::DEVICE_CALENDAR.to_string() {
+                ProviderKind::FEco
+            } else {
+                ProviderKind::Device
+            }
+        })
+}
+
+impl ProviderKind {
+    pub(crate) fn supports_guests(self) -> bool {
+        matches!(self, Self::Google | Self::Microsoft | Self::FEco)
+    }
+}
+
 /// Plain-language sync status (never exposes URLs or credentials).
 pub fn sync_status_text(group: &AccountGroup) -> String {
     match group.state {
@@ -136,6 +180,10 @@ fn short_time(at: chrono::DateTime<chrono::Utc>) -> String {
 /// User-facing text for a store error (Vietnamese, no secrets).
 pub fn store_error_text(err: StoreError) -> String {
     match err {
+        StoreError::ProviderRecurrenceUnsupported => {
+            "Lịch này không hỗ trợ thay đổi lặp lại này khi có khách mời.".to_owned()
+        }
+        StoreError::GuestCalendarRequired => GUEST_CALENDAR_REQUIRED.to_owned(),
         StoreError::ReadOnly => "Lịch này chỉ đọc.".to_string(),
         StoreError::PendingChanges => "Tài khoản còn thay đổi chưa đồng bộ.".to_string(),
         StoreError::NotConfigured => "Đăng nhập này chưa được cấu hình trong bản này.".to_string(),
@@ -151,6 +199,8 @@ pub fn store_error_text(err: StoreError) -> String {
                 .to_string()
         }
         StoreError::Storage => "Không truy cập được kho lịch trên máy.".to_string(),
+        StoreError::InvalidContactEmail => "Email không hợp lệ.".to_string(),
+        StoreError::DuplicateContact => "Email này đã có trong danh bạ.".to_string(),
         StoreError::RetryAfter(_) => "Máy chủ yêu cầu thử lại sau ít phút.".to_string(),
     }
 }
@@ -205,6 +255,7 @@ enum Msg {
     /// An event read for the form, as one occurrence shows it.
     FetchedForForm(Box<ApiEvent>, Option<String>),
     Restored,
+    MeetingReply(CalendarId, (String, String), Result<String, String>),
     Exported(Result<(String, String), String>),
     Failed(String),
     Connected(Result<AccountId, String>),
@@ -213,6 +264,7 @@ enum Msg {
     Timetable(Result<TimetableImportResult, String>),
     Refreshed,
     OrgSearch {
+        target: DirectoryTarget,
         seq: u64,
         groups: Vec<PeopleGroup>,
     },
@@ -223,6 +275,52 @@ enum Msg {
     OrgConsent(Result<(), String>),
     OrgFreeBusy(HashMap<String, SubjectAvailability>),
     OrgOverlays(Vec<PersonOverlay>),
+    Suggestions(u64, Result<Vec<Range>, String>),
+}
+
+#[derive(Clone, Copy)]
+enum DirectoryTarget {
+    Sidebar,
+    Guests,
+}
+
+#[derive(Default)]
+struct DirectorySearch {
+    query: String,
+    seq: u64,
+    groups: Vec<OrgSearchGroup>,
+}
+
+impl DirectorySearch {
+    fn begin(&mut self, query: &str) -> u64 {
+        if self.query != query {
+            self.groups.clear();
+        }
+        self.query = query.to_string();
+        self.seq = self.seq.wrapping_add(1);
+        self.seq
+    }
+
+    fn groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        if self.query == query.trim() {
+            self.groups.clone()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+/// The person to ask for free/busy when this directory result has the given address.
+fn found(group: &OrgSearchGroup, person: &OrgPerson, email: &str) -> Option<Subject> {
+    person.email.eq_ignore_ascii_case(email).then_some(())?;
+    Some(Subject::Person {
+        source: group.source.to_store()?,
+        person: StorePerson {
+            opaque_id: person.opaque_id.clone(),
+            name: person.name.clone(),
+            email: person.email.clone(),
+        },
+    })
 }
 
 pub struct DeviceSource {
@@ -242,6 +340,10 @@ pub struct DeviceSource {
     events_cache: HashMap<String, ApiEvent>,
     fetched: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
+    meeting_feedback: VecDeque<Result<String, String>>,
+    /// Replies on their way, with the answer to send next if the user changed their mind.
+    pending_meeting_replies: HashMap<(String, String), Option<vietcal_client::Response>>,
+    rejected: Option<vietcal_store::RejectedChange>,
     error: Option<String>,
     connect_result: Option<Result<(), String>>,
     /// Account that just connected and still needs its calendar checklist.
@@ -255,14 +357,20 @@ pub struct DeviceSource {
     refreshing: usize,
     sync_task: Option<tokio::task::JoinHandle<()>>,
     // Store-backed organization search, follows, overlays & availability
-    org_search_seq: u64,
-    org_search_query: String,
-    org_search_groups: Vec<OrgSearchGroup>,
+    sidebar_directory: DirectorySearch,
+    guest_directory: DirectorySearch,
+    /// Colleagues found while adding guests, by email.
+    found_guests: HashMap<String, Subject>,
     org_add_result: Option<AddPersonOutcome>,
     org_free_busy_result: Option<HashMap<String, SubjectAvailability>>,
     org_follows: Vec<Follow>,
     org_overlays: Vec<PersonOverlay>,
     org_consent_pending_query: Option<String>,
+    contacts: Vec<Contact>,
+    contact_feedback: VecDeque<Result<String, String>>,
+    working_hours: Vec<Window>,
+    suggestion_seq: u64,
+    suggestions: Option<Result<Vec<Range>, String>>,
 }
 
 impl Drop for DeviceSource {
@@ -300,6 +408,9 @@ impl DeviceSource {
             events_cache: HashMap::new(),
             fetched: VecDeque::new(),
             mutations: VecDeque::new(),
+            meeting_feedback: VecDeque::new(),
+            pending_meeting_replies: HashMap::new(),
+            rejected: None,
             error: None,
             connect_result: None,
             pending_choice: None,
@@ -311,15 +422,26 @@ impl DeviceSource {
             timetable_import: None,
             refreshing: 0,
             sync_task: None,
-            org_search_seq: 0,
-            org_search_query: String::new(),
-            org_search_groups: Vec::new(),
+            sidebar_directory: DirectorySearch::default(),
+            guest_directory: DirectorySearch::default(),
+            found_guests: HashMap::new(),
             org_add_result: None,
             org_free_busy_result: None,
             org_follows: Vec::new(),
             org_overlays: Vec::new(),
             org_consent_pending_query: None,
+            contacts: Vec::new(),
+            contact_feedback: VecDeque::new(),
+            working_hours: crate::hours::default_working_hours(),
+            suggestion_seq: 0,
+            suggestions: None,
         };
+        source.contacts = source.store.contacts().unwrap_or_default();
+        if let Ok(Some(saved)) = source.store.working_hours()
+            && let Ok(hours) = serde_json::from_str(&saved)
+        {
+            source.working_hours = hours;
+        }
         // The device group is available immediately, even before linked accounts load.
         if let Ok(accounts) = source.rt.block_on(load_accounts(&source.store)) {
             source.apply_accounts(accounts);
@@ -333,9 +455,79 @@ impl DeviceSource {
         Ok(source)
     }
 
-    /// `true` when this event was seen in one of the device or linked calendars.
+    /// `true` when this event was seen in one of the device or linked calendars, or is the
+    /// birthday of a contact on this device.
     pub fn owns_event(&self, event_id: &str) -> bool {
         self.event_calendar.contains_key(event_id)
+            || event_id
+                .strip_prefix("birthday:")
+                .is_some_and(|id| self.contacts.iter().any(|c| c.id == id))
+    }
+
+    fn contacts_changed(&mut self, result: Result<(), StoreError>, done: &str) {
+        let result = result.and_then(|()| {
+            self.contacts = self.store.contacts()?;
+            Ok(done.to_string())
+        });
+        self.contact_feedback
+            .push_back(result.map_err(store_error_text));
+        self.ctx.request_repaint();
+    }
+
+    fn directory_search(&mut self, target: DirectoryTarget) -> &mut DirectorySearch {
+        match target {
+            DirectoryTarget::Sidebar => &mut self.sidebar_directory,
+            DirectoryTarget::Guests => &mut self.guest_directory,
+        }
+    }
+
+    fn search_directory(&mut self, target: DirectoryTarget, query: &str) {
+        let query = query.trim();
+        let seq = self.directory_search(target).begin(query);
+        let query = query.to_string();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let groups = store.search_people(&query).await;
+            Msg::OrgSearch {
+                target,
+                seq,
+                groups,
+            }
+        });
+    }
+
+    /// Keep whom the guest search found, so a later search does not lose the guests picked before.
+    fn remember_guests(&mut self) {
+        for group in &self.guest_directory.groups {
+            for person in &group.people {
+                if let Some(subject) = found(group, person, &person.email) {
+                    self.found_guests
+                        .insert(person.email.to_lowercase(), subject);
+                }
+            }
+        }
+    }
+
+    /// Who to ask about each guest's free/busy: a followed colleague or a directory result.
+    fn free_busy_subjects(&self, emails: &[String]) -> Vec<(String, Option<Subject>)> {
+        emails
+            .iter()
+            .map(|email| {
+                let subject = self
+                    .org_follows
+                    .iter()
+                    .find(|f| f.person.email.eq_ignore_ascii_case(email))
+                    .map(|f| Subject::Follow(f.id))
+                    .or_else(|| self.found_guests.get(&email.to_lowercase()).cloned())
+                    .or_else(|| {
+                        self.sidebar_directory
+                            .groups
+                            .iter()
+                            .find_map(|g| g.people.iter().find_map(|p| found(g, p, email)))
+                    });
+                (email.to_lowercase(), subject)
+            })
+            .collect()
     }
 
     pub fn store(&self) -> Store {
@@ -462,6 +654,7 @@ impl DeviceSource {
             }
             groups.push(group);
         }
+        self.rejected = self.store.rejected_change().ok().flatten();
         self.groups = groups;
         self.calendars = calendars;
         self.calendar_ids = ids;
@@ -510,6 +703,24 @@ impl DeviceSource {
 }
 
 impl DeviceSource {
+    fn send_meeting_reply(
+        &mut self,
+        calendar: CalendarId,
+        meeting: (String, String),
+        response: vietcal_client::Response,
+    ) {
+        self.pending_meeting_replies.insert(meeting.clone(), None);
+        let store = self.store.clone();
+        self.spawn(async move {
+            let result = store
+                .reply_to_meeting(calendar, &meeting.0, Some(&meeting.1), response)
+                .await
+                .map(|()| "Đã gửi trả lời.".to_string())
+                .map_err(store_error_text);
+            Msg::MeetingReply(calendar, meeting, result)
+        });
+    }
+
     pub fn refresh_all_accounts(&mut self) {
         let ids: Vec<AccountId> = self
             .groups
@@ -522,23 +733,40 @@ impl DeviceSource {
     }
 }
 
-/// An edit of one occurrence: what was changed on top of what the occurrence holds now.
-async fn this_occurrence(
+/// What the form changed since it was opened with `previous`, on top of what the event (or its
+/// occurrence at `key`) holds now.
+async fn merged_edit(
     store: &Store,
     calendar: CalendarId,
     id: &str,
-    key: &str,
+    key: Option<&str>,
     previous: &ApiEvent,
     input: &EventInput,
 ) -> Result<EventInput, StoreError> {
-    let now = store.event_for_form(calendar, id, Some(key)).await?;
-    Ok(serde_json::from_value(
-        vietcal_core::edit::occurrence_edit(
-            &serde_json::to_value(event_to_input(&now))?,
-            &serde_json::to_value(event_to_input(previous))?,
-            &serde_json::to_value(input)?,
-        ),
-    )?)
+    let now = store.event_for_form(calendar, id, key).await?;
+    let mut merged: EventInput = serde_json::from_value(vietcal_core::edit::occurrence_edit(
+        &serde_json::to_value(event_to_input(&now))?,
+        &serde_json::to_value(event_to_input(previous))?,
+        &serde_json::to_value(input)?,
+    ))?;
+    merged.guests = merged_guests(now.guests, &previous.guests, &input.guests);
+    Ok(merged)
+}
+
+/// The guests the user added and removed between `opened` and `saved`, applied to `now`.
+fn merged_guests(mut now: Vec<Guest>, opened: &[Guest], saved: &[Guest]) -> Vec<Guest> {
+    let has = |guests: &[Guest], guest: &Guest| {
+        guests
+            .iter()
+            .any(|other| other.email.eq_ignore_ascii_case(&guest.email))
+    };
+    now.retain(|guest| has(saved, guest) || !has(opened, guest));
+    for guest in saved {
+        if !has(opened, guest) && !has(&now, guest) {
+            now.push(guest.clone());
+        }
+    }
+    now
 }
 
 async fn load_accounts(
@@ -582,6 +810,11 @@ impl CalendarSource for DeviceSource {
             .iter()
             .filter(|o| o.intersects_dates(start, end))
             .cloned()
+            .chain(crate::data::project_contact_birthdays(
+                &self.contacts,
+                start,
+                end,
+            ))
             .collect()
     }
 
@@ -658,6 +891,12 @@ impl CalendarSource for DeviceSource {
                     self.requested_range = None;
                 }
                 Msg::FetchedForForm(event, key) => self.fetched.push_back((*event, key)),
+                Msg::MeetingReply(calendar, meeting, result) => {
+                    match self.pending_meeting_replies.remove(&meeting).flatten() {
+                        Some(next) => self.send_meeting_reply(calendar, meeting, next),
+                        None => self.meeting_feedback.push_back(result),
+                    }
+                }
                 Msg::Restored => {
                     self.error = None;
                     self.loaded_range = None;
@@ -696,9 +935,15 @@ impl CalendarSource for DeviceSource {
                     self.requested_range = None;
                     self.org_follows = self.store.person_calendars().unwrap_or_default();
                 }
-                Msg::OrgSearch { seq, groups } => {
-                    if seq == self.org_search_seq {
-                        self.org_search_groups = groups.into_iter().map(group_from_store).collect();
+                Msg::OrgSearch {
+                    target,
+                    seq,
+                    groups,
+                } => {
+                    let search = self.directory_search(target);
+                    if seq == search.seq {
+                        search.groups = groups.into_iter().map(group_from_store).collect();
+                        self.remember_guests();
                     }
                 }
                 Msg::OrgAdded { source, result } => match result {
@@ -749,6 +994,11 @@ impl CalendarSource for DeviceSource {
                 }
                 Msg::OrgOverlays(overlays) => {
                     self.org_overlays = overlays;
+                }
+                Msg::Suggestions(seq, result) => {
+                    if seq == self.suggestion_seq {
+                        self.suggestions = Some(result);
+                    }
                 }
             }
         }
@@ -834,6 +1084,30 @@ impl CalendarSource for DeviceSource {
             })
     }
 
+    fn rejected_change(&self) -> Option<String> {
+        self.rejected.as_ref().map(|change| {
+            format!(
+                "Không lưu được “{}” lên {}. Thử lại hoặc bỏ thay đổi này.",
+                change.title, change.account
+            )
+        })
+    }
+
+    fn discard_rejected_change(&mut self) {
+        if let Some(change) = self.rejected.take() {
+            let store = self.store.clone();
+            self.spawn(async move {
+                match store
+                    .discard_change(change.calendar, &change.event_id)
+                    .await
+                {
+                    Ok(()) => Msg::Restored,
+                    Err(err) => Msg::Failed(store_error_text(err)),
+                }
+            });
+        }
+    }
+
     fn retry_sync(&mut self) {
         let ids: Vec<AccountId> = self
             .groups
@@ -895,6 +1169,36 @@ impl CalendarSource for DeviceSource {
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
         });
+    }
+
+    fn provider_meeting(&self, event_id: &str, key: &str) -> Option<vietcal_store::MeetingDetails> {
+        let calendar = *self.event_calendar.get(event_id)?;
+        self.store
+            .meeting_details(calendar, event_id, Some(key))
+            .ok()
+            .flatten()
+    }
+
+    fn respond_provider_rsvp(
+        &mut self,
+        event_id: &str,
+        key: &str,
+        response: vietcal_client::Response,
+    ) -> bool {
+        let Some(&calendar) = self.event_calendar.get(event_id) else {
+            return false;
+        };
+        let meeting = (event_id.to_owned(), key.to_owned());
+        if let Some(next) = self.pending_meeting_replies.get_mut(&meeting) {
+            *next = Some(response);
+        } else {
+            self.send_meeting_reply(calendar, meeting, response);
+        }
+        true
+    }
+
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        self.meeting_feedback.pop_front()
     }
 
     fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
@@ -969,15 +1273,17 @@ impl CalendarSource for DeviceSource {
                 Ok(current) => current,
                 Err(err) => return Msg::Failed(store_error_text(err)),
             };
-            // Apply only what this edit changed, so a drag keeps an exception's own fields.
-            let input = match (scope, instance_key.as_deref(), previous) {
-                (Scope::This, Some(key), Some(previous)) if latest.event.repeat.is_some() => {
-                    match this_occurrence(&store, calendar, &id, key, &previous, &input).await {
+            // Apply only what this edit changed. A sync may have brought new guests since the
+            // form was opened, and a drag keeps an exception's own fields.
+            let input = match previous {
+                Some(previous) => {
+                    let key = instance_key.as_deref();
+                    match merged_edit(&store, calendar, &id, key, &previous, &input).await {
                         Ok(merged) => merged,
                         Err(err) => return Msg::Failed(store_error_text(err)),
                     }
                 }
-                _ => input,
+                None => input,
             };
             match store
                 .mutate_undoable(
@@ -1038,7 +1344,9 @@ impl CalendarSource for DeviceSource {
                 Ok((_, restore)) => Msg::Mutated(Box::new(MutationOutcome::Deleted {
                     scope,
                     event_id: id,
-                    previous: Some(Box::new(latest.event)),
+                    // Without a restore point there is no undo: creating the event again would
+                    // send someone else's meeting as our own.
+                    previous: restore.is_some().then(|| Box::new(latest.event)),
                     restore,
                 })),
                 Err(err) => Msg::Failed(store_error_text(err)),
@@ -1174,7 +1482,11 @@ impl CalendarSource for DeviceSource {
         self.store.set_org_session(session);
         self.org_follows = self.store.person_calendars().unwrap_or_default();
         self.org_overlays.clear();
-        self.org_search_groups.clear();
+        for search in [&mut self.sidebar_directory, &mut self.guest_directory] {
+            search.begin("");
+            search.groups.clear();
+        }
+        self.found_guests.clear();
     }
 
     fn org_follows(&self) -> Option<Vec<FollowedPerson>> {
@@ -1202,19 +1514,19 @@ impl CalendarSource for DeviceSource {
     }
 
     fn org_search_people(&mut self, query: &str, _ctx: &egui::Context) {
-        self.org_search_seq = self.org_search_seq.wrapping_add(1);
-        let seq = self.org_search_seq;
-        self.org_search_query = query.to_string();
-        let q = query.trim().to_string();
-        let store = self.store.clone();
-        self.spawn(async move {
-            let groups = store.search_people(&q).await;
-            Msg::OrgSearch { seq, groups }
-        });
+        self.search_directory(DirectoryTarget::Sidebar, query);
     }
 
-    fn org_search_groups(&self, _query: &str) -> Vec<OrgSearchGroup> {
-        self.org_search_groups.clone()
+    fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.sidebar_directory.groups(query)
+    }
+
+    fn search_guest_directory(&mut self, query: &str, _ctx: &egui::Context) {
+        self.search_directory(DirectoryTarget::Guests, query);
+    }
+
+    fn guest_directory_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.guest_directory.groups(query)
     }
 
     fn org_add_person(
@@ -1255,7 +1567,7 @@ impl CalendarSource for DeviceSource {
         let Some(store_source) = source.to_store() else {
             return;
         };
-        self.org_consent_pending_query = Some(self.org_search_query.clone());
+        self.org_consent_pending_query = Some(self.sidebar_directory.query.clone());
         let store = self.store.clone();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
@@ -1376,31 +1688,7 @@ impl CalendarSource for DeviceSource {
             start: local_naive_to_utc(start),
             end: local_naive_to_utc(end),
         };
-        let mut resolved: Vec<(String, Option<Subject>)> = Vec::with_capacity(subjects.len());
-        for email in subjects {
-            let subject = self
-                .org_follows
-                .iter()
-                .find(|f| f.person.email.eq_ignore_ascii_case(email))
-                .map(|f| Subject::Follow(f.id))
-                .or_else(|| {
-                    self.org_search_groups.iter().find_map(|g| {
-                        let store_src = g.source.to_store()?;
-                        g.people
-                            .iter()
-                            .find(|p| p.email.eq_ignore_ascii_case(email))
-                            .map(|p| Subject::Person {
-                                source: store_src,
-                                person: StorePerson {
-                                    opaque_id: p.opaque_id.clone(),
-                                    name: p.name.clone(),
-                                    email: p.email.clone(),
-                                },
-                            })
-                    })
-                });
-            resolved.push((email.to_lowercase(), subject));
-        }
+        let resolved = self.free_busy_subjects(subjects);
         let store = self.store.clone();
         self.spawn(async move {
             let query_subjects: Vec<Subject> =
@@ -1444,6 +1732,124 @@ impl CalendarSource for DeviceSource {
 
     fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
         self.org_free_busy_result.take()
+    }
+
+    fn contacts(&self) -> &[Contact] {
+        &self.contacts
+    }
+
+    fn create_contact(&mut self, input: ContactInput, _ctx: &egui::Context) {
+        let result = self.store.save_contact(None, &input);
+        self.contacts_changed(result, "Đã lưu liên hệ.");
+    }
+
+    fn update_contact(&mut self, id: &str, input: ContactInput, _ctx: &egui::Context) {
+        let result = self.store.save_contact(Some(id), &input);
+        self.contacts_changed(result, "Đã lưu liên hệ.");
+    }
+
+    fn delete_contact(&mut self, id: &str, _ctx: &egui::Context) {
+        let result = self.store.delete_contact(id);
+        self.contacts_changed(result, "Đã xóa liên hệ.");
+    }
+
+    fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
+        self.contact_feedback.pop_front()
+    }
+
+    fn working_hours(&self) -> Vec<Window> {
+        self.working_hours.clone()
+    }
+
+    fn set_working_hours(&mut self, hours: Vec<Window>) {
+        let saved = serde_json::to_string(&hours)
+            .map_err(StoreError::from)
+            .and_then(|value| self.store.set_working_hours(&value));
+        match saved {
+            Ok(()) => self.working_hours = hours,
+            Err(err) => self.error = Some(store_error_text(err)),
+        }
+    }
+
+    /// Without a server `user_ids` holds the guests' email addresses.
+    fn fetch_suggestions(&mut self, input: AvailabilityInput, _ctx: &egui::Context) {
+        self.suggestion_seq += 1;
+        self.suggestions = None;
+        let seq = self.suggestion_seq;
+        let parse =
+            |s: &str| chrono::DateTime::parse_from_rfc3339(s).map(|t| t.with_timezone(&Utc));
+        let (Ok(start), Ok(end)) = (parse(&input.range.start), parse(&input.range.end)) else {
+            self.suggestions = Some(Ok(Vec::new()));
+            return;
+        };
+        let guests: Vec<Subject> = self
+            .free_busy_subjects(&input.user_ids)
+            .into_iter()
+            .filter_map(|(_, subject)| subject)
+            .collect();
+        let calendars: Vec<CalendarId> = self
+            .calendars
+            .iter()
+            .filter_map(|c| parse_calendar(&c.id))
+            .collect();
+        let hours = self.working_hours.clone();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let local = |t: chrono::DateTime<Utc>| t.with_timezone(&Local).naive_local();
+            let mut busy = Vec::new();
+            for calendar in calendars {
+                let range = Range {
+                    start: input.range.start.clone(),
+                    end: input.range.end.clone(),
+                };
+                let items = match store.occurrences(calendar, range).await {
+                    Ok(items) => items,
+                    Err(err) => return Msg::Suggestions(seq, Err(store_error_text(err))),
+                };
+                busy.extend(
+                    items
+                        .into_iter()
+                        // A meeting the user declined does not take their time.
+                        .filter(|(item, _)| item.busy && item.answer != Some(Answer::No))
+                        .filter_map(|(item, _)| map_occurrence(item))
+                        .map(|occ| match occ.when {
+                            crate::data::When::Timed { start, end } => (start, end),
+                            crate::data::When::AllDay {
+                                start_date,
+                                end_date_exclusive,
+                            } => (
+                                start_date.and_time(chrono::NaiveTime::MIN),
+                                end_date_exclusive.and_time(chrono::NaiveTime::MIN),
+                            ),
+                        }),
+                );
+            }
+            if !guests.is_empty() {
+                for found in store.free_busy(UtcRange { start, end }, &guests).await {
+                    if let Availability::Known(ranges) = found {
+                        busy.extend(ranges.into_iter().map(|r| (local(r.start), local(r.end))));
+                    }
+                }
+            }
+            let slots = crate::hours::free_slots(
+                &hours,
+                local(start).date(),
+                local(end).date(),
+                input.duration_minutes,
+                &busy,
+            );
+            Msg::Suggestions(
+                seq,
+                Ok(slots
+                    .into_iter()
+                    .filter_map(|(start, end)| crate::hours::zoned_slot(&Local, start, end))
+                    .collect()),
+            )
+        });
+    }
+
+    fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
+        self.suggestions.take()
     }
 }
 
@@ -1513,6 +1919,143 @@ mod not_found_tests {
         }
         assert!(!source.owns_event("e1"), "stale selection forgotten");
         assert_eq!(source.error(), None);
+    }
+
+    #[test]
+    fn guest_directory_results_do_not_replace_sidebar_search() {
+        let (mut source, _rt) = open_source("directory-results");
+        let send_result = |source: &mut DeviceSource, target, query, name: &str| {
+            let seq = source.directory_search(target).begin(query);
+            source
+                .tx
+                .send(Msg::OrgSearch {
+                    target,
+                    seq,
+                    groups: vec![PeopleGroup {
+                        source: StoreOrgSource::Google(vietcal_store::DEVICE_ACCOUNT),
+                        label: "Company directory".into(),
+                        status: vietcal_store::GroupStatus::Ready,
+                        people: vec![StorePerson {
+                            opaque_id: name.into(),
+                            name: name.into(),
+                            email: format!("{query}@example.com"),
+                        }],
+                    }],
+                })
+                .unwrap();
+        };
+
+        send_result(&mut source, DirectoryTarget::Sidebar, "an", "An");
+        send_result(&mut source, DirectoryTarget::Guests, "binh", "Bình");
+        source.poll();
+
+        assert_eq!(source.org_search_groups("an")[0].people[0].name, "An");
+        assert_eq!(
+            source.guest_directory_groups("binh")[0].people[0].name,
+            "Bình"
+        );
+        assert!(source.org_search_groups("binh").is_empty());
+        assert!(source.guest_directory_groups("an").is_empty());
+
+        // A guest picked from an earlier search can still be asked for free/busy.
+        send_result(&mut source, DirectoryTarget::Guests, "chi", "Chi");
+        source.poll();
+        let guests = [
+            "Binh@example.com".to_string(),
+            "chi@example.com".to_string(),
+        ];
+        assert!(
+            source
+                .free_busy_subjects(&guests)
+                .iter()
+                .all(|(_, subject)| subject.is_some())
+        );
+    }
+
+    #[test]
+    fn a_second_answer_is_sent_after_the_first() {
+        use vietcal_client::{Reply, Response};
+        let (mut source, _rt) = open_source("reply");
+        let calendar = CalendarId::from_str(&uuid_str()).unwrap();
+        source.event_calendar.insert("e1".into(), calendar);
+        let reply = |answer| Response {
+            answer,
+            note: String::new(),
+        };
+        let meeting = ("e1".to_string(), "k".to_string());
+        assert!(source.respond_provider_rsvp("e1", "k", reply(Reply::Yes)));
+        assert!(source.respond_provider_rsvp("e1", "k", reply(Reply::No)));
+        assert_eq!(
+            source.pending_meeting_replies[&meeting],
+            Some(reply(Reply::No))
+        );
+        let mut feedback = None;
+        for _ in 0..200 {
+            source.poll();
+            feedback = source.take_rsvp_feedback();
+            if feedback.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(feedback.is_some());
+        assert!(source.pending_meeting_replies.is_empty());
+        assert!(
+            source.take_rsvp_feedback().is_none(),
+            "one result, the last"
+        );
+    }
+
+    #[test]
+    fn a_form_keeps_guests_a_sync_brought_after_it_was_opened() {
+        let (source, rt) = open_source("merge");
+        let calendar = vietcal_store::DEVICE_CALENDAR;
+        let guest = |email: &str| Guest {
+            email: email.into(),
+            name: None,
+        };
+        // A sync brought D after the form was opened with A and B; the user swapped B for C.
+        let list = |names: &[&str]| names.iter().map(|name| guest(name)).collect::<Vec<_>>();
+        assert_eq!(
+            merged_guests(
+                list(&["A@x.test", "b@x.test", "d@x.test"]),
+                &list(&["a@x.test", "b@x.test"]),
+                &list(&["a@x.test", "c@x.test"]),
+            ),
+            list(&["A@x.test", "d@x.test", "c@x.test"])
+        );
+        // The guest list was not read yet when the form was opened.
+        assert_eq!(
+            merged_guests(list(&["a@x.test"]), &[], &[]),
+            list(&["a@x.test"])
+        );
+        rt.block_on(async {
+            let day = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+            let mut quick = crate::widgets::popovers::QuickCreateState::new(
+                day,
+                540,
+                600,
+                egui::Rect::NOTHING,
+                calendar.to_string(),
+            );
+            quick.title = "Họp".into();
+            let created = source
+                .store
+                .create_event(calendar, quick.to_event_input("Asia/Ho_Chi_Minh"))
+                .await
+                .unwrap()
+                .event;
+            // Opened with B, which the web removed since then; the user adds C.
+            let mut opened = created.clone();
+            opened.guests = vec![guest("b@example.test")];
+            let mut input = event_to_input(&opened);
+            input.guests.push(guest("c@example.test"));
+            let merged = merged_edit(&source.store, calendar, &created.id, None, &opened, &input)
+                .await
+                .unwrap();
+            assert_eq!(merged.guests, vec![guest("c@example.test")]);
+            assert_eq!(merged.title, "Họp");
+        });
     }
 
     fn uuid_str() -> String {

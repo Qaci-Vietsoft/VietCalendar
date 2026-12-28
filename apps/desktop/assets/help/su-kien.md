@@ -61,6 +61,6 @@ Tiếp theo: [Mời khách và trả lời](/help/moi-khach)
 
 ## Nhắc nhở sự kiện
 
-Trong trình sửa sự kiện, thêm **Nhắc nhở** và chọn thời gian báo trước. Chọn **Trong ứng dụng** để nhận thông báo của hệ điều hành hoặc **Email** để nhận thư từ máy chủ.
+Trong trình sửa sự kiện, thêm **Nhắc nhở** và chọn thời gian báo trước. Chọn **Trong ứng dụng** để nhận thông báo của hệ điều hành hoặc **Email** (chỉ có trên lịch Google) để nhận thư nhắc do Google gửi.
 
 Vào **Cài đặt** để bật **Thông báo máy tính** và bấm **Thử thông báo**. Nếu hệ điều hành hỏi, hãy cho phép gửi thông báo. Để VietCalendar tiếp tục chạy khi thu nhỏ cửa sổ. Khi mất mạng, ứng dụng vẫn báo các sự kiện đã đồng bộ. Bấm thông báo để mở đúng lần diễn ra của sự kiện.

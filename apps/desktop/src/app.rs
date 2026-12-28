@@ -9,8 +9,11 @@ use crate::data::{
     birthdays_calendar, event_to_input, format_local_rfc3339,
 };
 use crate::fonts::{font_bold, font_medium};
+use crate::hours::HoursForm;
 use crate::icons::paint_vietcalendar_logo;
-use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
+use crate::local::{
+    AccountGroup, DeviceSource, EmptySource, calendar_kind, default_store_root, store_error_text,
+};
 use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
 use crate::notifications::AlarmManager;
 use crate::org::{AddPersonOutcome, OrgPerson, OrgSource};
@@ -120,6 +123,7 @@ pub struct VietCalendarApp {
     single_instance_ctx_set: bool,
     session: Option<AuthSession>,
     pub server_url: String,
+    hours_form: HoursForm,
     pub login_email: String,
     pub login_password: String,
 
@@ -276,6 +280,7 @@ impl VietCalendarApp {
             single_instance_ctx_set: false,
             session: None,
             server_url: default_server_url(),
+            hours_form: HoursForm::default(),
             login_email: String::new(),
             login_password: String::new(),
             source,
@@ -364,9 +369,10 @@ impl VietCalendarApp {
         app.store_root = store_root;
         app.auth_state = AuthUiState::Local;
         app.source = Box::new(EmptySource);
-        app.activate_feco_on_auth = std::env::var("FECO_LAUNCH_CODE")
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
+        app.activate_feco_on_auth = app.server_configured()
+            && std::env::var("FECO_LAUNCH_CODE")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
         app
     }
 
@@ -434,6 +440,7 @@ impl VietCalendarApp {
             single_instance_ctx_set: false,
             session: None,
             server_url,
+            hours_form: HoursForm::default(),
             login_email: String::new(),
             login_password: String::new(),
             source: Box::new(InMemoryFixtureSource::new(today)),
@@ -525,6 +532,11 @@ impl VietCalendarApp {
             self.auth_state,
             AuthUiState::SignedIn | AuthUiState::Fixture | AuthUiState::Local
         )
+    }
+
+    /// Server features are offered only for an explicitly configured server.
+    pub fn server_configured(&self) -> bool {
+        !self.server_url.trim().is_empty()
     }
 
     /// `true` when an F-Eco session is active (server collaboration available).
@@ -738,6 +750,14 @@ impl VietCalendarApp {
         end: NaiveDateTime,
         ctx: &egui::Context,
     ) {
+        if self
+            .source
+            .provider_meeting(&occ.event_id, &occ.instance_key)
+            .is_some_and(|meeting| !meeting.editable)
+        {
+            self.status_hint = Some("Bạn là khách mời nên không đổi được giờ họp.".to_string());
+            return;
+        }
         self.source
             .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
         self.pending_drag = Some((occ, start, end));
@@ -864,22 +884,27 @@ impl VietCalendarApp {
         if !self.is_signed_in() {
             return;
         }
-        // Ctrl/Cmd+Z undo works when no text input has focus
-        if !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z))
-        {
-            self.perform_undo(ctx);
-            return;
-        }
-
         let modal_open = self.quick_create.is_some()
             || self.event_popover.is_some()
             || self.event_editor.is_some()
             || self.scope_dialog.is_some()
             || self.manual.open
-            || self.shortcuts_open;
+            || self.shortcuts_open
+            || self.tour.open
+            || self.bell_menu_open
+            || self.ics_dialog.open
+            || self.contacts_dialog.open
+            || self.timetable_dialog.open
+            || self.subscription_dialog.open
+            || self.history_dialog.open
+            || self.account_dialog.screen != AccountScreen::Closed
+            || self.source.active_conflict().is_some();
 
         if ctx.egui_wants_keyboard_input() || modal_open {
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
+            self.perform_undo(ctx);
             return;
         }
 
@@ -972,6 +997,9 @@ impl VietCalendarApp {
                     && !url.trim().is_empty()
                 {
                     self.server_url = url.trim().to_string();
+                }
+                if !self.server_configured() {
+                    continue;
                 }
                 self.auth_error = None;
                 self.auth_status = Some("Đang nhận phiên mới từ F-Launcher...".to_string());
@@ -1069,6 +1097,10 @@ impl VietCalendarApp {
     }
 
     fn sign_out(&mut self) {
+        if self.source.pending_mutations_count() > 0 {
+            self.status_hint = Some(store_error_text(vietcal_store::StoreError::PendingChanges));
+            return;
+        }
         self.alarm_manager.stop_live();
         if let Some(session) = &self.session {
             wipe_account_cache(None, &session.user.id);
@@ -1809,6 +1841,11 @@ impl eframe::App for VietCalendarApp {
             None
         };
 
+        let working_hours = self.source.working_hours();
+        if !self.settings_menu_open {
+            self.hours_form = HoursForm::from_windows(&working_hours);
+        }
+
         // Top Header (VietSoft Topbar, 76px)
         egui::Panel::top("header_panel")
             .frame(Frame::new().fill(tokens.card))
@@ -1823,6 +1860,7 @@ impl eframe::App for VietCalendarApp {
                         user_initials: &initials,
                         user_name: user_name.as_deref(),
                         server_url: &mut self.server_url,
+                        hours_form: &mut self.hours_form,
                         is_authenticated,
                         device_mode,
                         context_label,
@@ -1868,6 +1906,9 @@ impl eframe::App for VietCalendarApp {
                 }
                 if action.toggle_theme {
                     self.toggle_theme();
+                }
+                if let Some(hours) = action.set_working_hours {
+                    self.source.set_working_hours(hours);
                 }
                 if let Some(m) = action.set_lunar_mode {
                     self.set_lunar_mode(m);
@@ -1933,6 +1974,7 @@ impl eframe::App for VietCalendarApp {
                 .map(|c| (c.id.clone(), c.visible))
                 .collect();
             let session_name = self.session.as_ref().map(|s| s.user.name.clone());
+            let server_configured = self.server_configured();
             egui::Panel::left("sidebar_panel")
                 .resizable(false)
                 .exact_size(ds::SIDEBAR_WIDTH)
@@ -1963,6 +2005,7 @@ impl eframe::App for VietCalendarApp {
                             account_groups: &self.account_groups,
                             collapsed_groups: &mut self.collapsed_groups,
                             session_name: session_name.as_deref(),
+                            server_configured,
                         },
                     );
                     add_anchor = side.add_anchor;
@@ -2023,7 +2066,17 @@ impl eframe::App for VietCalendarApp {
                 self.add_org_person(src, person, &ctx);
             }
             if let Some((_src, person)) = meet_with_req {
-                let cal_id = self.default_writable_calendar_id();
+                let mut cal_id = self.default_writable_calendar_id();
+                if !calendar_kind(&self.account_groups, &cal_id).supports_guests()
+                    && let Some(calendar) = self
+                        .account_groups
+                        .iter()
+                        .filter(|group| group.kind.supports_guests())
+                        .flat_map(|group| &group.calendars)
+                        .find(|calendar| calendar.writable && calendar.selected)
+                {
+                    cal_id.clone_from(&calendar.id);
+                }
                 self.event_editor = Some(EventEditorState::for_meeting_with(
                     &person,
                     self.anchor_date,
@@ -2211,6 +2264,7 @@ impl eframe::App for VietCalendarApp {
                                         auto_scroll_to_now: self.auto_scroll_to_now,
                                         draft: draft_slot.as_ref(),
                                         overlays: self.source.get_overlays(),
+                                        working_hours: &working_hours,
                                     },
                                     &mut self.time_grid_drag,
                                 );
@@ -2379,12 +2433,18 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventPopoverAction::Rsvp(resp) => {
                     let ev_id = pop.occ.event_id.clone();
-                    pop.occ.answer = match resp.answer {
-                        vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
-                        vietcal_client::Reply::No => AttendeeAnswer::No,
-                        vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
-                    };
-                    self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    if !self.source.respond_provider_rsvp(
+                        &ev_id,
+                        &pop.occ.instance_key,
+                        resp.clone(),
+                    ) {
+                        pop.occ.answer = match resp.answer {
+                            vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
+                            vietcal_client::Reply::No => AttendeeAnswer::No,
+                            vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
+                        };
+                        self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    }
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::ProposeTime(timed) => {
@@ -2459,6 +2519,7 @@ impl eframe::App for VietCalendarApp {
                 .as_ref()
                 .map(|s| s.user.email.as_str())
                 .unwrap_or("");
+            ed.server_configured = self.server_configured();
             match show_event_editor(
                 &ctx,
                 &tokens,
@@ -2768,8 +2829,11 @@ impl eframe::App for VietCalendarApp {
         }
 
         // "Chưa đồng bộ" toast with a retry action
-        if let Some(message) = self.source.sync_failure() {
+        let rejected = self.source.rejected_change();
+        let can_discard = rejected.is_some();
+        if let Some(message) = rejected.or_else(|| self.source.sync_failure()) {
             let mut retry = false;
+            let mut discard = false;
             egui::Area::new(egui::Id::NULL.with("sync_failure_toast"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-24.0, -24.0])
                 .order(egui::Order::Foreground)
@@ -2789,10 +2853,10 @@ impl eframe::App for VietCalendarApp {
                                     .color(tokens.muted_fg),
                             );
                             ui.add_space(6.0);
-                            if ui
-                                .add(
+                            let button = |ui: &mut egui::Ui, label: &str| {
+                                ui.add(
                                     egui::Button::new(
-                                        RichText::new("Thử lại ngay")
+                                        RichText::new(label)
                                             .font(font_bold(ds::TEXT_SMALL))
                                             .color(tokens.link_color()),
                                     )
@@ -2800,13 +2864,18 @@ impl eframe::App for VietCalendarApp {
                                     .stroke(Stroke::NONE),
                                 )
                                 .clicked()
-                            {
-                                retry = true;
-                            }
+                            };
+                            ui.horizontal(|ui| {
+                                retry = button(ui, "Thử lại ngay");
+                                discard = can_discard && button(ui, "Bỏ thay đổi");
+                            });
                         });
                 });
             if retry {
                 self.source.retry_sync();
+            }
+            if discard {
+                self.source.discard_rejected_change();
             }
         }
 

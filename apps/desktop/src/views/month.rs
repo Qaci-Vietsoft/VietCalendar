@@ -3,7 +3,7 @@ use crate::fonts::font_bold;
 use crate::lunar::{LunarDisplayMode, holiday_day_type, holiday_labels, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
-use crate::views::{month_grid_days, weekday_short_vi};
+use crate::views::{line_in_width, month_grid_days, weekday_short_vi};
 use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 use egui::{Align2, CornerRadius, FontId, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -275,11 +275,12 @@ pub fn show_month_view(
                     });
                     if occ.is_all_day() {
                         cell_clip.rect_filled(item_rect, CornerRadius::same(4), bg);
-                        cell_clip.text(
+                        line_in_width(
+                            &cell_clip,
                             pos2(item_rect.left() + 6.0, item_rect.center().y),
-                            Align2::LEFT_CENTER,
+                            item_rect.width() - 10.0,
                             &occ.title,
-                            FontId::proportional(11.5),
+                            11.5,
                             chip_text_color(bg),
                         );
                     } else {
@@ -292,11 +293,12 @@ pub fn show_month_view(
                             _ => String::new(),
                         };
                         let label = format!("{time_str}{}", occ.title);
-                        cell_clip.text(
+                        line_in_width(
+                            &cell_clip,
                             pos2(cell_rect.left() + 18.0, cy),
-                            Align2::LEFT_CENTER,
-                            label,
-                            FontId::proportional(11.5),
+                            item_rect.right() - cell_rect.left() - 18.0,
+                            &label,
+                            11.5,
                             tokens.ink,
                         );
                     }
