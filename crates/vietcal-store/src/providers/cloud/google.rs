@@ -90,7 +90,11 @@ impl Session {
                 let replacement = if item["status"] == "cancelled" {
                     None
                 } else {
-                    Some(decode(&item, zone.as_deref())?.body)
+                    let decoded = decode(&item, zone.as_deref())?;
+                    if let Some(meeting) = decoded.meeting {
+                        master.exception_meetings.insert(key.clone(), meeting);
+                    }
+                    Some(decoded.body)
                 };
                 master.exceptions.insert(key, replacement);
             }
@@ -214,6 +218,7 @@ pub(super) fn decode(item: &Value, calendar_zone: Option<&str>) -> Result<Snapsh
             }
         }
     }
+    meeting::read(Provider::Google, item, &mut snapshot);
     Ok(snapshot)
 }
 

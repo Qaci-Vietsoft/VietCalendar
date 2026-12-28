@@ -53,7 +53,7 @@ async fn linked(store: &Store) -> (AccountId, CalendarId, String) {
     let account = AccountId(Uuid::new_v4());
     let mut snapshot = Subscription {
         full: true,
-        cursor: None,
+        cursor: Some("synced".into()),
         changes: vec![RemoteChange {
             remote_id: "existing".into(),
             version: Some("\"old\"".into()),
@@ -414,6 +414,8 @@ async fn graph_transaction_id_on_create() {
                 locator: calendars[0].locator.clone(),
                 version: None,
                 remote_id: None,
+                previous: None,
+                restoring: false,
                 snapshot: Some(Snapshot::new(event("Graph event"))),
             },
         )
@@ -539,6 +541,8 @@ async fn ics_feed_http_pull_is_read_only() {
                 locator: "feed".into(),
                 remote_id: None,
                 version: None,
+                previous: None,
+                restoring: false,
                 snapshot: Some(Snapshot::new(event("Edit"))),
             },
         )
@@ -572,6 +576,8 @@ async fn google_reconciles_create_using_stable_operation_id() {
                 locator: "work".into(),
                 remote_id: None,
                 version: None,
+                previous: None,
+                restoring: false,
                 snapshot: Some(Snapshot::new(event("Added"))),
             },
         )
@@ -581,4 +587,1333 @@ async fn google_reconciles_create_using_stable_operation_id() {
     let requests = requests.await.unwrap();
     assert!(requests[0].contains(&format!("\"id\":\"{generated}\"")));
     assert!(requests[1].starts_with(&format!("GET /calendars/work/events/{generated} ")));
+}
+
+fn guest(email: &str) -> vietcal_client::Guest {
+    vietcal_client::Guest {
+        email: email.into(),
+        name: None,
+    }
+}
+
+fn provider_attendee(provider: Provider, email: &str) -> Value {
+    match provider {
+        Provider::Google => json!({
+            "email":email,"displayName":"Guest","optional":true,"responseStatus":"accepted"
+        }),
+        _ => json!({
+            "emailAddress":{"address":email,"name":"Guest"},"type":"optional",
+            "status":{"response":"accepted"}
+        }),
+    }
+}
+
+fn meeting_item(provider: Provider, version: &str, title: &str, guests: &[&str]) -> Value {
+    let mut item = if provider == Provider::Google {
+        let mut event = google_item(&format!("\"{version}\""), title);
+        event["reminders"] =
+            json!({"useDefault":false,"overrides":[{"method":"email","minutes":30}]});
+        event
+    } else {
+        let mut event = graph_item();
+        event["subject"] = json!(title);
+        event["changeKey"] = json!(version);
+        event["isOrganizer"] = json!(true);
+        event
+    };
+    item["attendees"] = json!(
+        guests
+            .iter()
+            .map(|email| provider_attendee(provider, email))
+            .collect::<Vec<_>>()
+    );
+    item
+}
+
+fn event_page(provider: Provider, item: Value) -> Value {
+    if provider == Provider::Google {
+        json!({"items":[item],"nextSyncToken":"cursor"})
+    } else {
+        json!({"value":[item]})
+    }
+}
+
+fn request_body(request: &str) -> Value {
+    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap()
+}
+
+async fn select_provider(store: &Store, account: AccountId, provider: Provider) {
+    store
+        .db()
+        .unwrap()
+        .execute(
+            "UPDATE account SET provider=?1 WHERE id=?2",
+            params![provider.key(), account.to_string()],
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn existing_provider_meetings_keep_guests_and_answers_on_edit_and_retry() {
+    use vietcal_client::Answer;
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let profile = Profile::new();
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        let (account, calendar, id) = linked(&store).await;
+        select_provider(&store, account, provider).await;
+        let existing = ["kept@example.test", "removed@example.test"];
+        let after = ["kept@example.test", "added@example.test"];
+        let initial = meeting_item(provider, "old", "Original", &existing);
+        let edited = meeting_item(provider, "edited", "Edited", &existing);
+        let replaced = meeting_item(provider, "guest-change", "Edited", &after);
+        let (base, requests) = mock(vec![
+            ("200 OK", event_page(provider, initial.clone()).to_string()),
+            ("200 OK", initial.to_string()),
+            ("200 OK", edited.to_string()),
+            ("200 OK", edited.to_string()),
+            ("500 Internal Server Error", String::new()),
+            ("200 OK", replaced.to_string()),
+            ("200 OK", replaced.to_string()),
+            ("204 No Content", String::new()),
+        ])
+        .await;
+        let adapter = Adapter::Cloud(Session {
+            base,
+            token: "fake".into(),
+            provider,
+        });
+        let mut pulled = adapter
+            .pull(&store.0.http, "test@example.com", None, None)
+            .await
+            .unwrap();
+        sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
+        let details = store.meeting_details(calendar, &id, None).unwrap().unwrap();
+        assert_eq!(details.attendees[0].answer, Answer::Yes);
+
+        let original = store.event(calendar, &id).await.unwrap().0;
+        let mut input: EventInput =
+            serde_json::from_value(serde_json::to_value(original).unwrap()).unwrap();
+        if provider == Provider::Google {
+            assert_eq!(
+                input.reminders,
+                vec![Reminder {
+                    channel: ReminderChannel::Email,
+                    minutes_before: 30
+                }]
+            );
+        }
+        input.title = "Edited".into();
+        store
+            .update_event(calendar, &id, input.clone(), Scope::All, None)
+            .await
+            .unwrap();
+        store.push_outbox(account, &adapter).await.unwrap();
+
+        input.guests.remove(1);
+        input.guests.push(guest(after[1]));
+        store
+            .update_event(calendar, &id, input, Scope::All, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.push_outbox(account, &adapter).await,
+            Err(StoreError::Offline)
+        );
+        assert_eq!(
+            store.event(calendar, &id).await.unwrap().2,
+            EventSync::Pending
+        );
+        store.push_outbox(account, &adapter).await.unwrap();
+        store
+            .delete_event(calendar, &id, Scope::All, None)
+            .await
+            .unwrap();
+        store.push_outbox(account, &adapter).await.unwrap();
+
+        let requests = requests.await.unwrap();
+        assert_eq!(
+            request_body(&requests[2]),
+            if provider == Provider::Google {
+                json!({"summary":"Edited"})
+            } else {
+                json!({"subject":"Edited"})
+            }
+        );
+        // The organizer renamed the meeting, so Google tells its guests.
+        assert_eq!(
+            requests[2].contains("?sendUpdates=all"),
+            provider == Provider::Google
+        );
+        let body = request_body(&requests[4]);
+        let guests = body["attendees"].as_array().unwrap();
+        assert_eq!(guests.len(), 2);
+        assert!(!requests[4].contains("removed@example.test"));
+        assert!(requests[4].contains("added@example.test"));
+        assert!(requests[4].contains("optional"));
+        if provider == Provider::Google {
+            assert_eq!(guests[0]["responseStatus"], "accepted");
+            assert!(requests[4].contains("?sendUpdates=all"));
+            assert!(requests[7].contains("?sendUpdates=all"));
+        }
+        assert!(requests[5].starts_with("GET "));
+        assert!(requests[7].starts_with("DELETE "));
+    }
+}
+
+#[tokio::test]
+async fn meeting_create_retries_keep_one_provider_operation_identity() {
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let profile = Profile::new();
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        let (account, calendar, _) = linked(&store).await;
+        select_provider(&store, account, provider).await;
+        let mut input = event("Meeting");
+        input.guests.push(guest("guest@example.test"));
+        if provider == Provider::Google {
+            input.reminders.push(Reminder {
+                channel: ReminderChannel::Email,
+                minutes_before: 30,
+            });
+        }
+        let id = store.create_event(calendar, input).await.unwrap().event.id;
+        let operation: String = store
+            .db()
+            .unwrap()
+            .query_row("SELECT operation FROM outbox", [], |row| row.get(0))
+            .unwrap();
+        let mut written = meeting_item(provider, "new", "Meeting", &["guest@example.test"]);
+        written["id"] = if provider == Provider::Google {
+            json!(google::operation_id(&operation))
+        } else {
+            json!("new-remote")
+        };
+        let written = written.to_string();
+        let mut replies = vec![("503 Service Unavailable", String::new())];
+        if provider == Provider::Google {
+            replies.extend([("409 Conflict", String::new()), ("200 OK", written)]);
+        } else {
+            replies.push(("201 Created", written));
+        }
+        let (base, requests) = mock(replies).await;
+        let adapter = Adapter::Cloud(Session {
+            base,
+            token: "fake".into(),
+            provider,
+        });
+        assert_eq!(
+            store.push_outbox(account, &adapter).await,
+            Err(StoreError::Offline)
+        );
+        assert_eq!(
+            store.event(calendar, &id).await.unwrap().2,
+            EventSync::Pending
+        );
+        drop(store);
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        store.push_outbox(account, &adapter).await.unwrap();
+        assert_eq!(
+            store.event(calendar, &id).await.unwrap().2,
+            EventSync::Synced
+        );
+        let requests = requests.await.unwrap();
+        let body = request_body(&requests[0]);
+        assert_eq!(request_body(&requests[1]), body);
+        assert!(requests[0].contains("guest@example.test"));
+        if provider == Provider::Google {
+            assert!(requests[0].contains("?sendUpdates=all"));
+            assert!(requests[2].contains(body["id"].as_str().unwrap()));
+            assert_eq!(body["reminders"]["overrides"][1]["method"], "email");
+        } else {
+            assert!(body["transactionId"].is_string());
+        }
+    }
+}
+
+#[tokio::test]
+async fn provider_reply_targets_only_current_attendee_and_recurring_instance() {
+    use vietcal_client::{Answer, Reply, Response as MeetingReply};
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let mut item = meeting_item(
+            provider,
+            "old",
+            "Invitation",
+            &["self@example.test", "other@example.test"],
+        );
+        if provider == Provider::Google {
+            item["attendees"][0]["self"] = json!(true);
+            item["attendees"][0]["responseStatus"] = json!("needsAction");
+        } else {
+            item["isOrganizer"] = json!(false);
+            item["organizer"] = json!({"emailAddress":{"address":"host@example.test"}});
+            item["responseStatus"] = json!({"response":"notResponded"});
+        }
+        let time = chrono::DateTime::parse_from_rfc3339("2026-12-13T02:00:00Z")
+            .unwrap()
+            .to_utc();
+        let instances = if provider == Provider::Google {
+            json!({"items":[{"id":"instance"}]})
+        } else {
+            json!({"value":[{"id":"instance","originalStart":time.to_rfc3339()}]})
+        };
+        let mut replies = vec![("200 OK", instances.to_string())];
+        for _ in 0..3 {
+            replies.extend([
+                ("200 OK", item.to_string()),
+                ("202 Accepted", String::new()),
+            ]);
+        }
+        let (base, requests) = mock(replies).await;
+        let session = Session {
+            base,
+            token: "fake".into(),
+            provider,
+        };
+        let decoded = session.decode(&item).unwrap().meeting.unwrap();
+        assert_eq!(decoded.answer, Some(Answer::Pending));
+        assert!(!decoded.editable);
+        let profile = Profile::new();
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        let (account, calendar, event_id) = linked(&store).await;
+        select_provider(&store, account, provider).await;
+        let mut subscription = Subscription {
+            changes: vec![RemoteChange {
+                remote_id: "existing".into(),
+                snapshot: Some(session.decode(&item).unwrap()),
+                version: session.version(&item),
+            }],
+            cursor: None,
+            full: true,
+        };
+        sync::apply_pull(&store.db().unwrap(), calendar, &mut subscription).unwrap();
+        assert_eq!(
+            store
+                .update_event(calendar, &event_id, event("Invalid edit"), Scope::All, None)
+                .await
+                .err(),
+            Some(StoreError::ReadOnly),
+        );
+        let http = reqwest::Client::new();
+        let id = session
+            .reply_instance(&http, "test@example.com", "series", time)
+            .await
+            .unwrap();
+        for answer in [Reply::Yes, Reply::No, Reply::Maybe] {
+            session
+                .reply(
+                    &http,
+                    "test@example.com",
+                    &id,
+                    MeetingReply {
+                        answer,
+                        note: "Reply".into(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        let requests = requests.await.unwrap();
+        assert!(requests[0].contains("/series/instances?"));
+        for (index, (google, graph)) in [
+            ("accepted", "accept"),
+            ("declined", "decline"),
+            ("tentative", "tentativelyAccept"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request = &requests[2 + index * 2];
+            let body = request_body(request);
+            if provider == Provider::Google {
+                assert!(request.contains("/instance?sendUpdates=all"));
+                assert_eq!(body["attendeesOmitted"], true);
+                assert_eq!(body["attendees"].as_array().unwrap().len(), 1);
+                assert_eq!(body["attendees"][0]["email"], "self@example.test");
+                assert_eq!(body["attendees"][0]["responseStatus"], google);
+            } else {
+                assert!(request.starts_with(&format!("POST /me/events/instance/{graph} ")));
+                assert_eq!(body, json!({"sendResponse":true,"comment":"Reply"}));
+            }
+        }
+    }
+}
+
+fn recurring_item(provider: Provider, version: &str) -> Value {
+    let mut item = meeting_item(provider, version, "Series", &["guest@example.test"]);
+    item["recurrence"] = if provider == Provider::Google {
+        json!(["RRULE:FREQ=DAILY;COUNT=4"])
+    } else {
+        json!({
+            "pattern":{"type":"daily","interval":1},
+            "range":{"type":"numbered","startDate":"2026-12-13","numberOfOccurrences":4}
+        })
+    };
+    item
+}
+
+#[tokio::test]
+async fn recurring_meetings_keep_guests_when_splitting_and_reject_unsupported_changes() {
+    for provider in [Provider::Google, Provider::Microsoft] {
+        let profile = Profile::new();
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        let (account, calendar, id) = linked(&store).await;
+        select_provider(&store, account, provider).await;
+        let provider_series = recurring_item(provider, "old");
+        let title_field = if provider == Provider::Google {
+            "summary"
+        } else {
+            "subject"
+        };
+        let mut whole_series = recurring_item(provider, "all");
+        whole_series[title_field] = json!("Renamed series");
+        let mut split_result = meeting_item(provider, "created", "Tail", &["guest@example.test"]);
+        split_result["id"] = json!("tail");
+        let (base, requests) = mock(vec![
+            (
+                "200 OK",
+                event_page(provider, provider_series.clone()).to_string(),
+            ),
+            ("200 OK", provider_series.to_string()),
+            ("200 OK", whole_series.to_string()),
+            ("200 OK", whole_series.to_string()),
+            ("200 OK", recurring_item(provider, "shortened").to_string()),
+            ("201 Created", split_result.to_string()),
+        ])
+        .await;
+        let adapter = Adapter::Cloud(Session {
+            base,
+            token: "fake".into(),
+            provider,
+        });
+        let mut pulled = adapter
+            .pull(&store.0.http, "test@example.com", None, None)
+            .await
+            .unwrap();
+        sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
+        let instances = store.occurrences(calendar, range()).await.unwrap();
+        let key = &instances[1].0.instance_key;
+        let shown = store
+            .event_for_form(calendar, &id, Some(key))
+            .await
+            .unwrap();
+        let mut input: EventInput =
+            serde_json::from_value(serde_json::to_value(shown).unwrap()).unwrap();
+        input.title = "Tail".into();
+        assert_eq!(
+            store
+                .update_event(calendar, &id, input.clone(), Scope::This, Some(key))
+                .await
+                .err(),
+            Some(StoreError::ProviderRecurrenceUnsupported),
+        );
+        if provider == Provider::Microsoft {
+            assert_eq!(
+                store
+                    .delete_event(calendar, &id, Scope::This, Some(key))
+                    .await,
+                Err(StoreError::ProviderRecurrenceUnsupported),
+            );
+        }
+        assert_eq!(store.accounts().await.unwrap()[1].unsynced, 0);
+
+        let mut all = input.clone();
+        all.title = "Renamed series".into();
+        store
+            .update_event(calendar, &id, all, Scope::All, Some(key))
+            .await
+            .unwrap();
+        store.push_outbox(account, &adapter).await.unwrap();
+
+        store
+            .update_event(calendar, &id, input, Scope::Following, Some(key))
+            .await
+            .unwrap();
+        store.push_outbox(account, &adapter).await.unwrap();
+        let requests = requests.await.unwrap();
+        assert!(requests[2].starts_with("PATCH "));
+        assert_eq!(
+            request_body(&requests[2]),
+            json!({(title_field):"Renamed series"})
+        );
+        assert!(requests[4].starts_with("PATCH "));
+        let shortened = request_body(&requests[4]);
+        assert!(shortened.get("attendees").is_none());
+        assert!(shortened["recurrence"].is_array() || shortened["recurrence"].is_object());
+        assert!(requests[5].starts_with("POST "));
+        assert_eq!(
+            request_body(&requests[5])["attendees"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(requests[5].contains("guest@example.test"));
+        if provider == Provider::Google {
+            assert!(requests[4].contains("?sendUpdates=all"));
+            assert!(requests[5].contains("?sendUpdates=all"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn google_cancels_one_occurrence_without_replacing_guests() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let (account, calendar, id) = linked(&store).await;
+    let initial = recurring_item(Provider::Google, "old");
+    let (base, requests) = mock(vec![
+        (
+            "200 OK",
+            event_page(Provider::Google, initial.clone()).to_string(),
+        ),
+        ("200 OK", initial.to_string()),
+        (
+            "200 OK",
+            recurring_item(Provider::Google, "edited").to_string(),
+        ),
+    ])
+    .await;
+    let adapter = Adapter::Cloud(Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Google,
+    });
+    let mut pulled = adapter
+        .pull(&store.0.http, "test@example.com", None, None)
+        .await
+        .unwrap();
+    sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
+    let items = store.occurrences(calendar, range()).await.unwrap();
+    store
+        .delete_event(calendar, &id, Scope::This, Some(&items[1].0.instance_key))
+        .await
+        .unwrap();
+    store.push_outbox(account, &adapter).await.unwrap();
+    let requests = requests.await.unwrap();
+    assert!(requests[2].starts_with("PATCH "));
+    assert!(requests[2].contains("?sendUpdates=all"));
+    assert!(requests[2].contains("EXDATE"));
+    assert!(request_body(&requests[2]).get("attendees").is_none());
+}
+
+#[tokio::test]
+async fn opening_v013_rows_replays_cloud_reads_and_preserves_pending_edits() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let (account, calendar, id) = linked(&store).await;
+    store
+        .create_event(DEVICE_CALENDAR, event("Local"))
+        .await
+        .unwrap();
+    {
+        // v0.1.3 stored exactly this shape in both the event and outbox, with no meeting metadata.
+        let db = store.db().unwrap();
+        db.execute("DELETE FROM setting WHERE key='provider_attendees_v1'", [])
+            .unwrap();
+        db.execute(
+            "UPDATE calendar SET cursor='v013' WHERE id=?1",
+            [calendar.to_string()],
+        )
+        .unwrap();
+        let snapshot = serde_json::to_string(&Snapshot::new(event("Pending v0.1.3 edit"))).unwrap();
+        db.execute(
+            "INSERT INTO outbox(operation,calendar,event,snapshot,deleted) VALUES ('v013-edit',?1,?2,?3,0)",
+            params![calendar.to_string(), id, snapshot],
+        ).unwrap();
+    }
+    drop(store);
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let cursor: Option<String> = store
+        .db()
+        .unwrap()
+        .query_row(
+            "SELECT cursor FROM calendar WHERE id=?1",
+            [calendar.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursor, None);
+    assert_eq!(store.accounts().await.unwrap()[1].unsynced, 1);
+    assert_eq!(
+        store.occurrences(DEVICE_CALENDAR, range()).await.unwrap()[0]
+            .0
+            .title,
+        "Local"
+    );
+
+    let current = meeting_item(Provider::Google, "old", "Original", &["guest@example.test"]);
+    let updated = meeting_item(
+        Provider::Google,
+        "edited",
+        "Pending v0.1.3 edit",
+        &["guest@example.test"],
+    );
+    let (base, requests) = mock(vec![
+        ("200 OK", current.to_string()),
+        ("200 OK", updated.to_string()),
+    ])
+    .await;
+    let adapter = Adapter::Cloud(Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Google,
+    });
+    store.push_outbox(account, &adapter).await.unwrap();
+    let requests = requests.await.unwrap();
+    assert!(requests[1].contains("?sendUpdates=all"));
+    assert!(request_body(&requests[1]).get("attendees").is_none());
+    assert_eq!(request_body(&requests[1])["summary"], "Pending v0.1.3 edit");
+}
+
+#[tokio::test]
+async fn outlook_keeps_a_legacy_email_reminder_across_provider_refreshes() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let (account, calendar, id) = linked(&store).await;
+    select_provider(&store, account, Provider::Microsoft).await;
+    let item = meeting_item(Provider::Microsoft, "old", "Original", &[]);
+    let email = Reminder {
+        channel: ReminderChannel::Email,
+        minutes_before: 30,
+    };
+    {
+        let mut legacy = Snapshot::new(event("Original"));
+        legacy.body.reminders.push(email.clone());
+        store
+            .db()
+            .unwrap()
+            .execute(
+                "UPDATE event SET snapshot=?1 WHERE calendar=?2 AND id=?3",
+                params![
+                    serde_json::to_string(&legacy).unwrap(),
+                    calendar.to_string(),
+                    id
+                ],
+            )
+            .unwrap();
+    }
+    let (base, requests) = mock(vec![
+        (
+            "200 OK",
+            event_page(Provider::Microsoft, item.clone()).to_string(),
+        ),
+        ("200 OK", event_page(Provider::Microsoft, item).to_string()),
+    ])
+    .await;
+    let adapter = Adapter::Cloud(Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Microsoft,
+    });
+    for _ in 0..2 {
+        let mut pulled = adapter
+            .pull(&store.0.http, "test@example.com", None, None)
+            .await
+            .unwrap();
+        sync::apply_pull(&store.db().unwrap(), calendar, &mut pulled).unwrap();
+        assert_eq!(
+            store.event(calendar, &id).await.unwrap().0.reminders,
+            vec![email.clone()]
+        );
+    }
+    requests.await.unwrap();
+}
+
+#[tokio::test]
+async fn google_notifies_on_changed_meetings_without_overwriting_attendees() {
+    let remote_id = "created-elsewhere".to_string();
+    let mut current = meeting_item(Provider::Google, "old", "Original", &["guest@example.test"]);
+    current["id"] = json!(remote_id);
+    let mut updated = current.clone();
+    updated["summary"] = json!("Changed");
+    updated["etag"] = json!("\"new\"");
+    let (base, requests) = mock(vec![
+        ("200 OK", current.to_string()),
+        ("200 OK", updated.to_string()),
+    ])
+    .await;
+    let session = Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Google,
+    };
+    let before = session.decode(&current).unwrap();
+    let mut after = before.clone();
+    after.body.title = "Changed".into();
+    let edit = Edit {
+        operation: "edit".into(),
+        event_id: "meeting".into(),
+        locator: "calendar".into(),
+        remote_id: Some(remote_id),
+        version: session.version(&current),
+        previous: Some(before),
+        restoring: false,
+        snapshot: Some(after),
+    };
+    assert!(matches!(
+        session.write(&reqwest::Client::new(), &edit).await.unwrap(),
+        WriteResult::Applied(Some(_))
+    ));
+    let requests = requests.await.unwrap();
+    assert!(requests[1].contains("?sendUpdates=all"));
+    assert_eq!(request_body(&requests[1]), json!({"summary":"Changed"}));
+}
+
+const BOTH: [Provider; 2] = [Provider::Google, Provider::Microsoft];
+type Replies = Vec<(&'static str, String)>;
+
+struct Linked {
+    _profile: Profile,
+    store: Store,
+    account: AccountId,
+    calendar: CalendarId,
+    id: String,
+    provider: Provider,
+}
+
+impl Linked {
+    /// A linked account that already pulled `item`.
+    async fn with(provider: Provider, item: &Value) -> Self {
+        let profile = Profile::new();
+        let store = Store::open(profile.0.clone()).await.unwrap();
+        let (account, calendar, id) = linked(&store).await;
+        select_provider(&store, account, provider).await;
+        let linked = Self {
+            _profile: profile,
+            store,
+            account,
+            calendar,
+            id,
+            provider,
+        };
+        linked.pull(item);
+        linked
+    }
+
+    fn session(&self, base: Url) -> Session {
+        Session {
+            base,
+            token: "fake".into(),
+            provider: self.provider,
+        }
+    }
+
+    fn pull(&self, item: &Value) {
+        let session = self.session(Url::parse("http://localhost/").unwrap());
+        let mut pulled = Subscription {
+            changes: vec![RemoteChange {
+                remote_id: "existing".into(),
+                snapshot: Some(session.decode(item).unwrap()),
+                version: session.version(item),
+            }],
+            cursor: Some("synced".into()),
+            full: true,
+        };
+        sync::apply_pull(&self.store.db().unwrap(), self.calendar, &mut pulled).unwrap();
+    }
+
+    /// Push against these replies and return the result and the requests, all of them used.
+    async fn push(&self, replies: Replies) -> (Result<(), StoreError>, Vec<String>) {
+        let (base, requests) = mock(replies).await;
+        let adapter = Adapter::Cloud(self.session(base));
+        let result = self.store.push_outbox(self.account, &adapter).await;
+        (result, requests.await.unwrap())
+    }
+
+    async fn input(&self) -> EventInput {
+        let event = self.store.event(self.calendar, &self.id).await.unwrap().0;
+        serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap()
+    }
+
+    async fn update(&self, input: EventInput) {
+        self.store
+            .update_event(self.calendar, &self.id, input, Scope::All, None)
+            .await
+            .unwrap();
+    }
+
+    async fn delete(&self) -> Option<crate::UndoPoint> {
+        self.delete_scoped(Scope::All, None).await
+    }
+
+    async fn delete_scoped(&self, scope: Scope, key: Option<String>) -> Option<crate::UndoPoint> {
+        let revision = self.store.event(self.calendar, &self.id).await.unwrap().1;
+        self.store
+            .mutate_undoable(
+                self.calendar,
+                crate::EventMutation::Delete {
+                    event_id: self.id.clone(),
+                    expected_revision: revision.number,
+                    scope,
+                    instance_key: key,
+                },
+            )
+            .await
+            .unwrap()
+            .1
+    }
+
+    async fn unsynced(&self) -> u32 {
+        self.store.accounts().await.unwrap()[1].unsynced
+    }
+}
+
+fn ok(item: &Value) -> (&'static str, String) {
+    ("200 OK", item.to_string())
+}
+
+fn gone() -> (&'static str, String) {
+    ("404 Not Found", String::new())
+}
+
+fn method(request: &str) -> &str {
+    request.split(' ').next().unwrap()
+}
+
+fn sent(requests: &[String]) -> Vec<&str> {
+    requests
+        .iter()
+        .map(|request| method(request))
+        .filter(|method| *method != "GET")
+        .collect()
+}
+
+/// An invitation the user received.
+fn invitation(provider: Provider) -> Value {
+    let mut item = meeting_item(provider, "old", "Original", &["self@example.test"]);
+    if provider == Provider::Google {
+        item["attendees"][0]["self"] = json!(true);
+    } else {
+        item["isOrganizer"] = json!(false);
+        item["organizer"] = json!({"emailAddress":{"address":"host@example.test"}});
+        item["responseStatus"] = json!({"response":"accepted"});
+    }
+    item
+}
+
+#[tokio::test]
+async fn a_guest_answer_does_not_strand_the_organizers_edit_or_cancellation() {
+    for provider in BOTH {
+        for delete in [false, true] {
+            let old = meeting_item(provider, "old", "Original", &["a@example.test"]);
+            let mut answered = meeting_item(provider, "answered", "Original", &["a@example.test"]);
+            let status = if provider == Provider::Google {
+                &mut answered["attendees"][0]["responseStatus"]
+            } else {
+                &mut answered["attendees"][0]["status"]["response"]
+            };
+            *status = json!("declined");
+            // Someone also changed the place meanwhile. That stays.
+            answered["location"] = if provider == Provider::Google {
+                json!("Room 2")
+            } else {
+                json!({"displayName":"Room 2"})
+            };
+            let app = Linked::with(provider, &old).await;
+            if delete {
+                app.delete().await;
+            } else {
+                let mut input = app.input().await;
+                input.title = "Renamed".into();
+                app.update(input).await;
+            }
+            // One more answer arrives between the read and the write.
+            let answered_again = meeting_item(provider, "again", "Original", &["a@example.test"]);
+            let (result, requests) = app
+                .push(vec![
+                    ok(&answered),
+                    ("412 Precondition Failed", String::new()),
+                    ok(&answered_again),
+                    ok(&answered_again),
+                    ok(&meeting_item(
+                        provider,
+                        "sent",
+                        "Renamed",
+                        &["a@example.test"],
+                    )),
+                ])
+                .await;
+            assert_eq!(result, Ok(()), "{provider:?} delete={delete}");
+            assert_eq!(app.unsynced().await, 0);
+            assert!(requests[1].contains("answered"));
+            let last = requests.last().unwrap();
+            assert!(last.contains("again"));
+            assert_eq!(
+                last.contains("?sendUpdates=all"),
+                provider == Provider::Google
+            );
+            if delete {
+                assert_eq!(method(last), "DELETE");
+            } else {
+                let field = if provider == Provider::Google {
+                    "summary"
+                } else {
+                    "subject"
+                };
+                assert_eq!(request_body(last), json!({field:"Renamed"}));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_lost_response_is_recognised_when_the_provider_writes_the_time_differently() {
+    for provider in BOTH {
+        let app = Linked::with(
+            provider,
+            &meeting_item(provider, "old", "Original", &["a@example.test"]),
+        )
+        .await;
+        let mut input = app.input().await;
+        input.when = When::Timed(Timed {
+            start: "2026-12-13T11:00:00+07:00".into(),
+            end: "2026-12-13T12:00:00+07:00".into(),
+            timezone: "Asia/Ho_Chi_Minh".into(),
+        });
+        app.update(input).await;
+        let mut moved = meeting_item(provider, "moved", "Original", &["a@example.test"]);
+        moved["start"]["dateTime"] = json!("2026-12-13T04:00:00Z");
+        moved["end"]["dateTime"] = json!("2026-12-13T05:00:00Z");
+        let old = meeting_item(provider, "old", "Original", &["a@example.test"]);
+        let (result, _) = app
+            .push(vec![ok(&old), ("503 Service Unavailable", String::new())])
+            .await;
+        assert_eq!(result, Err(StoreError::Offline));
+        let (result, requests) = app.push(vec![ok(&moved)]).await;
+        assert_eq!((result, requests.len()), (Ok(()), 1), "{provider:?}");
+        assert_eq!(app.unsynced().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_change_lets_others_through_and_can_be_retried_or_discarded() {
+    for provider in BOTH {
+        for deleted_remotely in [true, false] {
+            let old = meeting_item(provider, "old", "Original", &["a@example.test"]);
+            let app = Linked::with(provider, &old).await;
+            let mut input = app.input().await;
+            input.title = "Renamed".into();
+            app.update(input).await;
+            app.store
+                .create_event(app.calendar, event("Unrelated"))
+                .await
+                .unwrap();
+            let mut created = google_item("\"new\"", "Unrelated");
+            if provider == Provider::Microsoft {
+                created = graph_item();
+            }
+            created["id"] = json!("unrelated");
+            let first = if deleted_remotely {
+                vec![gone()]
+            } else {
+                vec![ok(&old), ("400 Bad Request", String::new())]
+            };
+            let (result, requests) = app
+                .push(first.into_iter().chain([ok(&created)]).collect())
+                .await;
+            assert!(result.is_err());
+            assert_eq!(method(requests.last().unwrap()), "POST");
+            assert_eq!(app.unsynced().await, 1);
+            assert!(!app.store.has_pending(app.account), "no busy loop");
+            assert_eq!(app.push(vec![]).await.0, Ok(()));
+            let rejected = app.store.rejected_change().unwrap().unwrap();
+            assert_eq!(
+                (rejected.title.as_str(), rejected.event_id.as_str()),
+                ("Renamed", app.id.as_str())
+            );
+            if deleted_remotely {
+                app.store
+                    .discard_change(app.calendar, &app.id)
+                    .await
+                    .unwrap();
+                assert_eq!(app.input().await.title, "Original");
+                let cursor: Option<String> = app
+                    .store
+                    .db()
+                    .unwrap()
+                    .query_row(
+                        "SELECT cursor FROM calendar WHERE id=?1",
+                        [app.calendar.to_string()],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(cursor, None);
+            } else {
+                app.store.reset_failed(app.account).unwrap();
+                let renamed = meeting_item(provider, "sent", "Renamed", &["a@example.test"]);
+                assert_eq!(app.push(vec![ok(&old), ok(&renamed)]).await.0, Ok(()));
+            }
+            assert_eq!(app.store.rejected_change().unwrap(), None);
+            assert_eq!(app.unsynced().await, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_split_series_waits_for_the_cut_of_the_old_one() {
+    for provider in BOTH {
+        let app = Linked::with(provider, &recurring_item(provider, "old")).await;
+        let key = app.store.occurrences(app.calendar, range()).await.unwrap()[1]
+            .0
+            .instance_key
+            .clone();
+        let mut input = app.input().await;
+        input.when = app
+            .store
+            .event_at(app.calendar, &app.id, Some(&key))
+            .await
+            .unwrap()
+            .when;
+        input.title = "Tail".into();
+        app.store
+            .update_event(app.calendar, &app.id, input, Scope::Following, Some(&key))
+            .await
+            .unwrap();
+        let (result, requests) = app.push(vec![gone()]).await;
+        assert_eq!(result, Err(StoreError::StaleRevision));
+        assert!(sent(&requests).is_empty());
+        app.store
+            .discard_change(app.calendar, &app.id)
+            .await
+            .unwrap();
+        assert_eq!(app.unsynced().await, 0);
+        let titles: Vec<_> = app
+            .store
+            .occurrences(app.calendar, range())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(item, _)| item.title)
+            .collect();
+        assert!(!titles.is_empty() && titles.iter().all(|title| title == "Series"));
+    }
+}
+
+#[tokio::test]
+async fn edits_queued_by_v013_send_only_what_the_user_changed() {
+    for provider in BOTH {
+        let app = Linked::with(
+            provider,
+            &meeting_item(provider, "old", "Original", &["a@example.test"]),
+        )
+        .await;
+        let mut input = app.input().await;
+        input.guests.clear();
+        input.title = "Edited in v0.1.3".into();
+        app.update(input).await;
+        {
+            // The shape v0.1.3 left: no guests, no meeting, no previous state in the queue.
+            let db = app.store.db().unwrap();
+            for table in ["event", "revision", "outbox"] {
+                db.execute_batch(&format!(
+                    "UPDATE {table} SET snapshot=json_remove(json_set(snapshot,'$.body.guests',json('[]')),'$.meeting','$.previous')"
+                ))
+                .unwrap();
+            }
+            db.execute("DELETE FROM setting WHERE key='provider_attendees_v1'", [])
+                .unwrap();
+        }
+        let root = app._profile.0.clone();
+        let app = Linked {
+            store: Store::open(root).await.unwrap(),
+            ..app
+        };
+        let mut remote = meeting_item(provider, "newer", "Original", &["a@example.test"]);
+        let (title, place) = if provider == Provider::Google {
+            remote["location"] = json!("Room 2");
+            ("summary", "location")
+        } else {
+            remote["location"] = json!({"displayName":"Room 2"});
+            ("subject", "location")
+        };
+        let (result, requests) = app.push(vec![ok(&remote), ok(&remote)]).await;
+        assert_eq!(result, Ok(()));
+        let body = request_body(&requests[1]);
+        assert_eq!(body, json!({title:"Edited in v0.1.3"}));
+        assert!(body.get(place).is_none());
+    }
+}
+
+#[tokio::test]
+async fn only_shared_changes_by_the_organizer_ask_google_to_tell_guests() {
+    let old = meeting_item(Provider::Google, "old", "Original", &["a@example.test"]);
+    for (notifies, change) in [
+        (
+            true,
+            (|e| e.location = Some("Room 3".into())) as fn(&mut EventInput),
+        ),
+        (true, |e| e.guests.push(guest("b@example.test"))),
+        (true, |e| {
+            e.repeat = Some(Repeat::SolarRule(SolarRule {
+                rrule: "FREQ=DAILY;COUNT=3".into(),
+            }))
+        }),
+        (false, |e| e.reminders.clear()),
+        (false, |e| e.busy = !e.busy),
+    ] {
+        let app = Linked::with(Provider::Google, &old).await;
+        let mut input = app.input().await;
+        change(&mut input);
+        app.update(input).await;
+        let (result, requests) = app.push(vec![ok(&old), ok(&old)]).await;
+        assert_eq!(result, Ok(()));
+        assert_eq!(requests[1].contains("sendUpdates=all"), notifies);
+    }
+}
+
+#[tokio::test]
+async fn following_from_the_first_occurrence_updates_the_series_in_place() {
+    for provider in BOTH {
+        let item = recurring_item(provider, "old");
+        let app = Linked::with(provider, &item).await;
+        let key = app.store.occurrences(app.calendar, range()).await.unwrap()[0]
+            .0
+            .instance_key
+            .clone();
+        let mut input = app.input().await;
+        input.title = "Renamed".into();
+        app.store
+            .update_event(app.calendar, &app.id, input, Scope::Following, Some(&key))
+            .await
+            .unwrap();
+        let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+        assert_eq!(request_body(&requests[1]).as_object().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn undoing_an_unsent_delete_sends_nothing() {
+    for provider in BOTH {
+        let item = meeting_item(provider, "old", "Original", &["a@example.test"]);
+        let app = Linked::with(provider, &item).await;
+        let undo = app.delete().await.unwrap();
+        // The first try did not get through.
+        let offline = vec![("503 Service Unavailable", String::new())];
+        assert_eq!(app.push(offline).await.0, Err(StoreError::Offline));
+        app.store.undo(&undo).await.unwrap();
+        let (result, requests) = app.push(vec![ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec![]));
+        assert_eq!(app.unsynced().await, 0);
+        assert_eq!(app.input().await.title, "Original");
+
+        // The delete got through but its response was lost: the meeting is created again.
+        let undo = app.delete().await.unwrap();
+        let lost = vec![ok(&item), ("503 Service Unavailable", String::new())];
+        assert_eq!(app.push(lost).await.0, Err(StoreError::Offline));
+        app.store.undo(&undo).await.unwrap();
+        let (result, requests) = app.push(vec![gone(), gone(), ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["POST"]));
+    }
+    // One cancelled occurrence of a series (Outlook refuses that when saving).
+    let item = recurring_item(Provider::Google, "old");
+    let app = Linked::with(Provider::Google, &item).await;
+    let key = app.store.occurrences(app.calendar, range()).await.unwrap()[1]
+        .0
+        .instance_key
+        .clone();
+    let undo = app.delete_scoped(Scope::This, Some(key)).await.unwrap();
+    app.store.undo(&undo).await.unwrap();
+    let (result, requests) = app.push(vec![ok(&item)]).await;
+    assert_eq!((result, sent(&requests)), (Ok(()), vec![]));
+}
+
+#[tokio::test]
+async fn a_guest_on_one_occurrence_is_refused_before_anything_is_queued() {
+    for provider in BOTH {
+        let mut item = recurring_item(provider, "old");
+        item["attendees"] = json!([]);
+        let app = Linked::with(provider, &item).await;
+        let key = app.store.occurrences(app.calendar, range()).await.unwrap()[1]
+            .0
+            .instance_key
+            .clone();
+        let mut input = app.input().await;
+        input.when = app
+            .store
+            .event_at(app.calendar, &app.id, Some(&key))
+            .await
+            .unwrap()
+            .when;
+        input.guests.push(guest("a@example.test"));
+        assert_eq!(
+            app.store
+                .update_event(app.calendar, &app.id, input, Scope::This, Some(&key))
+                .await
+                .err(),
+            Some(StoreError::ProviderRecurrenceUnsupported)
+        );
+        assert_eq!(app.unsynced().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn google_renames_a_series_after_a_guest_answered_for_one_occurrence() {
+    let item = recurring_item(Provider::Google, "old");
+    let mut answered = meeting_item(Provider::Google, "one", "Series", &["guest@example.test"]);
+    answered["id"] = json!("existing_1");
+    answered["recurringEventId"] = json!("existing");
+    answered["originalStartTime"] = json!({"dateTime":"2026-12-14T02:00:00Z"});
+    answered["start"]["dateTime"] = json!("2026-12-14T02:00:00Z");
+    answered["end"]["dateTime"] = json!("2026-12-14T03:00:00Z");
+    let app = Linked::with(Provider::Google, &item).await;
+    let (base, requests) = mock(vec![(
+        "200 OK",
+        json!({"items":[item, answered],"nextSyncToken":"next"}).to_string(),
+    )])
+    .await;
+    let mut pulled = Adapter::Cloud(app.session(base))
+        .pull(&app.store.0.http, "test@example.com", None, None)
+        .await
+        .unwrap();
+    requests.await.unwrap();
+    sync::apply_pull(&app.store.db().unwrap(), app.calendar, &mut pulled).unwrap();
+    let mut input = app.input().await;
+    input.title = "Renamed".into();
+    app.update(input).await;
+    let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(request_body(&requests[1]), json!({"summary":"Renamed"}));
+}
+
+#[tokio::test]
+async fn a_guest_changes_only_their_own_copy() {
+    for provider in BOTH {
+        let item = invitation(provider);
+        let app = Linked::with(provider, &item).await;
+        let mut input = app.input().await;
+        input.title = "Mine now".into();
+        assert_eq!(
+            app.store
+                .update_event(app.calendar, &app.id, input, Scope::All, None)
+                .await
+                .err(),
+            Some(StoreError::ReadOnly)
+        );
+        let mut input = app.input().await;
+        input.reminders = vec![Reminder {
+            channel: ReminderChannel::InApp,
+            minutes_before: 15,
+        }];
+        app.update(input).await;
+        let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+        assert_eq!(result, Ok(()));
+        assert!(!requests[1].contains("sendUpdates"));
+        let body = request_body(&requests[1]);
+        assert!(
+            body.as_object()
+                .unwrap()
+                .keys()
+                .all(|key| OWN_FIELDS.contains(&key.as_str()))
+        );
+
+        // Removing it cancels nothing for others, and it is never created again as our own.
+        assert!(app.delete().await.is_none());
+        let deleted = ("204 No Content", String::new());
+        let (result, requests) = app.push(vec![ok(&item), deleted]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["DELETE"]));
+        assert!(!requests[1].contains("sendUpdates"));
+
+        let series = {
+            let mut series = invitation(provider);
+            series["recurrence"] = recurring_item(provider, "old")["recurrence"].clone();
+            series
+        };
+        let app = Linked::with(provider, &series).await;
+        let key = app.store.occurrences(app.calendar, range()).await.unwrap()[1]
+            .0
+            .instance_key
+            .clone();
+        assert_eq!(
+            app.store
+                .delete_event(app.calendar, &app.id, Scope::This, Some(&key))
+                .await,
+            Err(StoreError::ProviderRecurrenceUnsupported)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_contact_picked_as_guest_is_invited_once() {
+    for provider in BOTH {
+        let app = Linked::with(provider, &meeting_item(provider, "old", "Original", &[])).await;
+        let contact = serde_json::from_value(json!({"name":"Phạm Đạt","email":"Dat@Example.test"}));
+        app.store.save_contact(None, &contact.unwrap()).unwrap();
+        let contact = app.store.contacts().unwrap().remove(0);
+        let mut input = event("Meeting");
+        input.guests.push(vietcal_client::Guest {
+            email: contact.email,
+            name: Some(contact.name),
+        });
+        app.store.create_event(app.calendar, input).await.unwrap();
+        let mut written = meeting_item(provider, "new", "Meeting", &["dat@example.test"]);
+        written["id"] = json!("invited");
+        let (result, requests) = app.push(vec![ok(&written)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["POST"]));
+        let attendees = &request_body(&requests[0])["attendees"];
+        assert_eq!(attendees.as_array().unwrap().len(), 1);
+        assert!(attendees.to_string().contains("dat@example.test"));
+        assert!(attendees.to_string().contains("Phạm Đạt"));
+        // The next sync has nothing left to send.
+        assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
+        assert_eq!(app.unsynced().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_v013_database_keeps_its_linked_account_and_sends_its_queued_edits() {
+    let profile = Profile::new();
+    std::fs::create_dir_all(&profile.0).unwrap();
+    {
+        let db = rusqlite::Connection::open(profile.0.join("local-accounts.db")).unwrap();
+        db.execute_batch(include_str!("../../v0_1_3.sql")).unwrap();
+        db.execute_batch(include_str!("../../v0_1_3_linked.sql"))
+            .unwrap();
+    }
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    // Opening again must not run the upgrade twice.
+    drop(store);
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let google = store.accounts().await.unwrap().remove(1);
+    assert_eq!((google.provider, google.unsynced), (Provider::Google, 2));
+    let calendar = store.calendars(google.id).await.unwrap()[0].id;
+    assert_eq!(store.last_used_writable(), Some(calendar));
+    let (pulled, _, _) = store.event(calendar, "pulled").await.unwrap();
+    assert_eq!(pulled.title, "Giao ban tuần");
+    assert_eq!(pulled.location.as_deref(), Some("Phòng 2"));
+    let contact = serde_json::from_value(json!({"name":"Lan","email":"lan@example.test"}));
+    store.save_contact(None, &contact.unwrap()).unwrap();
+
+    // The provider's copy has a guest v0.1.3 never read; it stays.
+    let remote = |tag: &str, title: &str| {
+        let mut item = meeting_item(Provider::Google, tag, title, &["guest@example.test"]);
+        item["start"]["dateTime"] = json!("2026-12-14T07:00:00Z");
+        item["end"]["dateTime"] = json!("2026-12-14T08:00:00Z");
+        item
+    };
+    let (first, second) = (remote("a", "Giao ban"), remote("b", "Giao ban tuần"));
+    let mut created = google_item("\"c\"", "Gặp khách");
+    created["id"] = json!(google::operation_id("v013-create"));
+    let (base, requests) = mock(vec![
+        ok(&first),
+        ok(&second),
+        ok(&second),
+        ok(&second),
+        ok(&created),
+    ])
+    .await;
+    let adapter = Adapter::Cloud(Session {
+        base,
+        token: "fake".into(),
+        provider: Provider::Google,
+    });
+    assert_eq!(store.push_outbox(google.id, &adapter).await, Ok(()));
+    let requests = requests.await.unwrap();
+    assert_eq!(sent(&requests), ["PATCH", "PATCH", "POST"]);
+    assert_eq!(
+        request_body(&requests[1]),
+        json!({"summary":"Giao ban tuần"})
+    );
+    assert_eq!(request_body(&requests[3]), json!({"location":"Phòng 2"}));
+    assert_eq!(request_body(&requests[4])["summary"], "Gặp khách");
+    assert_eq!(store.accounts().await.unwrap()[1].unsynced, 0);
 }

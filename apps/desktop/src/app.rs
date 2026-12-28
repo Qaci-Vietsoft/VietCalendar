@@ -11,7 +11,9 @@ use crate::data::{
 use crate::fonts::{font_bold, font_medium};
 use crate::hours::HoursForm;
 use crate::icons::paint_vietcalendar_logo;
-use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
+use crate::local::{
+    AccountGroup, DeviceSource, EmptySource, calendar_kind, default_store_root, store_error_text,
+};
 use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
 use crate::notifications::AlarmManager;
 use crate::org::{AddPersonOutcome, OrgPerson, OrgSource};
@@ -748,6 +750,14 @@ impl VietCalendarApp {
         end: NaiveDateTime,
         ctx: &egui::Context,
     ) {
+        if self
+            .source
+            .provider_meeting(&occ.event_id, &occ.instance_key)
+            .is_some_and(|meeting| !meeting.editable)
+        {
+            self.status_hint = Some("Bạn là khách mời nên không đổi được giờ họp.".to_string());
+            return;
+        }
         self.source
             .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
         self.pending_drag = Some((occ, start, end));
@@ -2051,7 +2061,17 @@ impl eframe::App for VietCalendarApp {
                 self.add_org_person(src, person, &ctx);
             }
             if let Some((_src, person)) = meet_with_req {
-                let cal_id = self.default_writable_calendar_id();
+                let mut cal_id = self.default_writable_calendar_id();
+                if !calendar_kind(&self.account_groups, &cal_id).supports_guests()
+                    && let Some(calendar) = self
+                        .account_groups
+                        .iter()
+                        .filter(|group| group.kind.supports_guests())
+                        .flat_map(|group| &group.calendars)
+                        .find(|calendar| calendar.writable && calendar.selected)
+                {
+                    cal_id.clone_from(&calendar.id);
+                }
                 self.event_editor = Some(EventEditorState::for_meeting_with(
                     &person,
                     self.anchor_date,
@@ -2408,12 +2428,18 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventPopoverAction::Rsvp(resp) => {
                     let ev_id = pop.occ.event_id.clone();
-                    pop.occ.answer = match resp.answer {
-                        vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
-                        vietcal_client::Reply::No => AttendeeAnswer::No,
-                        vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
-                    };
-                    self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    if !self.source.respond_provider_rsvp(
+                        &ev_id,
+                        &pop.occ.instance_key,
+                        resp.clone(),
+                    ) {
+                        pop.occ.answer = match resp.answer {
+                            vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
+                            vietcal_client::Reply::No => AttendeeAnswer::No,
+                            vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
+                        };
+                        self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    }
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::ProposeTime(timed) => {
@@ -2798,8 +2824,11 @@ impl eframe::App for VietCalendarApp {
         }
 
         // "Chưa đồng bộ" toast with a retry action
-        if let Some(message) = self.source.sync_failure() {
+        let rejected = self.source.rejected_change();
+        let can_discard = rejected.is_some();
+        if let Some(message) = rejected.or_else(|| self.source.sync_failure()) {
             let mut retry = false;
+            let mut discard = false;
             egui::Area::new(egui::Id::NULL.with("sync_failure_toast"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-24.0, -24.0])
                 .order(egui::Order::Foreground)
@@ -2819,10 +2848,10 @@ impl eframe::App for VietCalendarApp {
                                     .color(tokens.muted_fg),
                             );
                             ui.add_space(6.0);
-                            if ui
-                                .add(
+                            let button = |ui: &mut egui::Ui, label: &str| {
+                                ui.add(
                                     egui::Button::new(
-                                        RichText::new("Thử lại ngay")
+                                        RichText::new(label)
                                             .font(font_bold(ds::TEXT_SMALL))
                                             .color(tokens.link_color()),
                                     )
@@ -2830,13 +2859,18 @@ impl eframe::App for VietCalendarApp {
                                     .stroke(Stroke::NONE),
                                 )
                                 .clicked()
-                            {
-                                retry = true;
-                            }
+                            };
+                            ui.horizontal(|ui| {
+                                retry = button(ui, "Thử lại ngay");
+                                discard = can_discard && button(ui, "Bỏ thay đổi");
+                            });
                         });
                 });
             if retry {
                 self.source.retry_sync();
+            }
+            if discard {
+                self.source.discard_rejected_change();
             }
         }
 

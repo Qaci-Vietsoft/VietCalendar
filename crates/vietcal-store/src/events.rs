@@ -2,6 +2,7 @@ use super::*;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use vietcal_client::{Answer, Attendee, Invitation, Response};
 use vietcal_core::{edit, ics, time, timetable};
 
 pub use vietcal_core::lunar::almanac;
@@ -49,12 +50,32 @@ pub struct ReminderDue {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Meeting {
+    pub(crate) attendees: Vec<Attendee>,
+    pub(crate) organizer: String,
+    pub(crate) own_email: Option<String>,
+    pub(crate) answer: Option<Answer>,
+    pub(crate) editable: bool,
+}
+
+pub struct MeetingDetails {
+    pub guests: Vec<vietcal_client::Guest>,
+    pub attendees: Vec<Attendee>,
+    pub invitation: Option<Invitation>,
+    pub editable: bool,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Snapshot {
     pub(super) body: EventInput,
     pub(super) exceptions: BTreeMap<String, Option<EventInput>>,
     pub(super) stop: Option<String>,
     #[serde(default)]
     pub(super) remote_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) meeting: Option<Meeting>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) exception_meetings: BTreeMap<String, Meeting>,
 }
 
 impl Snapshot {
@@ -64,7 +85,33 @@ impl Snapshot {
             exceptions: BTreeMap::new(),
             stop: None,
             remote_uid: None,
+            meeting: None,
+            exception_meetings: BTreeMap::new(),
         }
+    }
+
+    /// Whether the user is a guest of this meeting, not its organizer.
+    pub(super) fn is_invitation(&self) -> bool {
+        self.meeting.as_ref().is_some_and(|m| m.answer.is_some())
+    }
+
+    /// The series without the changed occurrences `other` has too. The provider keeps those
+    /// apart from the series, so an edit of the series does not touch them.
+    pub(super) fn without_shared_changes(&self, other: &Self) -> Self {
+        let mut series = self.clone();
+        series
+            .exceptions
+            .retain(|key, body| body.is_none() || other.exceptions.get(key) != Some(body));
+        series
+    }
+
+    fn has_guests(&self) -> bool {
+        !self.body.guests.is_empty()
+            || self
+                .exceptions
+                .values()
+                .flatten()
+                .any(|body| !body.guests.is_empty())
     }
 
     fn imported((uid, body, exceptions): ics::ImportEvent) -> Result<(String, Self), StoreError> {
@@ -79,6 +126,8 @@ impl Snapshot {
                 exceptions,
                 stop: None,
                 remote_uid: Some(uid.clone()),
+                meeting: None,
+                exception_meetings: BTreeMap::new(),
             },
         ))
     }
@@ -148,6 +197,22 @@ impl Snapshot {
         }
     }
 
+    /// What the form shows for the occurrence at `key`.
+    fn shown_at(&self, key: &str) -> Result<EventInput, StoreError> {
+        let mut shown = match self.exceptions.get(key) {
+            Some(Some(body)) => body.clone(),
+            _ => EventInput {
+                when: serde_json::from_value(edit::slot_when(
+                    &serde_json::to_value(&self.body.when)?,
+                    key,
+                )?)?,
+                ..self.body.clone()
+            },
+        };
+        shown.repeat.clone_from(&self.body.repeat);
+        Ok(shown)
+    }
+
     /// The body "all" or "following" saves, given what was changed on the occurrence at `key`.
     fn series_input(
         &self,
@@ -156,15 +221,7 @@ impl Snapshot {
         input: &EventInput,
     ) -> Result<EventInput, StoreError> {
         let series = serde_json::to_value(&self.body)?;
-        let mut shown = match self.exceptions.get(key) {
-            Some(Some(body)) => serde_json::to_value(body)?,
-            _ => {
-                let mut shown = series.clone();
-                shown["when"] = edit::slot_when(&series["when"], key)?;
-                shown
-            }
-        };
-        shown["repeat"] = series["repeat"].clone();
+        let shown = serde_json::to_value(self.shown_at(key)?)?;
         Ok(serde_json::from_value(edit::series_edit(
             &series,
             &shown,
@@ -217,11 +274,12 @@ impl Snapshot {
     ) -> Result<(), StoreError> {
         let mut positions = BTreeMap::new();
         for (key, body) in exceptions {
-            positions.insert(old.instance_ordinal(&key)? - first, (key, body));
+            let meeting = old.exception_meetings.get(&key).cloned();
+            positions.insert(old.instance_ordinal(&key)? - first, (key, body, meeting));
         }
         let mut slots = self.slots(&positions.keys().copied().collect())?;
         let series_when = serde_json::to_value(&old.body.when)?;
-        for (position, (key, mut body)) in positions {
+        for (position, (key, mut body, meeting)) in positions {
             let Some((new_key, when)) = slots.remove(&position) else {
                 continue;
             };
@@ -232,14 +290,24 @@ impl Snapshot {
             {
                 body.when = serde_json::from_value(when)?;
             }
+            if let Some(meeting) = meeting {
+                self.exception_meetings.insert(new_key.clone(), meeting);
+            }
             self.exceptions.insert(new_key, body);
         }
         Ok(())
     }
 
+    fn meeting_at(&self, key: Option<&str>) -> Option<&Meeting> {
+        key.and_then(|key| self.exception_meetings.get(key))
+            .or(self.meeting.as_ref())
+    }
+
     pub(super) fn occurrence(&self, id: &str, key: String, body: &EventInput) -> Occurrence {
         Occurrence {
-            answer: None,
+            answer: self
+                .meeting_at(Some(&key))
+                .and_then(|meeting| meeting.answer),
             event_id: id.to_owned(),
             instance_key: key,
             calendar_id: body.calendar_id.clone(),
@@ -336,6 +404,40 @@ fn save_revision(
     deleted: bool,
 ) -> Result<Revision, StoreError> {
     let encoded = serde_json::to_string(snapshot)?;
+    let provider = calendar_provider(db, calendar)?;
+    let current = if provider.supports_guests() {
+        db.query_row(
+            "SELECT snapshot,deleted,remote_id IS NOT NULL FROM event WHERE calendar=?1 AND id=?2",
+            params![calendar.to_string(), id],
+            |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+    } else {
+        None
+    };
+    // An event that left its provider is created again, so it has nothing to compare with.
+    let (previous, restoring) = match current {
+        Some((_, true, false)) | None => (None, false),
+        Some((previous, was_deleted, _)) => (
+            Some(serde_json::from_str::<Snapshot>(&previous)?),
+            was_deleted && !deleted,
+        ),
+    };
+    if !deleted && provider.supports_guests() {
+        if snapshot.is_invitation() && previous.is_none() {
+            return Err(StoreError::ReadOnly);
+        }
+        if snapshot.has_guests()
+            && (snapshot.body.repeat.is_some() || !snapshot.exceptions.is_empty())
+        {
+            let series = match &previous {
+                Some(previous) => &snapshot.without_shared_changes(previous),
+                None => snapshot,
+            };
+            providers::cloud::encode(provider, series, None)
+                .map_err(|_| StoreError::ProviderRecurrenceUnsupported)?;
+        }
+    }
     let saved_at = Utc::now().to_rfc3339();
     let calendar = calendar.to_string();
     let number = db.query_row("INSERT INTO event(calendar,id,revision,snapshot,deleted) VALUES (?1,?2,1,?3,?4)
@@ -350,9 +452,20 @@ fn save_revision(
         params![calendar, id, number - legacy::MAX_HISTORY_PER_EVENT as i64],
     )?;
     if calendar != DEVICE_CALENDAR.to_string() {
+        let queued = match previous {
+            Some(previous) => {
+                let mut queued = serde_json::to_value(snapshot)?;
+                queued["previous"] = serde_json::to_value(previous)?;
+                if restoring {
+                    queued["restoring"] = Value::Bool(true);
+                }
+                serde_json::to_string(&queued)?
+            }
+            None => encoded,
+        };
         db.execute(
             "INSERT INTO outbox(operation,calendar,event,snapshot,deleted) VALUES (?1,?2,?3,?4,?5)",
-            params![Uuid::new_v4().to_string(), calendar, id, encoded, deleted],
+            params![Uuid::new_v4().to_string(), calendar, id, queued, deleted],
         )?;
     }
     Ok(Revision {
@@ -365,7 +478,7 @@ fn save_revision(
 
 fn validate(input: &mut EventInput, calendar: CalendarId) -> Result<(), StoreError> {
     input.calendar_id = calendar.to_string();
-    if input.title.trim().is_empty() || !input.guests.is_empty() || !input.resource_ids.is_empty() {
+    if input.title.trim().is_empty() || !input.resource_ids.is_empty() {
         return Err(StoreError::InvalidSource);
     }
     time::validate(&serde_json::to_value(input)?)?;
@@ -378,6 +491,22 @@ fn event_sync(value: Option<i64>) -> EventSync {
         Some(_) => EventSync::Pending,
         None => EventSync::Synced,
     }
+}
+
+fn calendar_provider(db: &Connection, calendar: CalendarId) -> Result<Provider, StoreError> {
+    let provider: String = db.query_row(
+        "SELECT a.provider FROM calendar c JOIN account a ON c.account=a.id WHERE c.id=?1",
+        [calendar.to_string()],
+        |row| row.get(0),
+    )?;
+    Provider::parse(&provider)
+}
+
+fn validate_guests(provider: Provider, input: &EventInput) -> Result<(), StoreError> {
+    if !provider.supports_guests() && !input.guests.is_empty() {
+        return Err(StoreError::GuestCalendarRequired);
+    }
+    Ok(())
 }
 
 fn ensure_writable(db: &Connection, calendar: CalendarId) -> Result<(), StoreError> {
@@ -397,6 +526,133 @@ fn ensure_writable(db: &Connection, calendar: CalendarId) -> Result<(), StoreErr
 }
 
 impl Store {
+    pub fn meeting_details(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        key: Option<&str>,
+    ) -> Result<Option<MeetingDetails>, StoreError> {
+        let encoded: Option<String> = self
+            .db()?
+            .query_row(
+                "SELECT e.snapshot FROM event e JOIN calendar c ON e.calendar=c.id
+             JOIN account a ON c.account=a.id WHERE e.calendar=?1 AND e.id=?2 AND e.deleted=0
+             AND a.provider IN ('google','microsoft')",
+                params![calendar.to_string(), id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(encoded) = encoded else {
+            return Ok(None);
+        };
+        let snapshot: Snapshot = serde_json::from_str(&encoded)?;
+        let meeting = snapshot.meeting_at(key);
+        let body = key
+            .and_then(|key| snapshot.exceptions.get(key).and_then(Option::as_ref))
+            .unwrap_or(&snapshot.body);
+        let attendees = body
+            .guests
+            .iter()
+            .map(|guest| {
+                meeting
+                    .and_then(|meeting| {
+                        meeting
+                            .attendees
+                            .iter()
+                            .find(|a| a.email.eq_ignore_ascii_case(&guest.email))
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| Attendee {
+                        email: guest.email.clone(),
+                        answer: Answer::Pending,
+                        note: String::new(),
+                        proposal: None,
+                    })
+            })
+            .collect();
+        let invitation = meeting.and_then(|meeting| {
+            Some(Invitation {
+                organizer: meeting.organizer.clone(),
+                location: body.location.clone(),
+                title: body.title.clone(),
+                when: body.when.clone(),
+                answer: meeting.answer?,
+                note: meeting
+                    .own_email
+                    .as_ref()
+                    .and_then(|email| {
+                        meeting
+                            .attendees
+                            .iter()
+                            .find(|a| a.email.eq_ignore_ascii_case(email))
+                    })
+                    .map(|a| a.note.clone())
+                    .unwrap_or_default(),
+                proposal: None,
+            })
+        });
+        Ok(Some(MeetingDetails {
+            guests: body.guests.clone(),
+            attendees,
+            invitation,
+            editable: meeting.is_none_or(|meeting| meeting.editable),
+        }))
+    }
+
+    pub async fn reply_to_meeting(
+        &self,
+        calendar: CalendarId,
+        id: &str,
+        key: Option<&str>,
+        reply: Response,
+    ) -> Result<(), StoreError> {
+        let (account, locator, remote_id, encoded) = self.db()?.query_row(
+            "SELECT c.account,c.locator,e.remote_id,e.snapshot FROM event e JOIN calendar c ON e.calendar=c.id
+             WHERE e.calendar=?1 AND e.id=?2 AND e.deleted=0 AND c.active=1",
+            params![calendar.to_string(), id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)),
+        )?;
+        let account = account.parse()?;
+        {
+            let lock = self.sync_lock(account)?;
+            let _sync = lock.lock().await;
+            let providers::Adapter::Cloud(session) = self.adapter(account).await? else {
+                return Err(StoreError::ReadOnly);
+            };
+            let snapshot: Snapshot = serde_json::from_str(&encoded)?;
+            let instance = if let Some(key) = key.filter(|_| snapshot.body.repeat.is_some()) {
+                let when = serde_json::to_value(&snapshot.body.when)?;
+                let seconds = if key.contains('T') {
+                    time::instant(key)?
+                } else {
+                    time::midnight(
+                        time::date(key)?,
+                        time::zone(when["timezone"].as_str().ok_or(StoreError::InvalidSource)?)?,
+                    )
+                };
+                let original =
+                    DateTime::from_timestamp_millis(seconds).ok_or(StoreError::InvalidSource)?;
+                Some(
+                    session
+                        .reply_instance(&self.0.http, &locator, &remote_id, original)
+                        .await?,
+                )
+            } else {
+                None
+            };
+            session
+                .reply(
+                    &self.0.http,
+                    &locator,
+                    instance.as_deref().unwrap_or(&remote_id),
+                    reply,
+                )
+                .await?;
+        }
+        self.schedule_refresh(account, false);
+        Ok(())
+    }
+
     pub async fn event(
         &self,
         calendar: CalendarId,
@@ -575,6 +831,13 @@ impl Store {
                 )
                 .optional()?
                 .ok_or(StoreError::InvalidSource)?;
+            // An operation that was not sent yet is replaced, so guests get no mail about it.
+            // If it did reach the provider, the restored event is compared and sent instead.
+            let unsent = calendar_provider(&tx, *calendar)?.supports_guests()
+                && tx.execute(
+                    "DELETE FROM outbox WHERE sequence=(SELECT MAX(sequence) FROM outbox WHERE calendar=?1 AND event=?2)",
+                    params![calendar.to_string(), event_id],
+                )? > 0;
             save_revision(
                 &tx,
                 *calendar,
@@ -582,7 +845,13 @@ impl Store {
                 &serde_json::from_str(&snapshot)?,
                 false,
             )?;
-            if let Some(split) = split {
+            if unsent && let Some(split) = split {
+                // The new series was waiting for that operation.
+                tx.execute(
+                    "DELETE FROM event WHERE calendar=?1 AND id=?2",
+                    params![calendar.to_string(), split],
+                )?;
+            } else if let Some(split) = split {
                 let snapshot: String = tx.query_row(
                     "SELECT snapshot FROM event WHERE calendar=?1 AND id=?2",
                     params![calendar.to_string(), split],
@@ -726,9 +995,11 @@ impl Store {
                     split,
                 })
             };
+            let provider = calendar_provider(&tx, calendar)?;
             let result = match op {
                 EventMutation::Create(mut input) => {
                     validate(&mut input, calendar)?;
+                    validate_guests(provider, &input)?;
                     let revision = save_revision(
                         &tx,
                         calendar,
@@ -746,6 +1017,7 @@ impl Store {
                     instance_key,
                 } => {
                     validate(&mut input, calendar)?;
+                    validate_guests(provider, &input)?;
                     let (revision, split) = modify(
                         &tx,
                         calendar,
@@ -773,7 +1045,9 @@ impl Store {
                         scope,
                         instance_key,
                     )?;
-                    let point = undo(&event_id, expected_revision, &revision, split);
+                    // Only the organizer can put a guest back on a meeting.
+                    let point = undo(&event_id, expected_revision, &revision, split)
+                        .filter(|_| !revision_is_invitation(&tx, calendar, &event_id));
                     (revision, point)
                 }
             };
@@ -837,6 +1111,7 @@ impl Store {
             ensure_writable(&tx, calendar)?;
             for mut snapshot in events {
                 validate(&mut snapshot.body, calendar)?;
+                validate_guests(calendar_provider(&tx, calendar)?, &snapshot.body)?;
                 save_revision(&tx, calendar, &Uuid::new_v4().to_string(), &snapshot, false)?;
             }
             tx.commit()?;
@@ -921,6 +1196,16 @@ fn complete_ics(source: &str) -> Result<&str, StoreError> {
     Ok(source.trim_start_matches('\u{feff}'))
 }
 
+fn revision_is_invitation(db: &Connection, calendar: CalendarId, id: &str) -> bool {
+    db.query_row(
+        "SELECT deleted AND json_extract(snapshot,'$.meeting.answer') IS NOT NULL
+         FROM event WHERE calendar=?1 AND id=?2",
+        params![calendar.to_string(), id],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
+}
+
 fn ensure_revision(
     db: &Connection,
     calendar: CalendarId,
@@ -966,6 +1251,55 @@ fn modify(
         params![calendar.to_string(), id, Utc::now().to_rfc3339()],
     )?;
     let mut snapshot: Snapshot = serde_json::from_str(&encoded)?;
+    if [
+        snapshot.meeting_at(key.as_deref()),
+        snapshot.meeting.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|meeting| !meeting.editable)
+    {
+        // A guest may remove the meeting from their own calendar or change its reminders.
+        if snapshot.body.repeat.is_some() && scope != Scope::All {
+            return Err(StoreError::ProviderRecurrenceUnsupported);
+        }
+        if let Some(input) = replacement {
+            let shown = match &key {
+                Some(key) if snapshot.body.repeat.is_some() => snapshot.shown_at(key)?,
+                _ => snapshot.body.clone(),
+            };
+            let bounds = |input: &EventInput| -> Result<_, StoreError> {
+                Ok(time::bounds(&serde_json::to_value(&input.when)?)?)
+            };
+            let same_time = bounds(&input)? == bounds(&shown)?;
+            let reminders = input.reminders.clone();
+            let rest = EventInput {
+                reminders: shown.reminders.clone(),
+                when: shown.when.clone(),
+                ..input
+            };
+            if !same_time || rest != shown {
+                return Err(StoreError::ReadOnly);
+            }
+            snapshot.body.reminders = reminders;
+            return Ok((save_revision(db, calendar, id, &snapshot, false)?, None));
+        }
+        return Ok((save_revision(db, calendar, id, &snapshot, true)?, None));
+    }
+    // From the first occurrence on is the whole series: do not cancel it and invite again.
+    let scope = if scope == Scope::Following
+        && replacement.is_some()
+        && snapshot.has_guests()
+        && key
+            .as_deref()
+            .map(|key| snapshot.instance_ordinal(key))
+            .transpose()?
+            == Some(0)
+    {
+        Scope::All
+    } else {
+        scope
+    };
     let mut deleted = false;
     if scope == Scope::All || snapshot.body.repeat.is_none() {
         if let Some(mut body) = replacement {
@@ -980,6 +1314,7 @@ fn modify(
             if snapshot.body.repeat != body.repeat || snapshot.body.when != body.when {
                 let old = snapshot.clone();
                 let exceptions = std::mem::take(&mut snapshot.exceptions);
+                snapshot.exception_meetings.clear();
                 let stop = snapshot.stop.take();
                 snapshot.body = body;
                 if same_pattern(&old.body.repeat, &snapshot.body.repeat) {
@@ -1026,6 +1361,7 @@ fn modify(
             let old_stop = snapshot.stop.replace(key.clone());
             if let Some((body, mut edited)) = replacement {
                 let mut tail = snapshot.exceptions.split_off(&key);
+                snapshot.exception_meetings.split_off(&key);
                 // The clicked occurrence shows what was saved, not its old exception.
                 let own = tail.remove(&key).flatten().is_some();
                 let mut source = original;
@@ -1053,9 +1389,19 @@ fn modify(
                 let split = Uuid::new_v4().to_string();
                 let revision = save_revision(db, calendar, id, &snapshot, ordinal == 0)?;
                 save_revision(db, calendar, &split, &next, false)?;
+                // The new series waits until the old one was cut, or both would show.
+                db.execute(
+                    "UPDATE outbox SET snapshot=json_set(snapshot,'$.after',
+                       (SELECT operation FROM outbox WHERE calendar=?1 AND event=?2 ORDER BY sequence DESC LIMIT 1))
+                     WHERE calendar=?1 AND event=?3",
+                    params![calendar.to_string(), id, split],
+                )?;
                 return Ok((revision, Some(split)));
             }
             snapshot.exceptions.retain(|exception, _| *exception < key);
+            snapshot
+                .exception_meetings
+                .retain(|exception, _| *exception < key);
             deleted = ordinal == 0;
         }
     }

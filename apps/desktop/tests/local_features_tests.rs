@@ -44,7 +44,7 @@ fn harness(root: &Path, server: &str) -> Harness<'static, VietCalendarApp> {
                 Some(root.clone()),
             )
         });
-    wait(&mut harness, |h| h.state().calendar_count() == 1);
+    wait(&mut harness, |h| h.state().calendar_count() > 0);
     harness.state_mut().tour.open = false;
     harness.state_mut().anchor_date = today();
     harness.run();
@@ -76,6 +76,20 @@ fn with_store(root: &Path, work: impl AsyncFnOnce(Store)) {
     rt.block_on(async { work(Store::open(root.to_path_buf()).await.unwrap()).await });
 }
 
+/// A v0.1.3 profile with a linked Google account. Not `ready`, so no sync reads the keychain.
+fn link_google(root: &Path) {
+    std::fs::create_dir_all(root).unwrap();
+    let db = rusqlite::Connection::open(root.join("local-accounts.db")).unwrap();
+    db.execute_batch(include_str!("../../../crates/vietcal-store/src/v0_1_3.sql"))
+        .unwrap();
+    db.execute_batch(include_str!(
+        "../../../crates/vietcal-store/src/v0_1_3_linked.sql"
+    ))
+    .unwrap();
+    db.execute("UPDATE account SET ready=0 WHERE provider='google'", [])
+        .unwrap();
+}
+
 fn open_editor(harness: &mut Harness<'_, VietCalendarApp>) {
     harness.key_press(egui::Key::C);
     harness.run_ok();
@@ -93,6 +107,7 @@ fn type_guest(harness: &mut Harness<'_, VietCalendarApp>, text: &str) {
 #[test]
 fn contacts_are_managed_on_danh_ba_and_birthdays_show_on_the_calendar() {
     let root = temp_root("contacts");
+    link_google(&root);
     let mut app = harness(&root, "");
 
     click(&mut app, "Danh bạ");
@@ -222,6 +237,82 @@ fn assert_suggestions_skip_busy_time(visible: bool) {
     });
     for early in ["14/12/2026 · 07:", "14/12/2026 · 08:", "14/12/2026 · 09:"] {
         assert!(app.query_by_label_contains(early).is_none(), "{early}");
+    }
+}
+
+#[test]
+fn a_contact_is_invited_from_a_linked_google_calendar() {
+    let root = temp_root("invite-contact");
+    link_google(&root);
+    with_store(&root, async |store| {
+        let contact = serde_json::json!({"name": "Phạm Thành Đạt", "email": "dat@example.test"});
+        let contact = serde_json::from_value(contact).unwrap();
+        store.save_contact(None, &contact).unwrap();
+    });
+    let mut app = harness(&root, "");
+    open_editor(&mut app);
+    type_guest(&mut app, "dat");
+    click(&mut app, "Phạm Thành Đạt · Danh bạ · dat@example.test");
+    click(&mut app, "Lưu và gửi lời mời");
+    let db = rusqlite::Connection::open(root.join("local-accounts.db")).unwrap();
+    let invitations = || -> Vec<String> {
+        db.prepare(
+            "SELECT json_extract(snapshot,'$.body.guests') FROM outbox
+             WHERE operation NOT LIKE 'v013-%'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    wait(&mut app, |h| {
+        !h.state().has_event_editor() && !invitations().is_empty()
+    });
+    let guests: Vec<serde_json::Value> = invitations()
+        .iter()
+        .map(|guests| serde_json::from_str(guests).unwrap())
+        .collect();
+    assert_eq!(
+        guests,
+        [serde_json::json!([{"email": "dat@example.test", "name": "Phạm Thành Đạt"}])]
+    );
+}
+
+#[test]
+fn only_a_declined_meeting_leaves_its_time_free() {
+    for (answer, first) in [("yes", "09:00"), ("no", "08:00")] {
+        let root = temp_root(&format!("answer-{answer}"));
+        link_google(&root);
+        drop(harness(&root, "")); // upgrades the database
+        rusqlite::Connection::open(root.join("local-accounts.db"))
+            .unwrap()
+            .execute(
+                "UPDATE event SET snapshot=json_set(snapshot,'$.body.when.start',?1,
+                 '$.body.when.end',?2,'$.meeting',json(?3))",
+                rusqlite::params![
+                    vietcalendar_desktop::data::format_local_rfc3339(at(8)),
+                    vietcalendar_desktop::data::format_local_rfc3339(at(9)),
+                    serde_json::json!({"attendees": [], "organizer": "Lan", "own_email": null,
+                        "answer": answer, "editable": false})
+                    .to_string()
+                ],
+            )
+            .unwrap();
+        let mut app = harness(&root, "");
+        open_editor(&mut app);
+        click(&mut app, "Mở tìm giờ chung");
+        wait(&mut app, |h| {
+            h.query_by_label_contains("14/12/2026 · 09:00").is_some()
+        });
+        assert!(
+            app.query_by_label_contains(&format!("14/12/2026 · {first}"))
+                .is_some()
+        );
+        assert_eq!(
+            app.query_by_label_contains("14/12/2026 · 08:00").is_some(),
+            answer == "no"
+        );
     }
 }
 

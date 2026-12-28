@@ -1,5 +1,8 @@
-use crate::data::{Calendar, CalendarSource, format_local_rfc3339};
+use crate::data::{Calendar, CalendarSource, event_to_input, format_local_rfc3339};
 use crate::fonts::{font_bold, font_medium};
+use crate::local::{
+    GUEST_CALENDAR_REQUIRED, GUEST_EMAIL_INVALID, ProviderKind, add_typed_guest, calendar_kind,
+};
 use crate::lunar::solar_to_lunar;
 use crate::org::{OrgPerson, SubjectAvailability};
 use crate::people::matches_vi;
@@ -335,7 +338,7 @@ impl EventEditorState {
             meeting_url: String::new(),
             description: String::new(),
             guests: qc.guests.clone(),
-            guest_query: String::new(),
+            guest_query: qc.guest_input.clone(),
             resource_ids: Vec::new(),
             room_picker_open: false,
             room_filter: String::new(),
@@ -521,6 +524,22 @@ impl EventEditorState {
             timezone: self.timezone.clone(),
             repeat: self.repeat.clone(),
         }
+    }
+
+    /// A guest of a meeting can only change their own reminders.
+    fn guest_changes(&self, input: EventInput) -> Result<EventInput, String> {
+        let Some(original) = &self.original_event else {
+            return Ok(input);
+        };
+        let mut untouched = Self::from_event(original, None).build_event_input()?;
+        untouched.reminders.clone_from(&input.reminders);
+        if untouched != input {
+            return Err("Bạn là khách mời nên chỉ đổi được nhắc nhở.".to_string());
+        }
+        Ok(EventInput {
+            reminders: input.reminders,
+            ..event_to_input(original)
+        })
     }
 
     pub fn build_event_input(&self) -> Result<EventInput, String> {
@@ -837,8 +856,9 @@ pub fn show_event_editor(
                     ui.add_space(8.0);
 
                     // Guests (directory autocomplete + Vietnamese-name-aware matching)
-                    show_guest_picker(ui, tokens, source, own_email, state);
-                    if state.server_configured && !source.collaboration_enabled() {
+                    let can_invite = calendar_kind(groups, &state.calendar_id).supports_guests();
+                    show_guest_picker(ui, tokens, source, own_email, state, can_invite);
+                    if !can_invite && state.server_configured && !source.collaboration_enabled() {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Đăng nhập V-Eco để gửi lời mời.")
@@ -1037,11 +1057,16 @@ pub fn show_event_editor(
                                         ReminderChannel::InApp,
                                         "Trong ứng dụng",
                                     );
-                                    ui.selectable_value(
-                                        &mut rem.channel,
-                                        ReminderChannel::Email,
-                                        "Email",
-                                    );
+                                    if matches!(
+                                        calendar_kind(groups, &state.calendar_id),
+                                        ProviderKind::Google | ProviderKind::FEco
+                                    ) {
+                                        ui.selectable_value(
+                                            &mut rem.channel,
+                                            ReminderChannel::Email,
+                                            "Email",
+                                        );
+                                    }
                                 });
                             chan_cb.response.widget_info(|| {
                                 egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Kênh nhắc")
@@ -1118,7 +1143,11 @@ pub fn show_event_editor(
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let is_invite = state.editing_event_id.is_none()
+                    let can_invite = calendar_kind(groups, &state.calendar_id).supports_guests();
+                    let has_guest_draft =
+                        !state.guests.is_empty() || !state.guest_query.trim().is_empty();
+                    let is_invite = can_invite
+                        && state.editing_event_id.is_none()
                         && (!state.guests.is_empty() || state.meeting_with_name.is_some());
                     let save_label = if is_invite {
                         "Lưu và gửi lời mời"
@@ -1126,20 +1155,54 @@ pub fn show_event_editor(
                         "Lưu"
                     };
                     let save_w = if is_invite { 164.0 } else { 92.0 };
-                    if vs_button(
-                        ui,
-                        tokens,
-                        save_label,
-                        VsButtonVariant::Primary,
-                        save_w,
-                        true,
-                    )
-                    .clicked()
+                    if ui
+                        .add_enabled_ui(can_invite || !has_guest_draft, |ui| {
+                            vs_button(
+                                ui,
+                                tokens,
+                                save_label,
+                                VsButtonVariant::Primary,
+                                save_w,
+                                true,
+                            )
+                        })
+                        .inner
+                        .clicked()
                     {
-                        match state.build_event_input() {
+                        let input = if can_invite
+                            && !add_typed_guest(&mut state.guests, &mut state.guest_query)
+                        {
+                            Err(GUEST_EMAIL_INVALID.to_string())
+                        } else {
+                            state.build_event_input().and_then(|input| {
+                                let invited = state.editing_event_id.as_deref().is_some_and(|id| {
+                                    let key = state.instance_key.as_deref().unwrap_or_default();
+                                    source
+                                        .provider_meeting(id, key)
+                                        .is_some_and(|meeting| !meeting.editable)
+                                });
+                                if invited {
+                                    state.guest_changes(input)
+                                } else {
+                                    Ok(input)
+                                }
+                            })
+                        };
+                        match input {
                             Ok(input) => {
                                 state.error = None;
-                                action = EventEditorAction::Save(Box::new(input));
+                                // A no-op save must not split a meeting and send new invitations.
+                                action = if state.had_repeat_originally
+                                    && !input.guests.is_empty()
+                                    && state
+                                        .original_event
+                                        .as_ref()
+                                        .is_some_and(|event| event_to_input(event) == input)
+                                {
+                                    EventEditorAction::Cancel
+                                } else {
+                                    EventEditorAction::Save(Box::new(input))
+                                };
                             }
                             Err(msg) => {
                                 state.error = Some(msg);
@@ -1283,6 +1346,7 @@ fn show_guest_picker(
     source: &mut dyn CalendarSource,
     own_email: &str,
     state: &mut EventEditorState,
+    can_invite: bool,
 ) {
     ui.label(RichText::new("Khách mời").size(12.5).color(tokens.muted));
     if !state.guests.is_empty() {
@@ -1323,6 +1387,16 @@ fn show_guest_picker(
         ui.add_space(4.0);
     }
 
+    if !can_invite {
+        ui.label(
+            RichText::new(GUEST_CALENDAR_REQUIRED)
+                .size(12.5)
+                .color(tokens.muted),
+        );
+        if state.guest_query.is_empty() {
+            return;
+        }
+    }
     let query_resp = ui.add(
         egui::TextEdit::singleline(&mut state.guest_query)
             .hint_text("Thêm khách (tên không dấu, email, nhóm)…")
@@ -1330,9 +1404,16 @@ fn show_guest_picker(
     );
     query_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Thêm khách"));
 
-    search_directory(ui, source, state);
+    if can_invite {
+        if query_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            state.error = (!add_typed_guest(&mut state.guests, &mut state.guest_query))
+                .then(|| GUEST_EMAIL_INVALID.to_string());
+        }
+        search_directory(ui, source, state);
+    }
+
     let q = state.guest_query.trim();
-    if q.is_empty() {
+    if q.is_empty() || !can_invite {
         return;
     }
 

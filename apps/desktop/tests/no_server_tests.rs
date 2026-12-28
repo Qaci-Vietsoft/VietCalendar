@@ -46,6 +46,8 @@ fn fresh_and_upgraded_profiles_call_no_server_even_from_the_launcher() {
         std::env::set_var("FECO_ISSUER_URL", &identity);
         std::env::set_var("FECO_SERVER_URL", &identity);
         std::env::remove_var("VIETCALENDAR_SERVER_URL");
+        // The linked account's sign-in is looked up in the keychain; keep it off the desktop's.
+        std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent");
     }
 
     for (profile, saved, feco_server) in [
@@ -69,6 +71,14 @@ fn fresh_and_upgraded_profiles_call_no_server_even_from_the_launcher() {
             std::fs::write(dir.join("server-url.txt"), saved).unwrap();
             std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
             std::fs::write(&cache, "kept").unwrap();
+            // Also a linked Google account with edits still waiting.
+            let db = rusqlite::Connection::open(dir.join("local-accounts.db")).unwrap();
+            db.execute_batch(include_str!("../../../crates/vietcal-store/src/v0_1_3.sql"))
+                .unwrap();
+            db.execute_batch(include_str!(
+                "../../../crates/vietcal-store/src/v0_1_3_linked.sql"
+            ))
+            .unwrap();
         }
         let tokens = Arc::new(InMemoryTokenStore::with_token("saved-refresh-token"));
         let server_url = default_server_url();
@@ -101,6 +111,16 @@ fn fresh_and_upgraded_profiles_call_no_server_even_from_the_launcher() {
         );
         if let Some(saved) = saved {
             assert_eq!(std::fs::read_to_string(&cache).unwrap(), "kept");
+            assert_eq!(harness.state().calendar_count(), 2);
+            assert!(harness.query_by_label_contains("Giao ban tuần").is_some());
+            assert!(harness.query_by_label_contains("Gặp khách").is_some());
+            let db = rusqlite::Connection::open(dir.join("local-accounts.db")).unwrap();
+            let queued: i64 = db
+                .query_row("SELECT COUNT(*) FROM outbox WHERE failed=0", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(queued, 3);
             assert_eq!(
                 std::fs::read_to_string(dir.join("server-url.txt")).unwrap(),
                 saved
