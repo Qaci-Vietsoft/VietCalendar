@@ -2,6 +2,8 @@
 
 Trong ứng dụng desktop, mở menu **?** rồi chọn **Hướng dẫn sử dụng**.
 
+> Bản phát hành không dùng máy chủ VietCalendar và mở thẳng lịch trên máy, không cần đăng nhập. Phần đăng nhập và tài khoản dùng thử, **Chia sẻ lịch** và **Lịch hẹn** bên dưới chỉ áp dụng khi bạn tự vận hành máy chủ.
+
 ## Mục lục
 
 - Bắt đầu
@@ -100,32 +102,19 @@ Mục đích: mời đồng nghiệp hoặc người ngoài vào sự kiện, xe
 **Mời khách**
 
 1. Mở sự kiện: bấm **Tạo** rồi **Sự kiện**, hoặc bấm sự kiện có sẵn rồi **Sửa**.
-2. Trong mục **Khách mời**, bấm **Thêm khách**.
-3. Gõ tên, nhóm hoặc email. Chọn người trong gợi ý, hoặc chọn **Mời {email}** cho người ngoài tổ chức.
-4. Bấm **Lưu**. Thư mời được gửi kèm tệp .ics.
+2. Ở ô **Lịch**, chọn lịch Google hoặc Outlook đã liên kết. Lịch trên máy, Apple và `.ics` không mời khách được.
+3. Trong ô **Thêm khách**, gõ tên trong danh bạ (không cần dấu) hoặc email, rồi chọn gợi ý hoặc nhấn **Enter**.
+4. Bấm **Lưu và gửi lời mời**. Google hoặc Microsoft gửi thư mời từ tài khoản của bạn.
 
-**Xem phản hồi**
+Khi bạn đổi giờ, địa điểm, tiêu đề, cách lặp hoặc danh sách khách, khách được báo. Chỉ đổi nhắc nhở của mình thì không ai nhận thư.
 
-1. Mở sự kiện, xem mục **Phản hồi của khách**. Số lượng hiện ở dòng tóm tắt: tham dự, có thể, từ chối và chưa trả lời.
-2. Bấm **Tải lại phản hồi** để cập nhật.
-3. Nếu khách đề xuất giờ khác, bấm **Dùng giờ này**, rồi **Lưu** để cập nhật cho mọi khách.
+**Xem phản hồi và trả lời**
 
-**Trả lời lời mời**
+1. Bấm sự kiện để xem khách nào đã trả lời.
+2. Khi bạn là khách, chọn **Có**, **Không** hoặc **Có thể** trong chi tiết sự kiện.
+3. Khách chỉ đổi được nhắc nhở của mình. Xóa cuộc họp chỉ bỏ nó khỏi lịch của bạn.
 
-1. Mở thư mời hoặc trang **Lời mời tham dự**.
-2. Chọn **Tham dự**, **Có thể** hoặc **Không tham dự**.
-3. Viết **Lời nhắn** nếu cần, rồi bấm **Gửi phản hồi**.
-4. Muốn giờ khác, bấm **Đề xuất giờ khác**, chọn **Ngày đề xuất**, **Từ**, **Đến**, rồi bấm **Gửi đề xuất**.
-
-**Ai làm được gì**
-
-| Vai trò             | Làm được                                                            |
-| ------------------- | ------------------------------------------------------------------- |
-| Người tổ chức       | Mời khách, xem phản hồi, dùng giờ khách đề xuất.                    |
-| Khách trong tổ chức | Trả lời, ghi lời nhắn, đề xuất giờ khác.                            |
-| Khách ngoài tổ chức | Thư chứa tệp .ics và đường dẫn API để xem lời mời. |
-
-> Mẹo: trước khi mời, dùng **Tìm giờ chung** để xem giờ mọi người cùng rảnh. Khách không được nhập sự kiện từ tệp .ics.
+> Mẹo: trước khi mời, dùng **Tìm giờ chung** để xem giờ mọi người cùng rảnh.
 
 Tiếp theo: Tìm người
 

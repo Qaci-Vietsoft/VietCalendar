@@ -94,8 +94,21 @@ The desktop SHALL let a guest remove a meeting from their own calendar and chang
 ### Requirement: Email reminder availability
 **Đợt:** MVP
 
-The desktop SHALL offer new email reminders on Google calendars and display existing email reminders on any calendar that has them.
+The desktop SHALL offer new email reminders on Google calendars and on calendars of a configured VietCalendar server, and display existing email reminders on any calendar that has them.
 
 #### Scenario: Add a reminder on a different calendar
-- **WHEN** the user adds a reminder to a non-Google calendar
-- **THEN** the editor offers the in-app channel and retains previously saved email reminders
+- **WHEN** the user adds a reminder to a device, Outlook, Apple or subscribed calendar
+- **THEN** the editor offers only the in-app channel and retains previously saved email reminders
+
+## MODIFIED Requirements
+
+### Requirement: Collaboration access
+**Đợt:** MVP
+
+The desktop SHALL enable server collaboration only for a signed-in F-Eco user with the relevant permission. Guests of a linked Google or Microsoft calendar do not need that sign-in.
+
+#### Scenario: Signed out
+
+- **GIVEN** no F-Eco sign-in
+- **WHEN** the user creates an event
+- **THEN** server invitations, rooms and booking pages are not offered and the event saves to the selected device or linked calendar.

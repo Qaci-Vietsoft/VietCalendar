@@ -8,4 +8,4 @@
 - A guest's delete removes only their copy on both providers. It has no undo, because creating the event again would make the user its organizer. Single occurrences of a series cannot be removed this way with the current adapters.
 - Reuse the existing reply controls. Google patches only the calendar owner's attendee entry. Outlook uses the corresponding meeting action. Recurring replies resolve the provider occurrence first.
 - Keep the adapters' current recurrence boundaries. Google can send an exclusion date for a single cancelled occurrence. Google single-occurrence edits and Graph single-occurrence edits and cancellations use recurrence exceptions the current write adapters cannot send. Reject unsupported meeting changes before creating any outbound operation.
-- Google accepts email reminders in its existing reminder payload. Other calendars retain saved reminder data while the editor offers the in-app channel for new reminders.
+- Google accepts email reminders in its existing reminder payload, and a configured VietCalendar server sends them itself. Other calendars retain saved reminder data while the editor offers the in-app channel for new reminders.

@@ -58,7 +58,7 @@ The event editor SHALL suggest guests from device contacts, matching with or wit
 #### Scenario: Search without accents
 
 - **GIVEN** a contact `Phạm Thành Đạt`
-- **WHEN** the user types `dat` in Thêm khách
+- **WHEN** the user types `dat` in Thêm khách on a calendar that can invite guests
 - **THEN** that contact is suggested.
 
 #### Scenario: Directory result

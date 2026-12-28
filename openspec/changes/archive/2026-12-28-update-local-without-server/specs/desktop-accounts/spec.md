@@ -77,6 +77,24 @@ Without a server session, Tìm giờ chung SHALL suggest only times inside worki
 - **WHEN** the user asks for free-time suggestions
 - **THEN** no suggestion overlaps that event.
 
+#### Scenario: Declined meeting
+
+- **GIVEN** a meeting on a linked calendar that the user declined
+- **WHEN** the user asks for free-time suggestions
+- **THEN** its time counts as free.
+
+#### Scenario: Calendar without invitations
+
+- **GIVEN** a device calendar selected in the form
+- **WHEN** the user opens Tìm giờ chung
+- **THEN** suggestions are offered although guests cannot be invited there.
+
+#### Scenario: Several guests found by separate searches
+
+- **GIVEN** two colleagues added as guests from two directory searches
+- **WHEN** suggestions load
+- **THEN** the busy time of both is asked for.
+
 #### Scenario: Open and update suggestions without guests
 
 - **WHEN** the user opens Tìm giờ chung from quick create without guests and then changes the draft date

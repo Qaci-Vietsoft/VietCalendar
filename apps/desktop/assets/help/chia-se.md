@@ -1,5 +1,7 @@
 # Chia sẻ lịch
 
+> Mục này chỉ áp dụng khi bạn tự vận hành máy chủ VietCalendar. Bản phát hành không kèm máy chủ nên không có chức năng này.
+
 Mục đích: cho người hoặc nhóm khác xem, sửa hoặc quản lý lịch trên máy chủ mà bạn có quyền quản lý.
 
 1. Ở cột bên trái, bấm nút **⋯** cạnh tên lịch của bạn rồi chọn **Chia sẻ lịch…**.
