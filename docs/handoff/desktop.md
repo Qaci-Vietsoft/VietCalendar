@@ -30,7 +30,7 @@ Milestones D1, D2, D3, and D4 (`add-egui-desktop-client` + `add-device-notificat
 1. **Startup:** `VietCalendarApp::live()` spawns `spawn_startup_auth`:
    - If `FECO_LAUNCH_CODE` is set -> `fsdk::session_from_launch`.
    - Else if `KeyringTokenStore` has a refresh token and `FECO_*` env is set -> `fsdk::Session::resume`.
-   - Else shows the Vietnamese Sign-in screen (configurable `Máy chủ` URL, default `http://127.0.0.1:3000` or `VIETCALENDAR_SERVER_URL`).
+   - Else shows the Vietnamese Sign-in screen (configurable `Máy chủ` URL from `VIETCALENDAR_SERVER_URL` or a saved setting; there is no built-in server).
 2. **F-Eco -> VietCalendar exchange:** `finish_feco_exchange` saves the refresh token in OS keychain (`keyring::Entry("vietcalendar-desktop", "feco-refresh-token")`), calls `vietcal_client::Client::new(&server_url)?.exchange_feco(&access_token, false)`, and attaches `Client::with_session(vc_session.access_token)`.
 3. **Dev fallback:** `Client::login(&Credentials { email, password })` attaches `vc_session` bearer token the same way.
 4. **Calendar loading:** `VietCalClientSource` fetches `client.calendars()` on sign-in, then `client.occurrences(&Range, &cal_ids, None)` lazily per visible date range. Loading/error states render in Vietnamese (`Đang tải lịch...`, error banner + `Thử lại`).

@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # Checks:
 #   1. Signed in via F-Eco SSO (launch code -> VietCalendar /api/v1/auth/feco/exchange)
-#      without VIETCALENDAR_SERVER_URL set (verifies automatic F-Eco dev server discovery).
+#      with an explicitly configured VietCalendar server.
 #   2. Calendars loaded (> 0).
 #   3. A second launch hands off and exits without creating a second window/process.
 
@@ -20,7 +20,8 @@ ADMIN_EMAIL="${FECO_ADMIN_EMAIL:-admin@f-eco.local}"
 ADMIN_PASS="${FECO_ADMIN_PASSWORD:-$(cat "$FECO_DIR/.dev/admin-password")}"
 LAUNCHER_CID="${FECO_LAUNCHER_CLIENT_ID:-$(cat "$FECO_DIR/.dev/launcher-client-id")}"
 VC_CID="${FECO_CLIENT_ID:-$(cat "$FECO_DIR/.dev/vietcalendar-client-id")}"
-VIETCAL_HEALTH="${VIETCAL_HEALTH_URL:-http://127.0.0.1:3191/healthz}"
+VIETCAL_URL="${VIETCALENDAR_SERVER_URL:-http://127.0.0.1:3191}"
+VIETCAL_HEALTH="${VIETCAL_HEALTH_URL:-${VIETCAL_URL%/}/healthz}"
 
 for url in "$FECO_SERVER/healthz" "$HYDRA_PUBLIC/health/ready" "$KRATOS_PUBLIC/health/ready" "$VIETCAL_HEALTH"; do
   if ! curl -sf -o /dev/null "$url"; then
@@ -203,8 +204,8 @@ PY
 CODE_1="$(python3 -c 'import sys,json; print(json.loads(sys.argv[1])["code1"])' "$CODES_JSON")"
 CODE_2="$(python3 -c 'import sys,json; print(json.loads(sys.argv[1])["code2"])' "$CODES_JSON")"
 
-echo "==> Launching primary vietcalendar-desktop (without VIETCALENDAR_SERVER_URL)..."
-env -u VIETCALENDAR_SERVER_URL \
+echo "==> Launching primary vietcalendar-desktop (with VIETCALENDAR_SERVER_URL)..."
+env VIETCALENDAR_SERVER_URL="$VIETCAL_URL" \
   FECO_APP_DATA_DIR="$APP_DATA" \
   FECO_SERVER_URL="$FECO_SERVER/" \
   FECO_ISSUER_URL="$HYDRA_PUBLIC/" \
@@ -246,7 +247,7 @@ fi
 
 echo "==> Launching second vietcalendar-desktop (must hand off and exit without opening a 2nd window)..."
 set +e
-env -u VIETCALENDAR_SERVER_URL \
+env VIETCALENDAR_SERVER_URL="$VIETCAL_URL" \
   FECO_APP_DATA_DIR="$APP_DATA" \
   FECO_SERVER_URL="$FECO_SERVER/" \
   FECO_ISSUER_URL="$HYDRA_PUBLIC/" \
