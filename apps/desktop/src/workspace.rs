@@ -377,6 +377,12 @@ impl CalendarSource for Workspace {
     fn take_grants_feedback(&mut self) -> Option<Result<String, String>> {
         self.feco.as_mut().and_then(|f| f.take_grants_feedback())
     }
+    fn provider_meeting(&self, event_id: &str, key: &str) -> Option<vietcal_store::MeetingDetails> {
+        self.device.provider_meeting(event_id, key)
+    }
+    fn respond_provider_rsvp(&mut self, event_id: &str, key: &str, response: Response) -> bool {
+        self.device.respond_provider_rsvp(event_id, key, response)
+    }
     fn fetch_attendees(&mut self, event_id: &str, ctx: &egui::Context) {
         if let Some(f) = &mut self.feco {
             f.fetch_attendees(event_id, ctx);
@@ -404,7 +410,9 @@ impl CalendarSource for Workspace {
         }
     }
     fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
-        self.feco.as_mut().and_then(|f| f.take_rsvp_feedback())
+        self.device
+            .take_rsvp_feedback()
+            .or_else(|| self.feco.as_mut().and_then(|f| f.take_rsvp_feedback()))
     }
     fn list_invitations(&self) -> Vec<Occurrence> {
         self.feco

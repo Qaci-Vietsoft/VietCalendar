@@ -515,6 +515,7 @@ mod tests {
             operation: "attempt".into(),
             remote_id: Some("/home/work/original.ics".into()),
             version: Some("\"old\"".into()),
+            previous: None,
             snapshot: Some(Snapshot::new(event("Edit"))),
         };
         assert!(matches!(
@@ -522,6 +523,7 @@ mod tests {
             WriteResult::Conflict
         ));
         let delete = Edit {
+            previous: None,
             snapshot: None,
             version: Some("\"fresh\"".into()),
             ..edit

@@ -7,6 +7,7 @@ pub(crate) struct Edit {
     pub locator: String,
     pub remote_id: Option<String>,
     pub version: Option<String>,
+    pub previous: Option<events::Snapshot>,
     pub snapshot: Option<events::Snapshot>,
 }
 
@@ -60,16 +61,23 @@ impl Store {
             if failed {
                 return Err(StoreError::StaleRevision);
             }
+            let mut snapshot: serde_json::Value = serde_json::from_str(&snapshot)?;
+            let previous = snapshot
+                .as_object_mut()
+                .and_then(|body| body.remove("previous"))
+                .map(serde_json::from_value)
+                .transpose()?;
             let mut edit = Edit {
                 operation,
                 event_id: event.clone(),
                 locator,
                 remote_id,
                 version,
+                previous,
                 snapshot: if deleted {
                     None
                 } else {
-                    Some(serde_json::from_str(&snapshot)?)
+                    Some(serde_json::from_value(snapshot)?)
                 },
             };
             let result = transmit(adapter, &self.0.http, &mut edit).await;

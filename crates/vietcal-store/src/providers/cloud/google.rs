@@ -90,7 +90,11 @@ impl Session {
                 let replacement = if item["status"] == "cancelled" {
                     None
                 } else {
-                    Some(decode(&item, zone.as_deref())?.body)
+                    let decoded = decode(&item, zone.as_deref())?;
+                    if let Some(meeting) = decoded.meeting {
+                        master.exception_meetings.insert(key.clone(), meeting);
+                    }
+                    Some(decoded.body)
                 };
                 master.exceptions.insert(key, replacement);
             }
@@ -214,11 +218,17 @@ pub(super) fn decode(item: &Value, calendar_zone: Option<&str>) -> Result<Snapsh
             }
         }
     }
+    meeting::read(Provider::Google, item, &mut snapshot);
     Ok(snapshot)
 }
 
 pub(super) fn operation_id(operation: &str) -> String {
     format!("vc{}", operation.replace('-', ""))
+}
+
+pub(super) fn has_generated_id(id: &str) -> bool {
+    id.strip_prefix("vc")
+        .is_some_and(|suffix| suffix.len() == 32 && suffix.bytes().all(|ch| ch.is_ascii_hexdigit()))
 }
 
 pub(super) fn encode(snapshot: &Snapshot, create: Option<&str>) -> Result<Value, StoreError> {

@@ -225,7 +225,9 @@ pub(in crate::providers) fn decode(item: &Value) -> Result<Snapshot, StoreError>
             rrule: decode_recurrence(&item["recurrence"])?,
         }));
     }
-    Ok(Snapshot::new(body))
+    let mut snapshot = Snapshot::new(body);
+    meeting::read(Provider::Microsoft, item, &mut snapshot);
+    Ok(snapshot)
 }
 
 const DAYS: [(&str, &str); 7] = [
@@ -422,13 +424,12 @@ pub(in crate::providers) fn encode(
     create: Option<&str>,
 ) -> Result<Value, StoreError> {
     let body = &snapshot.body;
-    if !snapshot.exceptions.is_empty()
-        || body.reminders.len() > 1
-        || body
-            .reminders
-            .iter()
-            .any(|reminder| reminder.channel != ReminderChannel::InApp)
-    {
+    let mut reminders = body
+        .reminders
+        .iter()
+        .filter(|r| r.channel == ReminderChannel::InApp);
+    let reminder = reminders.next();
+    if !snapshot.exceptions.is_empty() || reminders.next().is_some() {
         return Err(StoreError::InvalidSource);
     }
     let (start, end, all_day) = match &body.when {
@@ -457,9 +458,9 @@ pub(in crate::providers) fn encode(
         "subject":body.title, "body":{"contentType":"text","content":body.description.as_deref().unwrap_or_default()},
         "location":{"displayName":body.location.as_deref().unwrap_or_default()},
         "start":start,"end":end,"isAllDay":all_day,"showAs":if body.busy {"busy"} else {"free"},
-        "recurrence":repeat,"isReminderOn":!body.reminders.is_empty(),
+        "recurrence":repeat,"isReminderOn":reminder.is_some(),
     });
-    if let Some(reminder) = body.reminders.first() {
+    if let Some(reminder) = reminder {
         payload["reminderMinutesBeforeStart"] = json!(reminder.minutes_before);
     }
     if let Some(operation) = create {

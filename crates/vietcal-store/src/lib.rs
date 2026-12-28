@@ -10,7 +10,7 @@ mod sync;
 mod tests;
 
 pub use accounts::ConnectStep;
-pub use events::{EventMutation, ReminderDue, Revision, UndoPoint, almanac};
+pub use events::{EventMutation, MeetingDetails, ReminderDue, Revision, UndoPoint, almanac};
 pub use org::*;
 pub use providers::{ConnectRequest, Secret};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -59,6 +59,10 @@ pub enum Provider {
 }
 
 impl Provider {
+    pub fn supports_guests(self) -> bool {
+        matches!(self, Self::Google | Self::Microsoft)
+    }
+
     fn key(self) -> &'static str {
         match self {
             Self::Device => "device",
@@ -148,6 +152,10 @@ pub enum StoreError {
     KeychainLocked,
     #[error("Unsupported or invalid calendar data or source")]
     InvalidSource,
+    #[error("Guests require a Google or Outlook calendar")]
+    GuestCalendarRequired,
+    #[error("The provider cannot save this recurring meeting change")]
+    ProviderRecurrenceUnsupported,
     #[error("The calendar store is inaccessible")]
     Storage,
     #[error("The source requested a retry delay")]
@@ -218,6 +226,18 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch(include_str!("schema.sql"))?;
         accounts::migrate(&tx)?;
+        // Previously synced meetings did not cache attendees. Replay the provider reads once.
+        if tx.execute(
+            "INSERT OR IGNORE INTO setting(key,value) VALUES ('provider_attendees_v1','1')",
+            [],
+        )? != 0
+        {
+            tx.execute(
+                "UPDATE calendar SET cursor=NULL WHERE account IN
+                 (SELECT id FROM account WHERE provider IN ('google','microsoft'))",
+                [],
+            )?;
+        }
         tx.execute("INSERT OR IGNORE INTO account(id,provider,label,identity) VALUES (?1,'device','Thiết bị','device')", [DEVICE_ACCOUNT.to_string()])?;
         tx.execute("INSERT OR IGNORE INTO calendar(id,account,label,locator,writable) VALUES (?1,?2,'Lịch cá nhân','device',1)", params![DEVICE_CALENDAR.to_string(),DEVICE_ACCOUNT.to_string()])?;
         tx.commit()?;

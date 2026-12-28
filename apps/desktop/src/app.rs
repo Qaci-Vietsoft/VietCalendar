@@ -10,7 +10,9 @@ use crate::data::{
 };
 use crate::fonts::{font_bold, font_medium};
 use crate::icons::paint_vietcalendar_logo;
-use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
+use crate::local::{
+    AccountGroup, DeviceSource, EmptySource, calendar_kind, default_store_root, store_error_text,
+};
 use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
 use crate::notifications::AlarmManager;
 use crate::org::{AddPersonOutcome, OrgPerson, OrgSource};
@@ -738,6 +740,13 @@ impl VietCalendarApp {
         end: NaiveDateTime,
         ctx: &egui::Context,
     ) {
+        if self
+            .source
+            .provider_meeting(&occ.event_id, &occ.instance_key)
+            .is_some_and(|meeting| !meeting.editable)
+        {
+            return;
+        }
         self.source
             .fetch_event(&occ.event_id, Some(&occ.instance_key), ctx);
         self.pending_drag = Some((occ, start, end));
@@ -2023,7 +2032,17 @@ impl eframe::App for VietCalendarApp {
                 self.add_org_person(src, person, &ctx);
             }
             if let Some((_src, person)) = meet_with_req {
-                let cal_id = self.default_writable_calendar_id();
+                let mut cal_id = self.default_writable_calendar_id();
+                if !calendar_kind(&self.account_groups, &cal_id).supports_guests()
+                    && let Some(calendar) = self
+                        .account_groups
+                        .iter()
+                        .filter(|group| group.kind.supports_guests())
+                        .flat_map(|group| &group.calendars)
+                        .find(|calendar| calendar.writable && calendar.selected)
+                {
+                    cal_id.clone_from(&calendar.id);
+                }
                 self.event_editor = Some(EventEditorState::for_meeting_with(
                     &person,
                     self.anchor_date,
@@ -2379,12 +2398,18 @@ impl eframe::App for VietCalendarApp {
                 }
                 EventPopoverAction::Rsvp(resp) => {
                     let ev_id = pop.occ.event_id.clone();
-                    pop.occ.answer = match resp.answer {
-                        vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
-                        vietcal_client::Reply::No => AttendeeAnswer::No,
-                        vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
-                    };
-                    self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    if !self.source.respond_provider_rsvp(
+                        &ev_id,
+                        &pop.occ.instance_key,
+                        resp.clone(),
+                    ) {
+                        pop.occ.answer = match resp.answer {
+                            vietcal_client::Reply::Yes => AttendeeAnswer::Yes,
+                            vietcal_client::Reply::No => AttendeeAnswer::No,
+                            vietcal_client::Reply::Maybe => AttendeeAnswer::Maybe,
+                        };
+                        self.source.respond_rsvp(&ev_id, resp, &ctx);
+                    }
                     self.event_popover = Some(pop);
                 }
                 EventPopoverAction::ProposeTime(timed) => {

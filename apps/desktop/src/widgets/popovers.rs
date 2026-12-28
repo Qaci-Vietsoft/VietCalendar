@@ -3,6 +3,7 @@ use crate::data::{
 };
 use crate::fonts::font_bold;
 use crate::icons::{Icon, icon_button, paint_icon};
+use crate::local::{GUEST_CALENDAR_REQUIRED, calendar_kind};
 use crate::lunar::solar_to_lunar;
 use crate::theme::{ThemeTokens, anim_duration, ds};
 use crate::views::{format_dd_mm_yyyy, weekday_full_vi};
@@ -266,7 +267,18 @@ pub fn show_quick_create_popover(
                     ui.add_space(8.0);
 
                     // Guests row (quick invite + jump to Tìm giờ chung)
+                    let can_invite = calendar_kind(groups, &state.calendar_id).supports_guests();
+                    if !can_invite {
+                        ui.label(
+                            RichText::new(GUEST_CALENDAR_REQUIRED)
+                                .size(12.5)
+                                .color(tokens.muted),
+                        );
+                    }
                     ui.horizontal(|ui| {
+                        if !can_invite && state.guest_input.is_empty() {
+                            return;
+                        }
                         let (ir, _) =
                             ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::hover());
                         paint_icon(ui.painter(), ir, Icon::People, tokens.muted);
@@ -279,7 +291,7 @@ pub fn show_quick_create_popover(
                         resp.widget_info(|| {
                             egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Khách mời")
                         });
-                        let can_add = state.guest_input.trim().contains('@');
+                        let can_add = can_invite && state.guest_input.trim().contains('@');
                         if can_add && ui.button("Thêm").clicked() {
                             let email = state.guest_input.trim().to_lowercase();
                             if !state
@@ -290,17 +302,18 @@ pub fn show_quick_create_popover(
                                 state.guests.push(Guest { email, name: None });
                             }
                             state.guest_input.clear();
-                        } else if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Tìm giờ chung")
-                                        .size(12.0)
-                                        .color(tokens.link_color()),
+                        } else if can_invite
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Tìm giờ chung")
+                                            .size(12.0)
+                                            .color(tokens.link_color()),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE),
                                 )
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::NONE),
-                            )
-                            .clicked()
+                                .clicked()
                         {
                             state.open_find_time = true;
                             action = QuickCreateAction::MoreOptions;
@@ -370,20 +383,29 @@ pub fn show_quick_create_popover(
                     // Footer: Thêm tùy chọn + Lưu / Lưu và gửi lời mời
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let save_label = if state.guests.is_empty() {
+                            let can_invite =
+                                calendar_kind(groups, &state.calendar_id).supports_guests();
+                            let has_guest_draft =
+                                !state.guests.is_empty() || !state.guest_input.trim().is_empty();
+                            let can_save = can_invite || !has_guest_draft;
+                            let save_label = if !can_invite || state.guests.is_empty() {
                                 "Lưu"
                             } else {
                                 "Lưu và gửi lời mời"
                             };
-                            if vs_button(
-                                ui,
-                                tokens,
-                                save_label,
-                                VsButtonVariant::Primary,
-                                if state.guests.is_empty() { 84.0 } else { 156.0 },
-                                true,
-                            )
-                            .clicked()
+                            if ui
+                                .add_enabled_ui(can_save, |ui| {
+                                    vs_button(
+                                        ui,
+                                        tokens,
+                                        save_label,
+                                        VsButtonVariant::Primary,
+                                        if save_label == "Lưu" { 84.0 } else { 156.0 },
+                                        true,
+                                    )
+                                })
+                                .inner
+                                .clicked()
                             {
                                 action = QuickCreateAction::Save;
                             }
@@ -416,8 +438,12 @@ pub fn show_quick_create_popover(
         } else if ctx.input(|i| i.key_pressed(Key::Enter)) {
             action = if state.phrase.is_some() {
                 QuickCreateAction::Preview
-            } else {
+            } else if calendar_kind(groups, &state.calendar_id).supports_guests()
+                || (state.guests.is_empty() && state.guest_input.trim().is_empty())
+            {
                 QuickCreateAction::Save
+            } else {
+                QuickCreateAction::None
             };
         } else if !was_just_opened
             && ctx.input(|i| i.pointer.any_click())
@@ -518,33 +544,47 @@ pub fn show_event_popover(
         }
         source.fetch_attendees(&state.occ.event_id, ctx);
     }
+    let meeting = source.provider_meeting(&state.occ.event_id, &state.occ.instance_key);
+    let inv = meeting
+        .as_ref()
+        .and_then(|m| m.invitation.as_ref())
+        .or_else(|| source.get_rsvp(&state.occ.event_id));
     if !state.rsvp_note_loaded
-        && let Some(inv) = source.get_rsvp(&state.occ.event_id)
+        && let Some(inv) = inv
     {
         state.rsvp_note = inv.note.clone();
         state.rsvp_note_loaded = true;
     }
 
     let cal = calendars.iter().find(|c| c.id == state.occ.calendar_id);
-    let editable = cal.is_some_and(|c| {
-        matches!(
-            c.effective_role,
-            EffectiveRole::Edit | EffectiveRole::Manage
-        )
-    });
+    let editable = meeting.as_ref().is_none_or(|m| m.editable)
+        && cal.is_some_and(|c| {
+            matches!(
+                c.effective_role,
+                EffectiveRole::Edit | EffectiveRole::Manage
+            )
+        });
     let cal_color = if state.occ.calendar_id == crate::data::BIRTHDAYS_CALENDAR_ID {
         tokens.resolve_calendar_color("#db2777")
     } else {
         cal.map(|c| tokens.resolve_calendar_color(&c.color))
             .unwrap_or(tokens.cal_jade)
     };
-    let attendees = source.get_attendees(&state.occ.event_id).unwrap_or(&[]);
-    let guests = state
-        .full_event
+    let attendees = meeting
         .as_ref()
-        .map(|e| e.guests.as_slice())
+        .map(|m| m.attendees.as_slice())
+        .or_else(|| source.get_attendees(&state.occ.event_id))
         .unwrap_or(&[]);
-    let inv = source.get_rsvp(&state.occ.event_id);
+    let guests = meeting
+        .as_ref()
+        .map(|m| m.guests.as_slice())
+        .or_else(|| {
+            state
+                .full_event
+                .as_ref()
+                .map(|event| event.guests.as_slice())
+        })
+        .unwrap_or(&[]);
 
     let area_resp = egui::Area::new(egui::Id::NULL.with("event_detail_popover"))
         .order(egui::Order::Foreground)
@@ -775,7 +815,7 @@ pub fn show_event_popover(
                         ui.label(RichText::new(&c.name).size(12.0).color(tokens.faint));
                     }
 
-                    if state.occ.is_invited || inv.is_some() {
+                    if inv.is_some() || (meeting.is_none() && state.occ.is_invited) {
                         ui.add_space(10.0);
                         ui.separator();
                         ui.add_space(8.0);
@@ -846,17 +886,18 @@ pub fn show_event_popover(
                             } else {
                                 "Đề xuất giờ khác"
                             };
-                            if ui
-                                .add(
-                                    egui::Button::new(
-                                        RichText::new(prop_label)
-                                            .font(font_bold(12.5))
-                                            .color(tokens.link_color()),
+                            if meeting.is_none()
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(prop_label)
+                                                .font(font_bold(12.5))
+                                                .color(tokens.link_color()),
+                                        )
+                                        .fill(Color32::TRANSPARENT)
+                                        .stroke(Stroke::NONE),
                                     )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE),
-                                )
-                                .clicked()
+                                    .clicked()
                             {
                                 state.propose_open = !state.propose_open;
                             }

@@ -105,6 +105,28 @@ impl AccountGroup {
     }
 }
 
+pub(crate) const GUEST_CALENDAR_REQUIRED: &str = "Cần lịch Google hoặc Outlook để mời khách.";
+
+pub(crate) fn calendar_kind(groups: &[AccountGroup], calendar_id: &str) -> ProviderKind {
+    groups
+        .iter()
+        .find(|group| group.calendar_ids().any(|id| id == calendar_id))
+        .map(|group| group.kind)
+        .unwrap_or_else(|| {
+            if groups.is_empty() && calendar_id != vietcal_store::DEVICE_CALENDAR.to_string() {
+                ProviderKind::FEco
+            } else {
+                ProviderKind::Device
+            }
+        })
+}
+
+impl ProviderKind {
+    pub(crate) fn supports_guests(self) -> bool {
+        matches!(self, Self::Google | Self::Microsoft | Self::FEco)
+    }
+}
+
 /// Plain-language sync status (never exposes URLs or credentials).
 pub fn sync_status_text(group: &AccountGroup) -> String {
     match group.state {
@@ -136,6 +158,10 @@ fn short_time(at: chrono::DateTime<chrono::Utc>) -> String {
 /// User-facing text for a store error (Vietnamese, no secrets).
 pub fn store_error_text(err: StoreError) -> String {
     match err {
+        StoreError::ProviderRecurrenceUnsupported => {
+            "Lịch này không hỗ trợ thay đổi lặp lại này khi có khách mời.".to_owned()
+        }
+        StoreError::GuestCalendarRequired => GUEST_CALENDAR_REQUIRED.to_owned(),
         StoreError::ReadOnly => "Lịch này chỉ đọc.".to_string(),
         StoreError::PendingChanges => "Tài khoản còn thay đổi chưa đồng bộ.".to_string(),
         StoreError::NotConfigured => "Đăng nhập này chưa được cấu hình trong bản này.".to_string(),
@@ -205,6 +231,7 @@ enum Msg {
     /// An event read for the form, as one occurrence shows it.
     FetchedForForm(Box<ApiEvent>, Option<String>),
     Restored,
+    MeetingReply(String, Result<String, String>),
     Exported(Result<(String, String), String>),
     Failed(String),
     Connected(Result<AccountId, String>),
@@ -242,6 +269,8 @@ pub struct DeviceSource {
     events_cache: HashMap<String, ApiEvent>,
     fetched: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
+    meeting_feedback: VecDeque<Result<String, String>>,
+    pending_meeting_replies: std::collections::HashSet<String>,
     error: Option<String>,
     connect_result: Option<Result<(), String>>,
     /// Account that just connected and still needs its calendar checklist.
@@ -300,6 +329,8 @@ impl DeviceSource {
             events_cache: HashMap::new(),
             fetched: VecDeque::new(),
             mutations: VecDeque::new(),
+            meeting_feedback: VecDeque::new(),
+            pending_meeting_replies: std::collections::HashSet::new(),
             error: None,
             connect_result: None,
             pending_choice: None,
@@ -658,6 +689,10 @@ impl CalendarSource for DeviceSource {
                     self.requested_range = None;
                 }
                 Msg::FetchedForForm(event, key) => self.fetched.push_back((*event, key)),
+                Msg::MeetingReply(id, result) => {
+                    self.pending_meeting_replies.remove(&id);
+                    self.meeting_feedback.push_back(result);
+                }
                 Msg::Restored => {
                     self.error = None;
                     self.loaded_range = None;
@@ -895,6 +930,44 @@ impl CalendarSource for DeviceSource {
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
         });
+    }
+
+    fn provider_meeting(&self, event_id: &str, key: &str) -> Option<vietcal_store::MeetingDetails> {
+        let calendar = *self.event_calendar.get(event_id)?;
+        self.store
+            .meeting_details(calendar, event_id, Some(key))
+            .ok()
+            .flatten()
+    }
+
+    fn respond_provider_rsvp(
+        &mut self,
+        event_id: &str,
+        key: &str,
+        response: vietcal_client::Response,
+    ) -> bool {
+        let Some(&calendar) = self.event_calendar.get(event_id) else {
+            return false;
+        };
+        if !self.pending_meeting_replies.insert(event_id.to_owned()) {
+            return true;
+        }
+        let store = self.store.clone();
+        let event_id = event_id.to_owned();
+        let key = key.to_owned();
+        self.spawn(async move {
+            let result = store
+                .reply_to_meeting(calendar, &event_id, Some(&key), response)
+                .await
+                .map(|()| "Đã gửi trả lời.".to_string())
+                .map_err(store_error_text);
+            Msg::MeetingReply(event_id, result)
+        });
+        true
+    }
+
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        self.meeting_feedback.pop_front()
     }
 
     fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {

@@ -538,6 +538,16 @@ pub trait CalendarSource {
     }
 
     // D3: Invitations & RSVP
+    fn provider_meeting(
+        &self,
+        _event_id: &str,
+        _key: &str,
+    ) -> Option<vietcal_store::MeetingDetails> {
+        None
+    }
+    fn respond_provider_rsvp(&mut self, _event_id: &str, _key: &str, _response: Response) -> bool {
+        false
+    }
     fn fetch_attendees(&mut self, _event_id: &str, _ctx: &egui::Context) {}
     fn get_attendees(&self, _event_id: &str) -> Option<&[Attendee]> {
         None
