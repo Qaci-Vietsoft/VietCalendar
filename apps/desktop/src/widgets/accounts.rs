@@ -862,7 +862,7 @@ fn show_feco(
         text_field(
             ui,
             feco.server_url,
-            "https://vietcalendar-api.onrender.com",
+            "http://127.0.0.1:3000",
             "Máy chủ",
             false,
             !feco.busy,

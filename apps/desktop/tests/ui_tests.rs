@@ -832,6 +832,7 @@ fn overlapping_all_day_and_timed_chips_have_unique_widget_ids() {
             cal_map.insert(cal_a.id.as_str(), &cal_a);
             cal_map.insert(cal_b.id.as_str(), &cal_b);
             let opts = TimeGridOptions {
+                working_hours: &[],
                 days_count: 1,
                 anchor_date: day,
                 today: day,
@@ -981,6 +982,7 @@ fn same_day_birthdays_and_timed_events_have_unique_widget_ids() {
             cal_map.insert(cal_b.id.as_str(), &cal_b);
             cal_map.insert(cal_bday.id.as_str(), &cal_bday);
             let opts = TimeGridOptions {
+                working_hours: &[],
                 days_count: 1,
                 anchor_date: day,
                 today: day,

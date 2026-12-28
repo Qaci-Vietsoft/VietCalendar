@@ -1,7 +1,7 @@
 use crate::{
     alarms,
     db::*,
-    invitations, lunar,
+    invitations,
     routes::{access, calendars, rank},
     schedules,
     time::{self, DAY, FAR_END},
@@ -524,43 +524,6 @@ fn fold_search(value: &str) -> String {
 
 pub const BIRTHDAYS_CALENDAR_ID: &str = "birthdays";
 
-fn solar_month_days(year: i32, month: u32) -> u32 {
-    match month {
-        2 => {
-            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
-                29
-            } else {
-                28
-            }
-        }
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-fn birthday_title(
-    name: &str,
-    cal: &str,
-    month: i32,
-    day: i32,
-    leap: bool,
-    age: Option<i32>,
-) -> String {
-    let mut notes = Vec::new();
-    if let Some(a) = age.filter(|&a| a > 0) {
-        notes.push(format!("{a} tuổi"));
-    }
-    if cal == "lunar" {
-        let leap_suffix = if leap { "N" } else { "" };
-        notes.push(format!("{day}/{month}{leap_suffix} âm lịch"));
-    }
-    if notes.is_empty() {
-        format!("Sinh nhật {name}")
-    } else {
-        format!("Sinh nhật {name} ({})", notes.join(" · "))
-    }
-}
-
 async fn project_birthdays(
     db: &mut Db,
     user: &str,
@@ -600,39 +563,31 @@ async fn project_birthdays(
         .succ_opt()
         .unwrap_or_else(|| time::local(end, tz).date());
 
+    let people: Vec<_> = contacts
+        .iter()
+        .filter_map(|c| {
+            let birthday = vietcal_core::birthday::parse(
+                c["birthday_month"].as_i64(),
+                c["birthday_day"].as_i64(),
+                c["birthday_year"].as_i64(),
+                c["birthday_calendar"].as_str(),
+                Some(flag(&c["birthday_leap_month"])),
+            )
+            .ok()??;
+            Some((c, birthday))
+        })
+        .collect();
+
     let mut day = first_day;
     while day <= last_day {
         if (1900..2100).contains(&day.year()) {
-            let l = lunar::solar_to_lunar(day)?;
-            let l_month_days = lunar::lunar_month_days(day)?;
             let next_day = day.succ_opt().unwrap_or(day);
-            for c in &contacts {
-                let b_month = int(&c["birthday_month"]) as i32;
-                let b_day = int(&c["birthday_day"]) as i32;
-                let b_year = c["birthday_year"].as_i64().map(|y| y as i32);
-                let b_cal = c["birthday_calendar"].as_str().unwrap_or("solar");
-                let b_leap = flag(&c["birthday_leap_month"]);
-
-                let matched = if b_cal == "lunar" {
-                    let expected_day = b_day.min(l_month_days);
-                    let leap_matches = if b_leap {
-                        if lunar::has_leap_month(l.year, b_month) {
-                            l.leap
-                        } else {
-                            !l.leap
-                        }
-                    } else {
-                        !l.leap
-                    };
-                    l.month == b_month && l.day == expected_day && leap_matches
-                } else {
-                    let expected_day =
-                        (b_day as u32).min(solar_month_days(day.year(), b_month as u32));
-                    day.month() == b_month as u32 && day.day() == expected_day
-                };
-                if !matched {
-                    continue;
-                }
+            let found = vietcal_core::birthday::on_day(
+                day,
+                people.iter().map(|(c, b)| (text(&c["name"]), *b)),
+            )?;
+            for (index, title) in found {
+                let c = people[index].0;
                 let when = json!({
                     "startDate": day.to_string(),
                     "endDate": next_day.to_string(),
@@ -642,14 +597,6 @@ async fn project_birthdays(
                 if a >= end || b <= start {
                     continue;
                 }
-                let age = b_year.map(|y| {
-                    if b_cal == "lunar" {
-                        l.year - y
-                    } else {
-                        day.year() - y
-                    }
-                });
-                let title = birthday_title(text(&c["name"]), b_cal, b_month, b_day, b_leap, age);
                 if !search.is_empty() && !fold_search(&title).contains(search) {
                     continue;
                 }
@@ -785,37 +732,4 @@ pub async fn delete_booking(db: &mut Db, id: &str) -> Result<()> {
     )?;
     schedules::sync_event(db, id, "DELETE", &row["body"], "all", None).await?;
     delete(db, id, &row["body"]).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn birthday_title_formats_solar_lunar_and_age() {
-        assert_eq!(
-            birthday_title("Minh", "solar", 5, 10, false, None),
-            "Sinh nhật Minh"
-        );
-        assert_eq!(
-            birthday_title("Minh", "solar", 5, 10, false, Some(30)),
-            "Sinh nhật Minh (30 tuổi)"
-        );
-        assert_eq!(
-            birthday_title("Lan", "lunar", 8, 15, false, None),
-            "Sinh nhật Lan (15/8 âm lịch)"
-        );
-        assert_eq!(
-            birthday_title("Lan", "lunar", 5, 1, true, Some(28)),
-            "Sinh nhật Lan (28 tuổi · 1/5N âm lịch)"
-        );
-    }
-
-    #[test]
-    fn solar_month_days_handles_leap_years() {
-        assert_eq!(solar_month_days(2024, 2), 29);
-        assert_eq!(solar_month_days(2025, 2), 28);
-        assert_eq!(solar_month_days(2026, 4), 30);
-        assert_eq!(solar_month_days(2026, 12), 31);
-    }
 }

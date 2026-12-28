@@ -8,6 +8,7 @@ pub mod vs;
 
 use crate::data::{Calendar, CalendarGroup};
 use crate::fonts::{font_bold, font_medium};
+use crate::hours::{HoursForm, show_hours_form};
 use crate::icons::{Icon, icon_button, paint_icon, paint_vietcalendar_logo};
 use crate::local::AccountGroup;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
@@ -48,6 +49,7 @@ pub struct HeaderAction {
     pub toggle_bell_panel: bool,
     pub bell_btn_rect: Rect,
     pub view_btn_rect: Rect,
+    pub set_working_hours: Option<Vec<vietcal_client::Window>>,
 }
 
 impl Default for HeaderAction {
@@ -73,6 +75,7 @@ impl Default for HeaderAction {
             toggle_bell_panel: false,
             bell_btn_rect: Rect::NOTHING,
             view_btn_rect: Rect::NOTHING,
+            set_working_hours: None,
         }
     }
 }
@@ -84,6 +87,7 @@ pub struct HeaderState<'a> {
     pub user_initials: &'a str,
     pub user_name: Option<&'a str>,
     pub server_url: &'a mut String,
+    pub hours_form: &'a mut HoursForm,
     pub is_authenticated: bool,
     /// Device-first workspace: show the storage badge and the File menu, hide the server field.
     pub device_mode: bool,
@@ -109,6 +113,7 @@ pub fn show_header(
         user_initials,
         user_name,
         server_url,
+        hours_form,
         is_authenticated,
         device_mode,
         context_label,
@@ -531,6 +536,7 @@ pub fn show_header(
 
     // Settings popup (Theme toggle + Lunar mode)
     if *settings_menu_open {
+        let mut hours_rect = Rect::NOTHING;
         let pos = pos2(
             (settings_btn_rect.right() - 230.0).max(8.0),
             settings_btn_rect.bottom() + 4.0,
@@ -590,6 +596,11 @@ pub fn show_header(
                                 LunarDisplayMode::Hidden
                             });
                         }
+
+                        ui.add_space(12.0);
+                        let form = ui.scope(|ui| show_hours_form(ui, tokens, hours_form));
+                        action.set_working_hours = form.inner;
+                        hours_rect = form.response.rect;
 
                         ui.add_space(12.0);
                         ui.label(
@@ -721,6 +732,9 @@ pub fn show_header(
 
         if ui.input(|i| i.pointer.any_click())
             && !area_resp.response.hovered()
+            // Typing a time must not close the menu.
+            && !hours_rect
+                .contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
             && !settings_btn_rect
                 .contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default()))
         {
@@ -847,6 +861,8 @@ pub struct SidebarState<'a> {
     pub collapsed_groups: &'a mut HashSet<String>,
     /// Name of the signed-in F-Eco user, if any.
     pub session_name: Option<&'a str>,
+    /// Show the V-Eco sign-in entry: only with a configured server.
+    pub server_configured: bool,
 }
 
 pub struct SidebarResult {
@@ -1298,67 +1314,7 @@ fn show_sidebar_contents(
 
                 // Sinh nhật overlay toggle + Danh bạ button
                 if *state.my_calendars_open {
-                    let bday_color = tokens.resolve_calendar_color("#db2777");
-                    ui.horizontal(|ui| {
-                        let (row_rect, row_resp) =
-                            ui.allocate_exact_size(vec2(154.0, 28.0), egui::Sense::click());
-                        if row_resp.hovered() {
-                            ui.painter()
-                                .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
-                        }
-                        let cb_rect = Rect::from_min_size(
-                            pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
-                            vec2(16.0, 16.0),
-                        );
-                        if *state.show_birthdays {
-                            ui.painter()
-                                .rect_filled(cb_rect, CornerRadius::same(3), bday_color);
-                            paint_icon(
-                                ui.painter(),
-                                cb_rect.shrink(1.0),
-                                Icon::Check,
-                                Color32::WHITE,
-                            );
-                        } else {
-                            ui.painter().rect_stroke(
-                                cb_rect,
-                                CornerRadius::same(3),
-                                Stroke::new(2.0, tokens.faint),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                        ui.painter().text(
-                            pos2(cb_rect.right() + 10.0, row_rect.center().y),
-                            Align2::LEFT_CENTER,
-                            "Sinh nhật",
-                            FontId::proportional(13.5),
-                            tokens.ink,
-                        );
-                        row_resp.widget_info(|| {
-                            egui::WidgetInfo::selected(
-                                egui::Role::CheckBox,
-                                true,
-                                *state.show_birthdays,
-                                "Sinh nhật",
-                            )
-                        });
-                        if row_resp.clicked() {
-                            *state.show_birthdays = !*state.show_birthdays;
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Danh bạ").size(11.5).color(tokens.accent),
-                                )
-                                .fill(tokens.field)
-                                .corner_radius(CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Quản lý danh bạ và sinh nhật (dương lịch / âm lịch)")
-                            .clicked()
-                        {
-                            result.open_contacts = true;
-                        }
-                    });
+                    show_birthday_row(ui, tokens, state, result);
                 }
 
                 ui.add_space(6.0);
@@ -1374,6 +1330,73 @@ fn show_sidebar_contents(
                 );
             }
         });
+}
+
+/// The "Sinh nhật" layer toggle with the button that opens Danh bạ.
+fn show_birthday_row(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
+    let bday_color = tokens.resolve_calendar_color("#db2777");
+    ui.horizontal(|ui| {
+        let (row_rect, row_resp) = ui.allocate_exact_size(vec2(141.0, 28.0), egui::Sense::click());
+        if row_resp.hovered() {
+            ui.painter()
+                .rect_filled(row_rect, CornerRadius::same(4), tokens.field);
+        }
+        let cb_rect = Rect::from_min_size(
+            pos2(row_rect.left() + 6.0, row_rect.center().y - 8.0),
+            vec2(16.0, 16.0),
+        );
+        if *state.show_birthdays {
+            ui.painter()
+                .rect_filled(cb_rect, CornerRadius::same(3), bday_color);
+            paint_icon(
+                ui.painter(),
+                cb_rect.shrink(1.0),
+                Icon::Check,
+                Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_stroke(
+                cb_rect,
+                CornerRadius::same(3),
+                Stroke::new(2.0, tokens.faint),
+                egui::StrokeKind::Inside,
+            );
+        }
+        ui.painter().text(
+            pos2(cb_rect.right() + 10.0, row_rect.center().y),
+            Align2::LEFT_CENTER,
+            "Sinh nhật",
+            FontId::proportional(13.5),
+            tokens.ink,
+        );
+        row_resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::CheckBox,
+                true,
+                *state.show_birthdays,
+                "Sinh nhật",
+            )
+        });
+        if row_resp.clicked() {
+            *state.show_birthdays = !*state.show_birthdays;
+        }
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Danh bạ").size(11.5).color(tokens.accent))
+                    .fill(tokens.field)
+                    .corner_radius(CornerRadius::same(6)),
+            )
+            .on_hover_text("Quản lý danh bạ và sinh nhật (dương lịch / âm lịch)")
+            .clicked()
+        {
+            result.open_contacts = true;
+        }
+    });
 }
 
 fn status_hint_ref(s: &mut Option<String>) -> &mut Option<String> {
@@ -2152,6 +2175,8 @@ fn show_grouped_body(
         }
     }
 
+    show_birthday_row(ui, tokens, state, result);
+
     if let Some(r) = section_add_button(ui, tokens, "+ Thêm lịch") {
         result.add_anchor = Some(pos2(r.left(), r.bottom() + 4.0));
     }
@@ -2256,6 +2281,17 @@ fn show_grouped_body(
         *state.people_changed = true;
     }
 
+    if state.server_configured || state.session_name.is_some() {
+        show_feco_entry(ui, tokens, state, result);
+    }
+}
+
+fn show_feco_entry(
+    ui: &mut egui::Ui,
+    tokens: &ThemeTokens,
+    state: &mut SidebarState<'_>,
+    result: &mut SidebarResult,
+) {
     // F-Eco entry: small, at the end of the list.
     ui.add_space(16.0);
     let (line, _) = ui.allocate_exact_size(vec2(ROW_W, 1.0), egui::Sense::hover());

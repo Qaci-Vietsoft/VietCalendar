@@ -533,3 +533,126 @@ async fn undo_works_on_an_event_pulled_from_an_account() {
     store.undo(&undo.unwrap()).await.unwrap();
     assert_eq!(store.occurrences(calendar, range()).await.unwrap().len(), 1);
 }
+
+fn contact_input(name: &str, email: &str) -> vietcal_client::ContactInput {
+    vietcal_client::ContactInput {
+        name: name.into(),
+        email: email.into(),
+        birthday_month: None,
+        birthday_day: None,
+        birthday_year: None,
+        birthday_calendar: None,
+        birthday_leap_month: None,
+    }
+}
+
+fn names(store: &Store) -> Vec<String> {
+    store
+        .contacts()
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect()
+}
+
+#[tokio::test]
+async fn contacts_are_edited_sorted_by_given_name_and_survive_restart() {
+    let profile = Profile::new();
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    for (i, name) in ["Đức", "Bình", "Ân", "Dũng", "Ánh", "An"]
+        .iter()
+        .enumerate()
+    {
+        store
+            .save_contact(None, &contact_input(name, &format!("c{i}@example.com")))
+            .unwrap();
+    }
+    assert_eq!(names(&store), ["An", "Ánh", "Ân", "Bình", "Dũng", "Đức"]);
+    assert_eq!(
+        store.save_contact(None, &contact_input("Khác", " C0@Example.com ")),
+        Err(StoreError::DuplicateContact)
+    );
+    assert_eq!(
+        store.save_contact(None, &contact_input("Khác", "không-phải-email")),
+        Err(StoreError::InvalidContactEmail)
+    );
+
+    let an = store.contacts().unwrap().remove(0);
+    let mut edited = contact_input("Trần Văn An", &an.email);
+    edited.birthday_month = Some(8);
+    edited.birthday_day = Some(15);
+    edited.birthday_calendar = Some(vietcal_client::BirthdayCalendar::Lunar);
+    store.save_contact(Some(&an.id), &edited).unwrap();
+    drop(store);
+
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let saved = store
+        .contacts()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == an.id)
+        .unwrap();
+    assert_eq!(saved.name, "Trần Văn An");
+    assert_eq!(saved.birthday_day, Some(15));
+    assert_eq!(
+        saved.birthday_calendar,
+        Some(vietcal_client::BirthdayCalendar::Lunar)
+    );
+    store.delete_contact(&an.id).unwrap();
+    assert_eq!(store.contacts().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn a_v0_1_3_database_keeps_its_events_and_gains_contacts() {
+    // Write an event with the current store, then move it into a v0.1.3 database.
+    let source = Profile::new();
+    let store = Store::open(source.0.clone()).await.unwrap();
+    let input: EventInput = serde_json::from_value(serde_json::json!({
+        "calendarId": DEVICE_CALENDAR.to_string(), "title": "Giỗ tổ",
+        "when": {"start": "2026-12-14T09:00:00+07:00", "end": "2026-12-14T10:00:00+07:00",
+                 "timezone": "Asia/Ho_Chi_Minh"},
+        "kind": "event", "busy": true, "guests": [], "resourceIds": [], "reminders": []
+    }))
+    .unwrap();
+    store
+        .mutate(DEVICE_CALENDAR, EventMutation::Create(input))
+        .await
+        .unwrap();
+    drop(store);
+
+    let profile = Profile::new();
+    std::fs::create_dir_all(&profile.0).unwrap();
+    {
+        let db = Connection::open(profile.0.join("local-accounts.db")).unwrap();
+        db.execute_batch(include_str!("v0_1_3.sql")).unwrap();
+        db.execute(
+            "ATTACH DATABASE ?1 AS new",
+            [source.0.join("local-accounts.db").to_str().unwrap()],
+        )
+        .unwrap();
+        db.execute_batch(
+            "INSERT INTO account(id,provider,label,identity,ready)
+               SELECT id,provider,label,identity,ready FROM new.account;
+             INSERT INTO calendar(id,account,label,locator,writable)
+               SELECT id,account,label,locator,writable FROM new.calendar;
+             INSERT INTO event(calendar,id,revision,snapshot,deleted)
+               SELECT calendar,id,revision,snapshot,deleted FROM new.event;
+             INSERT INTO revision SELECT * FROM new.revision;",
+        )
+        .unwrap();
+        assert!(db.prepare("SELECT 1 FROM main.contact").is_err());
+    }
+
+    let store = Store::open(profile.0.clone()).await.unwrap();
+    let range = Range {
+        start: "2026-12-14T00:00:00+07:00".into(),
+        end: "2026-12-15T00:00:00+07:00".into(),
+    };
+    let kept = store.occurrences(DEVICE_CALENDAR, range).await.unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0.title, "Giỗ tổ");
+    store
+        .save_contact(None, &contact_input("Lan", "lan@example.com"))
+        .unwrap();
+    assert_eq!(names(&store), ["Lan"]);
+}
