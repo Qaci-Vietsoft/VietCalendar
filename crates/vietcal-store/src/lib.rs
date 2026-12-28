@@ -151,6 +151,8 @@ pub enum StoreError {
     InvalidSource,
     #[error("The calendar store is inaccessible")]
     Storage,
+    #[error("Invalid contact email address")]
+    InvalidContactEmail,
     #[error("A contact already has this email address")]
     DuplicateContact,
     #[error("The source requested a retry delay")]

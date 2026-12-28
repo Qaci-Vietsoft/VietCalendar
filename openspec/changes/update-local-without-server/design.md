@@ -2,7 +2,7 @@
 
 ## Server address
 
-Resolution order: `VIETCALENDAR_SERVER_URL`, then the saved `server-url.txt`, then the F-Eco development default when `FECO_SERVER_URL` points at a local F-Eco on port 8080, otherwise none. A saved value equal to `http://127.0.0.1:3000` / `localhost:3000` (the old implicit default) or on the retired test host is ignored. The file is not rewritten or deleted.
+Resolution order: `VIETCALENDAR_SERVER_URL`, then the saved `server-url.txt`, otherwise none. A saved value equal to `http://127.0.0.1:3000` / `localhost:3000` (the old implicit default) or on the retired test host is ignored. The file is not rewritten or deleted.
 
 With no address the app does not start any sign-in: no launch-code exchange, no refresh-token resume, no token removal. The per-user offline cache stays on disk untouched.
 
@@ -18,4 +18,4 @@ Email is trimmed, lower-cased and unique, as on the server.
 
 ## Working hours
 
-Stored as JSON in the store's `setting` table using the API's `Window` shape. Shading and suggestions both use `vietcal_core::time::working_windows`, so bundled holidays and make-up days are treated as the server treats them. Suggestions without a server use a 15-minute grid over the same range the editor already asks for, excluding busy time on the user's visible calendars and on guests whose free/busy a linked Google or Microsoft directory can return.
+Stored as JSON in the store's `setting` table using the API's `Window` shape. Shading and suggestions both use `vietcal_core::time::working_windows`, so bundled holidays and make-up days are treated as the server treats them. Suggestions without a server use a 15-minute grid over the same range the editor already asks for, excluding busy time on the user's calendars, including hidden calendars, and on guests whose free/busy a linked Google or Microsoft directory can return. The editor refreshes on changes to the requested slots. It omits slots with missing local times or a changed elapsed duration across a clock transition.

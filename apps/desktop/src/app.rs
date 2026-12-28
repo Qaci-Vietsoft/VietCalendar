@@ -1082,6 +1082,10 @@ impl VietCalendarApp {
     }
 
     fn sign_out(&mut self) {
+        if self.source.pending_mutations_count() > 0 {
+            self.status_hint = Some(store_error_text(vietcal_store::StoreError::PendingChanges));
+            return;
+        }
         self.alarm_manager.stop_live();
         if let Some(session) = &self.session {
             wipe_account_cache(None, &session.user.id);
@@ -2485,7 +2489,6 @@ impl eframe::App for VietCalendarApp {
                 .map(|s| s.user.email.as_str())
                 .unwrap_or("");
             ed.server_configured = self.server_configured();
-            let searched_directory = !ed.directory_query.is_empty();
             match show_event_editor(
                 &ctx,
                 &tokens,
@@ -2561,10 +2564,6 @@ impl eframe::App for VietCalendarApp {
                     }
                 }
                 EventEditorAction::Cancel => {}
-            }
-            // The sidebar shares the directory results: ask again for its own query.
-            if searched_directory && self.event_editor.is_none() && !self.people_query.is_empty() {
-                self.people_debounce_until = Some(std::time::Instant::now());
             }
         }
 

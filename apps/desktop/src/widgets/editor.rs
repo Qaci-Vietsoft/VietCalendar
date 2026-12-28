@@ -234,7 +234,7 @@ pub struct EventEditorState {
     /// Sign-in prompts are shown only when a server is configured.
     pub server_configured: bool,
     /// Company directory search for the guest field: last query and when to send it.
-    pub directory_query: String,
+    directory_query: String,
     directory_due: Option<f64>,
     pub phrase_preview: bool,
     pub meeting_with_name: Option<String>,
@@ -269,6 +269,7 @@ pub struct EventEditorState {
     pub room_check_key: String,
     pub suggestions_open: bool,
     pub suggestions: Vec<Range>,
+    last_suggestion_input: Option<AvailabilityInput>,
     pub suggestions_loading: bool,
     pub suggestions_error: Option<String>,
     pub guest_availability: HashMap<String, SubjectAvailability>,
@@ -345,6 +346,7 @@ impl EventEditorState {
             directory_due: None,
             suggestions_open: qc.open_find_time,
             suggestions: Vec::new(),
+            last_suggestion_input: None,
             suggestions_loading: false,
             suggestions_error: None,
             guest_availability: HashMap::new(),
@@ -493,6 +495,7 @@ impl EventEditorState {
             directory_due: None,
             suggestions_open: false,
             suggestions: Vec::new(),
+            last_suggestion_input: None,
             suggestions_loading: false,
             suggestions_error: None,
             guest_availability: HashMap::new(),
@@ -1266,7 +1269,7 @@ fn search_directory(ui: &egui::Ui, source: &mut dyn CalendarSource, state: &mut 
     if let Some(due) = state.directory_due {
         if now >= due {
             state.directory_due = None;
-            source.org_search_people(&state.directory_query, ui.ctx());
+            source.search_guest_directory(&state.directory_query, ui.ctx());
         } else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(due - now));
@@ -1430,7 +1433,7 @@ fn show_guest_picker(
     }
 
     for person in source
-        .org_search_groups(q)
+        .guest_directory_groups(q)
         .into_iter()
         .filter(|group| group.source.provider.is_enabled())
         .flat_map(|group| group.people)
@@ -1582,12 +1585,12 @@ fn show_slot_suggestions(
                 state.suggestions_open = !state.suggestions_open;
                 if state.suggestions_open {
                     state.guest_avail_key.clear();
-                    trigger_suggestions(ctx, source, state);
+                    state.last_suggestion_input = None;
                 }
             }
             if state.suggestions_open && ui.button("Làm mới").clicked() {
                 state.guest_avail_key.clear();
-                trigger_suggestions(ctx, source, state);
+                state.last_suggestion_input = None;
             }
         });
     });
@@ -1603,8 +1606,12 @@ fn show_slot_suggestions(
         .map(|g| g.email.to_lowercase())
         .collect();
     let avail_key = format!("{}|{}", state.start_date, guest_emails.join(","));
-    if !guest_emails.is_empty() && state.guest_avail_key != avail_key {
+    let guest_availability_changed = state.guest_avail_key != avail_key;
+    if guest_availability_changed {
         state.guest_avail_key = avail_key;
+        state.guest_availability.clear();
+    }
+    if guest_availability_changed && !guest_emails.is_empty() {
         let day_start = base_date.and_hms_opt(0, 0, 0).unwrap();
         let day_end = (base_date + Duration::days(1))
             .and_hms_opt(0, 0, 0)
@@ -1637,12 +1644,24 @@ fn show_slot_suggestions(
                 ctx,
             );
         }
-        // Local suggestions depend on the guests, so a changed guest list asks again.
-        if !source.collaboration_enabled()
-            || (!state.suggestions_loading && state.suggestions.is_empty())
-        {
-            trigger_suggestions(ctx, source, state);
-        }
+    }
+
+    let input = suggestion_input(source, state, base_date);
+    let needs_refresh = if source.collaboration_enabled() {
+        state.last_suggestion_input.is_none()
+            || (guest_availability_changed
+                && !guest_emails.is_empty()
+                && !state.suggestions_loading
+                && state.suggestions.is_empty())
+    } else {
+        state.last_suggestion_input.as_ref() != Some(&input)
+    };
+    if needs_refresh {
+        state.last_suggestion_input = Some(input.clone());
+        state.suggestions.clear();
+        state.suggestions_loading = true;
+        state.suggestions_error = None;
+        source.fetch_suggestions(input, ctx);
     }
 
     ui.add_space(4.0);
@@ -1837,13 +1856,11 @@ fn show_slot_suggestions(
     }
 }
 
-fn trigger_suggestions(
-    ctx: &egui::Context,
-    source: &mut dyn CalendarSource,
-    state: &mut EventEditorState,
-) {
-    let base_date =
-        parse_date_flexible(state.start_date.trim()).unwrap_or_else(|| Local::now().date_naive());
+fn suggestion_input(
+    source: &dyn CalendarSource,
+    state: &EventEditorState,
+    base_date: NaiveDate,
+) -> AvailabilityInput {
     let s_time = NaiveTime::parse_from_str(state.start_time.trim(), "%H:%M")
         .unwrap_or_else(|_| NaiveTime::from_hms_opt(9, 0, 0).unwrap());
     let e_time = NaiveTime::parse_from_str(state.end_time.trim(), "%H:%M")
@@ -1873,17 +1890,12 @@ fn trigger_suggestions(
                 .unwrap(),
         ),
     };
-    state.suggestions_loading = true;
-    state.suggestions_error = None;
-    source.fetch_suggestions(
-        AvailabilityInput {
-            user_ids,
-            resource_ids: state.resource_ids.clone(),
-            range,
-            duration_minutes,
-        },
-        ctx,
-    );
+    AvailabilityInput {
+        user_ids,
+        resource_ids: state.resource_ids.clone(),
+        range,
+        duration_minutes,
+    }
 }
 
 fn show_room_picker(

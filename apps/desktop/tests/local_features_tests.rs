@@ -187,7 +187,16 @@ fn working_hours_are_changed_in_settings_and_survive_restart() {
 
 #[test]
 fn free_time_suggestions_skip_busy_time_and_stay_in_working_hours() {
-    let root = temp_root("slots");
+    assert_suggestions_skip_busy_time(true);
+}
+
+#[test]
+fn free_time_suggestions_include_busy_hidden_calendars() {
+    assert_suggestions_skip_busy_time(false);
+}
+
+fn assert_suggestions_skip_busy_time(visible: bool) {
+    let root = temp_root(if visible { "slots" } else { "hidden-slots" });
     with_store(&root, async |store| {
         let input = serde_json::from_value(serde_json::json!({
             "calendarId": DEVICE_CALENDAR.to_string(), "title": "Họp sáng",
@@ -203,6 +212,7 @@ fn free_time_suggestions_skip_busy_time_and_stay_in_working_hours() {
             .mutate(DEVICE_CALENDAR, EventMutation::Create(input))
             .await
             .unwrap();
+        store.set_visible(DEVICE_CALENDAR, visible).await;
     });
     let mut app = harness(&root, "");
     open_editor(&mut app);
@@ -213,6 +223,58 @@ fn free_time_suggestions_skip_busy_time_and_stay_in_working_hours() {
     for early in ["14/12/2026 · 07:", "14/12/2026 · 08:", "14/12/2026 · 09:"] {
         assert!(app.query_by_label_contains(early).is_none(), "{early}");
     }
+}
+
+#[test]
+fn quick_find_time_loads_without_guests() {
+    let root = temp_root("quick-find");
+    let mut app = harness(&root, "");
+    app.key_press(egui::Key::C);
+    app.run_ok();
+    click(&mut app, "Tìm giờ chung");
+    wait(&mut app, |h| {
+        h.query_by_label_contains("14/12/2026 · 08:00").is_some()
+    });
+}
+
+#[test]
+fn free_time_suggestions_refresh_when_the_date_changes_without_guests() {
+    let root = temp_root("change-suggestion-date");
+    let mut app = harness(&root, "");
+    open_editor(&mut app);
+    click(&mut app, "Mở tìm giờ chung");
+    wait(&mut app, |h| {
+        h.query_by_label_contains("14/12/2026 · 08:00").is_some()
+    });
+
+    let start = app
+        .query_all_by_role(egui::accesskit::Role::TextInput)
+        .find(|node| node.accesskit_node().value().as_deref() == Some("14/12/2026"))
+        .expect("start date");
+    start.set_text_value_accesskit("21/12/2026");
+    app.run_ok();
+    assert!(
+        app.query_by_label_contains("Tìm giờ chung · Thứ Hai, 21/12")
+            .is_some()
+    );
+    assert!(app.query_by_label_contains("14/12/2026 · 08:00").is_none());
+    wait(&mut app, |h| {
+        h.query_by_label_contains("21/12/2026 · 08:00").is_some()
+    });
+}
+
+#[test]
+fn invalid_contact_email_has_a_specific_error() {
+    let root = temp_root("invalid-contact-email");
+    let mut app = harness(&root, "");
+    click(&mut app, "Danh bạ");
+    let form = &mut app.state_mut().contacts_dialog;
+    form.name = "An".into();
+    form.email = "an@".into();
+    app.run_ok();
+    click(&mut app, "Thêm liên hệ");
+    assert!(app.query_by_label("Email không hợp lệ.").is_some());
+    assert!(app.query_by_label("Danh bạ cá nhân (0)").is_some());
 }
 
 fn at(hour: u32) -> NaiveDateTime {

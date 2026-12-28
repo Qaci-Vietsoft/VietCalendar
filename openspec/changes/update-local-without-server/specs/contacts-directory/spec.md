@@ -22,6 +22,11 @@ The desktop SHALL let the user add, edit and delete contacts on the Danh bạ sc
 - **WHEN** the user adds another contact with the same address in any letter case
 - **THEN** nothing is added and an error is shown.
 
+#### Scenario: Invalid email
+
+- **WHEN** the user saves a contact with a missing email user or domain
+- **THEN** the contact is rejected and the dialog identifies the email field as invalid.
+
 #### Scenario: Upgrade keeps data
 
 - **GIVEN** a database written by v0.1.3
@@ -61,3 +66,9 @@ The event editor SHALL suggest guests from device contacts, matching with or wit
 - **GIVEN** a linked work account whose directory returns a colleague
 - **WHEN** the user types their name in Thêm khách
 - **THEN** the colleague is suggested once, also if also saved as a contact.
+
+#### Scenario: Independent directory results
+
+- **GIVEN** results for a search in the sidebar
+- **WHEN** the user searches for a different colleague in the event editor
+- **THEN** the sidebar keeps its own results and the editor shows results for its guest query.

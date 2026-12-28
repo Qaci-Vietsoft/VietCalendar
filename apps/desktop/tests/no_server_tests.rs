@@ -48,14 +48,22 @@ fn fresh_and_upgraded_profiles_call_no_server_even_from_the_launcher() {
         std::env::remove_var("VIETCALENDAR_SERVER_URL");
     }
 
-    for (profile, saved) in [
-        ("fresh", None),
-        ("v0.1.3", Some("https://vietcalendar-api.onrender.com\n")),
+    for (profile, saved, feco_server) in [
+        ("fresh", None, identity.as_str()),
+        (
+            "v0.1.3",
+            Some("https://vietcalendar-api.onrender.com\n"),
+            identity.as_str(),
+        ),
+        ("local-launcher", None, "http://127.0.0.1:8080/"),
     ] {
         let dir = root.join(profile);
         std::fs::create_dir_all(&dir).unwrap();
         // SAFETY: as above; the previous app has been dropped.
-        unsafe { std::env::set_var("FECO_APP_DATA_DIR", &dir) };
+        unsafe {
+            std::env::set_var("FECO_APP_DATA_DIR", &dir);
+            std::env::set_var("FECO_SERVER_URL", feco_server);
+        }
         let cache = dir.join("cache").join("unsent-edits");
         if let Some(saved) = saved {
             std::fs::write(dir.join("server-url.txt"), saved).unwrap();

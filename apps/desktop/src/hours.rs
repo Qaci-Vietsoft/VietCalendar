@@ -3,9 +3,9 @@
 use crate::fonts::font_bold;
 use crate::lunar::holiday_day_type;
 use crate::theme::ThemeTokens;
-use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use egui::RichText;
-use vietcal_client::Window;
+use vietcal_client::{Range, Window};
 
 const GRID_MINUTES: i64 = 15;
 
@@ -82,6 +82,20 @@ pub fn free_slots(
         day = next;
     }
     slots
+}
+
+/// Serialize a wall-clock slot only when its endpoints exist and its duration is preserved.
+pub fn zoned_slot(zone: &impl TimeZone, start: NaiveDateTime, end: NaiveDateTime) -> Option<Range> {
+    let resolve = |time| {
+        let zoned = zone.from_local_datetime(&time).earliest()?;
+        let utc = zoned.with_timezone(&Utc);
+        (utc.with_timezone(zone).naive_local() == time).then_some(zoned)
+    };
+    let (from, to) = (resolve(start)?, resolve(end)?);
+    (to.naive_utc() - from.naive_utc() == end - start).then(|| Range {
+        start: from.to_rfc3339(),
+        end: to.to_rfc3339(),
+    })
 }
 
 /// The working-hours fields in Cài đặt: days (T2…CN), one start and one end.
@@ -209,6 +223,24 @@ mod tests {
             form.end = end.into();
             assert!(form.windows().is_none(), "{start}-{end}");
         }
+    }
+
+    #[test]
+    fn suggestions_skip_nonexistent_and_changed_duration_dst_slots() {
+        let zone = vietcal_core::time::zone("America/New_York").unwrap();
+        let spring = NaiveDate::from_ymd_opt(2027, 3, 14).unwrap();
+        let fall = NaiveDate::from_ymd_opt(2027, 11, 7).unwrap();
+        let wall = |day: NaiveDate, hour| day.and_hms_opt(hour, 0, 0).unwrap();
+        assert!(zoned_slot(&zone, wall(spring, 2), wall(spring, 3)).is_none());
+        assert!(zoned_slot(&zone, wall(spring, 1), wall(spring, 3)).is_none());
+        assert!(zoned_slot(&zone, wall(fall, 1), wall(fall, 2)).is_none());
+        assert_eq!(
+            zoned_slot(&zone, wall(spring, 3), wall(spring, 4)),
+            Some(Range {
+                start: "2027-03-14T03:00:00-04:00".into(),
+                end: "2027-03-14T04:00:00-04:00".into(),
+            })
+        );
     }
 
     #[test]

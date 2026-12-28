@@ -574,7 +574,7 @@ async fn contacts_are_edited_sorted_by_given_name_and_survive_restart() {
     );
     assert_eq!(
         store.save_contact(None, &contact_input("Khác", "không-phải-email")),
-        Err(StoreError::InvalidSource)
+        Err(StoreError::InvalidContactEmail)
     );
 
     let an = store.contacts().unwrap().remove(0);

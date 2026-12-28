@@ -450,6 +450,14 @@ pub trait CalendarSource {
             people,
         }]
     }
+    fn search_guest_directory(&mut self, query: &str, ctx: &egui::Context) {
+        self.org_search_people(query, ctx);
+    }
+
+    fn guest_directory_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.org_search_groups(query)
+    }
+
     fn org_add_person(
         &mut self,
         _source: &OrgSource,

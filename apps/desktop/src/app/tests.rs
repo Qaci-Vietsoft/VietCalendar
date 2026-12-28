@@ -75,3 +75,31 @@ fn clock_repaint_delay_aligns_to_next_minute_boundary() {
         std::time::Duration::from_millis(1_050)
     );
 }
+
+#[test]
+fn sign_out_leaves_a_session_with_queued_edits_intact() {
+    struct PendingEdits;
+    impl CalendarSource for PendingEdits {
+        fn list_calendars(&self) -> Vec<Calendar> {
+            Vec::new()
+        }
+        fn list_occurrences(&self, _start: NaiveDate, _end: NaiveDate) -> Vec<Occurrence> {
+            Vec::new()
+        }
+        fn pending_mutations_count(&self) -> usize {
+            1
+        }
+    }
+
+    let mut app = sign_in_app();
+    let tokens = std::sync::Arc::new(crate::auth::InMemoryTokenStore::with_token("saved-token"));
+    app.token_store = tokens.clone();
+    app.source = Box::new(PendingEdits);
+    app.sign_out();
+
+    assert_eq!(tokens.load_refresh_token().as_deref(), Some("saved-token"));
+    assert_eq!(
+        app.status_hint.as_deref(),
+        Some("Tài khoản còn thay đổi chưa đồng bộ.")
+    );
+}

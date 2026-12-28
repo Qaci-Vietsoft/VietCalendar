@@ -151,6 +151,7 @@ pub fn store_error_text(err: StoreError) -> String {
                 .to_string()
         }
         StoreError::Storage => "Không truy cập được kho lịch trên máy.".to_string(),
+        StoreError::InvalidContactEmail => "Email không hợp lệ.".to_string(),
         StoreError::DuplicateContact => "Email này đã có trong danh bạ.".to_string(),
         StoreError::RetryAfter(_) => "Máy chủ yêu cầu thử lại sau ít phút.".to_string(),
     }
@@ -214,6 +215,7 @@ enum Msg {
     Timetable(Result<TimetableImportResult, String>),
     Refreshed,
     OrgSearch {
+        target: DirectoryTarget,
         seq: u64,
         groups: Vec<PeopleGroup>,
     },
@@ -225,6 +227,38 @@ enum Msg {
     OrgFreeBusy(HashMap<String, SubjectAvailability>),
     OrgOverlays(Vec<PersonOverlay>),
     Suggestions(u64, Result<Vec<Range>, String>),
+}
+
+#[derive(Clone, Copy)]
+enum DirectoryTarget {
+    Sidebar,
+    Guests,
+}
+
+#[derive(Default)]
+struct DirectorySearch {
+    query: String,
+    seq: u64,
+    groups: Vec<OrgSearchGroup>,
+}
+
+impl DirectorySearch {
+    fn begin(&mut self, query: &str) -> u64 {
+        if self.query != query {
+            self.groups.clear();
+        }
+        self.query = query.to_string();
+        self.seq = self.seq.wrapping_add(1);
+        self.seq
+    }
+
+    fn groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        if self.query == query.trim() {
+            self.groups.clone()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 pub struct DeviceSource {
@@ -257,9 +291,8 @@ pub struct DeviceSource {
     refreshing: usize,
     sync_task: Option<tokio::task::JoinHandle<()>>,
     // Store-backed organization search, follows, overlays & availability
-    org_search_seq: u64,
-    org_search_query: String,
-    org_search_groups: Vec<OrgSearchGroup>,
+    sidebar_directory: DirectorySearch,
+    guest_directory: DirectorySearch,
     org_add_result: Option<AddPersonOutcome>,
     org_free_busy_result: Option<HashMap<String, SubjectAvailability>>,
     org_follows: Vec<Follow>,
@@ -318,9 +351,8 @@ impl DeviceSource {
             timetable_import: None,
             refreshing: 0,
             sync_task: None,
-            org_search_seq: 0,
-            org_search_query: String::new(),
-            org_search_groups: Vec::new(),
+            sidebar_directory: DirectorySearch::default(),
+            guest_directory: DirectorySearch::default(),
             org_add_result: None,
             org_free_busy_result: None,
             org_follows: Vec::new(),
@@ -370,6 +402,28 @@ impl DeviceSource {
         self.ctx.request_repaint();
     }
 
+    fn directory_search(&mut self, target: DirectoryTarget) -> &mut DirectorySearch {
+        match target {
+            DirectoryTarget::Sidebar => &mut self.sidebar_directory,
+            DirectoryTarget::Guests => &mut self.guest_directory,
+        }
+    }
+
+    fn search_directory(&mut self, target: DirectoryTarget, query: &str) {
+        let query = query.trim();
+        let seq = self.directory_search(target).begin(query);
+        let query = query.to_string();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let groups = store.search_people(&query).await;
+            Msg::OrgSearch {
+                target,
+                seq,
+                groups,
+            }
+        });
+    }
+
     /// Who to ask about each guest's free/busy: a followed colleague or a directory result.
     fn free_busy_subjects(&self, emails: &[String]) -> Vec<(String, Option<Subject>)> {
         emails
@@ -381,20 +435,24 @@ impl DeviceSource {
                     .find(|f| f.person.email.eq_ignore_ascii_case(email))
                     .map(|f| Subject::Follow(f.id))
                     .or_else(|| {
-                        self.org_search_groups.iter().find_map(|g| {
-                            let store_src = g.source.to_store()?;
-                            g.people
-                                .iter()
-                                .find(|p| p.email.eq_ignore_ascii_case(email))
-                                .map(|p| Subject::Person {
-                                    source: store_src,
-                                    person: StorePerson {
-                                        opaque_id: p.opaque_id.clone(),
-                                        name: p.name.clone(),
-                                        email: p.email.clone(),
-                                    },
-                                })
-                        })
+                        self.guest_directory
+                            .groups
+                            .iter()
+                            .chain(&self.sidebar_directory.groups)
+                            .find_map(|g| {
+                                let store_src = g.source.to_store()?;
+                                g.people
+                                    .iter()
+                                    .find(|p| p.email.eq_ignore_ascii_case(email))
+                                    .map(|p| Subject::Person {
+                                        source: store_src,
+                                        person: StorePerson {
+                                            opaque_id: p.opaque_id.clone(),
+                                            name: p.name.clone(),
+                                            email: p.email.clone(),
+                                        },
+                                    })
+                            })
                     });
                 (email.to_lowercase(), subject)
             })
@@ -764,9 +822,14 @@ impl CalendarSource for DeviceSource {
                     self.requested_range = None;
                     self.org_follows = self.store.person_calendars().unwrap_or_default();
                 }
-                Msg::OrgSearch { seq, groups } => {
-                    if seq == self.org_search_seq {
-                        self.org_search_groups = groups.into_iter().map(group_from_store).collect();
+                Msg::OrgSearch {
+                    target,
+                    seq,
+                    groups,
+                } => {
+                    let search = self.directory_search(target);
+                    if seq == search.seq {
+                        search.groups = groups.into_iter().map(group_from_store).collect();
                     }
                 }
                 Msg::OrgAdded { source, result } => match result {
@@ -1247,7 +1310,10 @@ impl CalendarSource for DeviceSource {
         self.store.set_org_session(session);
         self.org_follows = self.store.person_calendars().unwrap_or_default();
         self.org_overlays.clear();
-        self.org_search_groups.clear();
+        for search in [&mut self.sidebar_directory, &mut self.guest_directory] {
+            search.begin("");
+            search.groups.clear();
+        }
     }
 
     fn org_follows(&self) -> Option<Vec<FollowedPerson>> {
@@ -1275,19 +1341,19 @@ impl CalendarSource for DeviceSource {
     }
 
     fn org_search_people(&mut self, query: &str, _ctx: &egui::Context) {
-        self.org_search_seq = self.org_search_seq.wrapping_add(1);
-        let seq = self.org_search_seq;
-        self.org_search_query = query.to_string();
-        let q = query.trim().to_string();
-        let store = self.store.clone();
-        self.spawn(async move {
-            let groups = store.search_people(&q).await;
-            Msg::OrgSearch { seq, groups }
-        });
+        self.search_directory(DirectoryTarget::Sidebar, query);
     }
 
-    fn org_search_groups(&self, _query: &str) -> Vec<OrgSearchGroup> {
-        self.org_search_groups.clone()
+    fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.sidebar_directory.groups(query)
+    }
+
+    fn search_guest_directory(&mut self, query: &str, _ctx: &egui::Context) {
+        self.search_directory(DirectoryTarget::Guests, query);
+    }
+
+    fn guest_directory_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.guest_directory.groups(query)
     }
 
     fn org_add_person(
@@ -1328,7 +1394,7 @@ impl CalendarSource for DeviceSource {
         let Some(store_source) = source.to_store() else {
             return;
         };
-        self.org_consent_pending_query = Some(self.org_search_query.clone());
+        self.org_consent_pending_query = Some(self.sidebar_directory.query.clone());
         let store = self.store.clone();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
@@ -1551,7 +1617,6 @@ impl CalendarSource for DeviceSource {
         let calendars: Vec<CalendarId> = self
             .calendars
             .iter()
-            .filter(|c| c.visible)
             .filter_map(|c| parse_calendar(&c.id))
             .collect();
         let hours = self.working_hours.clone();
@@ -1603,10 +1668,7 @@ impl CalendarSource for DeviceSource {
                 seq,
                 Ok(slots
                     .into_iter()
-                    .map(|(a, b)| Range {
-                        start: crate::data::format_local_rfc3339(a),
-                        end: crate::data::format_local_rfc3339(b),
-                    })
+                    .filter_map(|(start, end)| crate::hours::zoned_slot(&Local, start, end))
                     .collect()),
             )
         });
@@ -1683,6 +1745,43 @@ mod not_found_tests {
         }
         assert!(!source.owns_event("e1"), "stale selection forgotten");
         assert_eq!(source.error(), None);
+    }
+
+    #[test]
+    fn guest_directory_results_do_not_replace_sidebar_search() {
+        let (mut source, _rt) = open_source("directory-results");
+        let send_result = |source: &mut DeviceSource, target, query, name: &str| {
+            let seq = source.directory_search(target).begin(query);
+            source
+                .tx
+                .send(Msg::OrgSearch {
+                    target,
+                    seq,
+                    groups: vec![PeopleGroup {
+                        source: StoreOrgSource::Google(vietcal_store::DEVICE_ACCOUNT),
+                        label: "Company directory".into(),
+                        status: vietcal_store::GroupStatus::Ready,
+                        people: vec![StorePerson {
+                            opaque_id: name.into(),
+                            name: name.into(),
+                            email: format!("{query}@example.com"),
+                        }],
+                    }],
+                })
+                .unwrap();
+        };
+
+        send_result(&mut source, DirectoryTarget::Sidebar, "an", "An");
+        send_result(&mut source, DirectoryTarget::Guests, "binh", "Bình");
+        source.poll();
+
+        assert_eq!(source.org_search_groups("an")[0].people[0].name, "An");
+        assert_eq!(
+            source.guest_directory_groups("binh")[0].people[0].name,
+            "Bình"
+        );
+        assert!(source.org_search_groups("binh").is_empty());
+        assert!(source.guest_directory_groups("an").is_empty());
     }
 
     fn uuid_str() -> String {

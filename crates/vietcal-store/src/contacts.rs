@@ -49,8 +49,11 @@ impl Store {
         let valid_email = email.split_once('@').is_some_and(|(user, host)| {
             !user.is_empty() && !host.is_empty() && !host.contains('@')
         }) && !email.chars().any(char::is_whitespace);
-        if name.is_empty() || !valid_email {
+        if name.is_empty() {
             return Err(StoreError::InvalidSource);
+        }
+        if !valid_email {
+            return Err(StoreError::InvalidContactEmail);
         }
         let birthday = vietcal_core::birthday::parse(
             input.birthday_month,

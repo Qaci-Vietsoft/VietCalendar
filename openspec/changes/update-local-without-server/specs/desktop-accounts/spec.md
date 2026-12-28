@@ -3,7 +3,7 @@
 ### Requirement: No server unless configured
 **Đợt:** MVP
 
-The desktop SHALL NOT contain a built-in server address and SHALL treat a server as configured only when `VIETCALENDAR_SERVER_URL` is set, when a saved address differs from the former default and from the retired test server, or when `FECO_SERVER_URL` points at the local F-Eco development server.
+The desktop SHALL NOT contain a built-in server address and SHALL treat a server as configured only when `VIETCALENDAR_SERVER_URL` is set or a saved address differs from the former default and from the retired test server.
 
 #### Scenario: Fresh profile
 
@@ -16,6 +16,12 @@ The desktop SHALL NOT contain a built-in server address and SHALL treat a server
 - **GIVEN** a v0.1.3 profile whose saved address is the retired test server, with a saved sign-in and cached server data
 - **WHEN** the app starts
 - **THEN** it sends no request, keeps local calendars, and leaves the cache, unsent edits and saved sign-in on disk.
+
+#### Scenario: Launcher points at a local identity server
+
+- **GIVEN** a launch code and a local `FECO_SERVER_URL`, with no configured VietCalendar address
+- **WHEN** the desktop starts
+- **THEN** it sends no sign-in or server request.
 
 #### Scenario: Configured developer server
 
@@ -32,6 +38,12 @@ Without a configured server the desktop SHALL NOT offer V-Eco sign-in, password 
 
 - **WHEN** the user opens the sidebar and the event editor
 - **THEN** no V-Eco sign-in entry or sign-in prompt is shown.
+
+#### Scenario: Sign out with queued edits
+
+- **GIVEN** a server session with edits still queued
+- **WHEN** the user signs out
+- **THEN** the desktop refuses sign-out, explains that changes are waiting to sync, and keeps those edits.
 
 ### Requirement: Working hours
 **Đợt:** MVP
@@ -58,6 +70,23 @@ Without a server session, Tìm giờ chung SHALL suggest only times inside worki
 - **GIVEN** a busy event from 08:00 to 10:00 on a working day
 - **WHEN** the user opens Tìm giờ chung for a one-hour event on that day
 - **THEN** the first suggestion starts at 10:00 and none starts before 08:00 or ends after 17:00.
+
+#### Scenario: Hidden busy calendar
+
+- **GIVEN** a busy event on a hidden calendar
+- **WHEN** the user asks for free-time suggestions
+- **THEN** no suggestion overlaps that event.
+
+#### Scenario: Open and update suggestions without guests
+
+- **WHEN** the user opens Tìm giờ chung from quick create without guests and then changes the draft date
+- **THEN** suggestions load on open and refresh for the changed date.
+
+#### Scenario: Clock change
+
+- **GIVEN** working hours that include a daylight-saving transition
+- **WHEN** the user asks for suggestions
+- **THEN** every offered slot has the requested duration in elapsed time.
 
 ## MODIFIED Requirements
 

@@ -122,15 +122,10 @@ pub fn default_server_url() -> String {
     resolve_server_url_with(
         &resolve_app_data_dir(None),
         env_non_empty("VIETCALENDAR_SERVER_URL").as_deref(),
-        env_non_empty("FECO_SERVER_URL").as_deref(),
     )
 }
 
-pub fn resolve_server_url_with(
-    data_dir: &Path,
-    env_server_url: Option<&str>,
-    feco_server_url: Option<&str>,
-) -> String {
+pub fn resolve_server_url_with(data_dir: &Path, env_server_url: Option<&str>) -> String {
     if let Some(url) = env_server_url.map(str::trim).filter(|s| !s.is_empty()) {
         return url.to_string();
     }
@@ -139,9 +134,6 @@ pub fn resolve_server_url_with(
         if is_configured_saved_url(trimmed) {
             return trimmed.to_string();
         }
-    }
-    if is_feco_local_dev_server(feco_server_url) {
-        return "http://127.0.0.1:3191".to_string();
     }
     String::new()
 }
@@ -158,18 +150,6 @@ fn is_configured_saved_url(url: &str) -> bool {
     !host_port.is_empty()
         && host.trim_end_matches('.') != RETIRED_SERVER_HOST
         && !matches!(host_port.as_str(), "127.0.0.1:3000" | "localhost:3000")
-}
-
-fn is_feco_local_dev_server(feco_server_url: Option<&str>) -> bool {
-    let Some(raw) = feco_server_url.map(str::trim).filter(|s| !s.is_empty()) else {
-        return false;
-    };
-    let without_scheme = raw
-        .strip_prefix("http://")
-        .or_else(|| raw.strip_prefix("https://"))
-        .unwrap_or(raw);
-    let host_port = without_scheme.split('/').next().unwrap_or_default();
-    matches!(host_port, "127.0.0.1:8080" | "localhost:8080")
 }
 
 pub fn save_server_url(data_dir: &Path, server_url: &str) {
@@ -813,12 +793,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
 
         // Nothing configured: no built-in address
-        assert_eq!(resolve_server_url_with(&dir, None, None), "");
-        // F-Eco dev server (127.0.0.1:8080) -> VietCalendar dev 3191
-        assert_eq!(
-            resolve_server_url_with(&dir, None, Some("http://127.0.0.1:8080/")),
-            "http://127.0.0.1:3191"
-        );
+        assert_eq!(resolve_server_url_with(&dir, None), "");
         // The retired test server and the old implicit default are ignored and left on disk
         for saved in [
             "https://vietcalendar-api.onrender.com",
@@ -827,22 +802,14 @@ mod tests {
             "http://localhost:3000/",
         ] {
             save_server_url(&dir, saved);
-            assert_eq!(resolve_server_url_with(&dir, None, None), "", "{saved}");
+            assert_eq!(resolve_server_url_with(&dir, None), "", "{saved}");
             assert!(dir.join(SERVER_URL_FILE).exists());
         }
-        // Saved URL overrides F-Eco dev default
         save_server_url(&dir, "http://127.0.0.1:4100");
-        assert_eq!(
-            resolve_server_url_with(&dir, None, Some("http://127.0.0.1:8080/")),
-            "http://127.0.0.1:4100"
-        );
+        assert_eq!(resolve_server_url_with(&dir, None), "http://127.0.0.1:4100");
         // Explicit env overrides saved URL
         assert_eq!(
-            resolve_server_url_with(
-                &dir,
-                Some("http://127.0.0.1:5200"),
-                Some("http://127.0.0.1:8080/")
-            ),
+            resolve_server_url_with(&dir, Some("http://127.0.0.1:5200")),
             "http://127.0.0.1:5200"
         );
 

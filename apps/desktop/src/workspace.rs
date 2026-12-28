@@ -315,6 +315,12 @@ impl CalendarSource for Workspace {
     fn org_search_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
         self.device.org_search_groups(query)
     }
+    fn search_guest_directory(&mut self, query: &str, ctx: &egui::Context) {
+        self.device.search_guest_directory(query, ctx);
+    }
+    fn guest_directory_groups(&self, query: &str) -> Vec<OrgSearchGroup> {
+        self.device.guest_directory_groups(query)
+    }
     fn org_add_person(
         &mut self,
         source: &OrgSource,
