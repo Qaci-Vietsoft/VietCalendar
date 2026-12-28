@@ -95,6 +95,26 @@ impl Snapshot {
         self.meeting.as_ref().is_some_and(|m| m.answer.is_some())
     }
 
+    /// Whether this is a meeting the user neither organizes nor was invited to, such as one on
+    /// a shared calendar.
+    pub(super) fn is_someone_elses(&self) -> bool {
+        self.meeting
+            .as_ref()
+            .is_some_and(|m| !m.editable && m.answer.is_none())
+    }
+
+    /// Whether the series itself shows `body` at `key`.
+    pub(super) fn generates(&self, key: &str, body: &EventInput) -> Result<bool, StoreError> {
+        let slot = edit::slot_when(&serde_json::to_value(&self.body.when)?, key)?;
+        let same_time = time::bounds(&slot)? == time::bounds(&serde_json::to_value(&body.when)?)?;
+        let series = EventInput {
+            repeat: None,
+            when: body.when.clone(),
+            ..self.body.clone()
+        };
+        Ok(same_time && same_for_guests(&series, body) && series.reminders == body.reminders)
+    }
+
     /// The series without the changed occurrences `other` has too. The provider keeps those
     /// apart from the series, so an edit of the series does not touch them.
     pub(super) fn without_shared_changes(&self, other: &Self) -> Self {
@@ -396,6 +416,69 @@ impl Snapshot {
     }
 }
 
+/// Whether guests would see no difference: the time is left to the caller, and what only this
+/// app or this user knows (type, meeting link, reminders) and outer spaces do not count.
+fn same_for_guests(a: &EventInput, b: &EventInput) -> bool {
+    let shared = |input: &EventInput| {
+        let text = |value: &Option<String>| value.as_deref().unwrap_or_default().trim().to_owned();
+        let mut guests: Vec<_> = input
+            .guests
+            .iter()
+            .map(|g| g.email.to_lowercase())
+            .collect();
+        guests.sort();
+        (
+            input.title.trim().to_owned(),
+            text(&input.location),
+            text(&input.description),
+            input.busy,
+            guests,
+        )
+    };
+    shared(a) == shared(b) && a.repeat == b.repeat
+}
+
+/// Whether every queued change of this event is still only on this device.
+fn never_sent(db: &Connection, calendar: CalendarId, id: &str) -> Result<bool, StoreError> {
+    Ok(db.query_row(
+        "SELECT COUNT(*)>0 AND COUNT(json_extract(snapshot,'$.attempted'))=0
+         AND COUNT(json_extract(snapshot,'$.legacy'))=0
+         FROM outbox WHERE calendar=?1 AND event=?2",
+        params![calendar.to_string(), id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Store the event and its history entry, without queueing anything.
+fn record(
+    db: &Connection,
+    calendar: CalendarId,
+    id: &str,
+    snapshot: &Snapshot,
+    deleted: bool,
+) -> Result<Revision, StoreError> {
+    let encoded = serde_json::to_string(snapshot)?;
+    let saved_at = Utc::now().to_rfc3339();
+    let calendar = calendar.to_string();
+    let number = db.query_row("INSERT INTO event(calendar,id,revision,snapshot,deleted) VALUES (?1,?2,1,?3,?4)
+        ON CONFLICT(calendar,id) DO UPDATE SET revision=revision+1,snapshot=excluded.snapshot,deleted=excluded.deleted
+        RETURNING revision", params![calendar,id,encoded,deleted], |row| row.get(0))?;
+    db.execute(
+        "INSERT INTO revision VALUES (?1,?2,?3,?4,?5,?6)",
+        params![calendar, id, number, encoded, deleted, saved_at],
+    )?;
+    db.execute(
+        "DELETE FROM revision WHERE calendar=?1 AND event=?2 AND number <= ?3",
+        params![calendar, id, number - legacy::MAX_HISTORY_PER_EVENT as i64],
+    )?;
+    Ok(Revision {
+        number,
+        event: snapshot.event(id)?,
+        deleted,
+        saved_at,
+    })
+}
+
 fn save_revision(
     db: &Connection,
     calendar: CalendarId,
@@ -416,6 +499,7 @@ fn save_revision(
         None
     };
     // An event that left its provider is created again, so it has nothing to compare with.
+    let unsent_create = matches!(&current, Some((_, false, false)));
     let (previous, restoring) = match current {
         Some((_, true, false)) | None => (None, false),
         Some((previous, was_deleted, _)) => (
@@ -424,7 +508,7 @@ fn save_revision(
         ),
     };
     if !deleted && provider.supports_guests() {
-        if snapshot.is_invitation() && previous.is_none() {
+        if (snapshot.is_invitation() || snapshot.is_someone_elses()) && previous.is_none() {
             return Err(StoreError::ReadOnly);
         }
         if snapshot.has_guests()
@@ -438,19 +522,16 @@ fn save_revision(
                 .map_err(|_| StoreError::ProviderRecurrenceUnsupported)?;
         }
     }
-    let saved_at = Utc::now().to_rfc3339();
+    let revision = record(db, calendar, id, snapshot, deleted)?;
+    if provider.supports_guests() && deleted && unsent_create && never_sent(db, calendar, id)? {
+        // The provider never heard of this event.
+        db.execute(
+            "DELETE FROM outbox WHERE calendar=?1 AND event=?2",
+            params![calendar.to_string(), id],
+        )?;
+        return Ok(revision);
+    }
     let calendar = calendar.to_string();
-    let number = db.query_row("INSERT INTO event(calendar,id,revision,snapshot,deleted) VALUES (?1,?2,1,?3,?4)
-        ON CONFLICT(calendar,id) DO UPDATE SET revision=revision+1,snapshot=excluded.snapshot,deleted=excluded.deleted
-        RETURNING revision", params![calendar,id,encoded,deleted], |row| row.get(0))?;
-    db.execute(
-        "INSERT INTO revision VALUES (?1,?2,?3,?4,?5,?6)",
-        params![calendar, id, number, encoded, deleted, saved_at],
-    )?;
-    db.execute(
-        "DELETE FROM revision WHERE calendar=?1 AND event=?2 AND number <= ?3",
-        params![calendar, id, number - legacy::MAX_HISTORY_PER_EVENT as i64],
-    )?;
     if calendar != DEVICE_CALENDAR.to_string() {
         let queued = match previous {
             Some(previous) => {
@@ -468,12 +549,7 @@ fn save_revision(
             params![Uuid::new_v4().to_string(), calendar, id, queued, deleted],
         )?;
     }
-    Ok(Revision {
-        number,
-        event: snapshot.event(id)?,
-        deleted,
-        saved_at,
-    })
+    Ok(revision)
 }
 
 fn validate(input: &mut EventInput, calendar: CalendarId) -> Result<(), StoreError> {
@@ -833,18 +909,42 @@ impl Store {
                 .ok_or(StoreError::InvalidSource)?;
             // An operation that was not sent yet is replaced, so guests get no mail about it.
             // If it did reach the provider, the restored event is compared and sent instead.
-            let unsent = calendar_provider(&tx, *calendar)?.supports_guests()
-                && tx.execute(
-                    "DELETE FROM outbox WHERE sequence=(SELECT MAX(sequence) FROM outbox WHERE calendar=?1 AND event=?2)",
-                    params![calendar.to_string(), event_id],
-                )? > 0;
-            save_revision(
-                &tx,
-                *calendar,
-                event_id,
-                &serde_json::from_str(&snapshot)?,
-                false,
-            )?;
+            let queued: Option<(i64, bool, bool)> =
+                if calendar_provider(&tx, *calendar)?.supports_guests() {
+                    tx.query_row(
+                        "SELECT sequence,deleted,json_extract(snapshot,'$.attempted') IS NULL
+                         AND json_extract(snapshot,'$.legacy') IS NULL
+                         FROM outbox WHERE calendar=?1 AND event=?2 ORDER BY sequence DESC LIMIT 1",
+                        params![calendar.to_string(), event_id],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()?
+                } else {
+                    None
+                };
+            let unsent = queued.is_some();
+            if let Some((sequence, _, _)) = queued {
+                tx.execute("DELETE FROM outbox WHERE sequence=?1", [sequence])?;
+            }
+            let restored: Snapshot = serde_json::from_str(&snapshot)?;
+            if let Some((_, _, true)) = queued {
+                // It never left this device, so there is nothing to take back. Pulls skipped
+                // the event while it was queued, so read the calendar again.
+                record(&tx, *calendar, event_id, &restored, false)?;
+                tx.execute(
+                    "UPDATE calendar SET cursor=NULL WHERE id=?1",
+                    [calendar.to_string()],
+                )?;
+            } else {
+                save_revision(&tx, *calendar, event_id, &restored, false)?;
+                if let Some((_, false, _)) = queued {
+                    tx.execute(
+                        "UPDATE outbox SET snapshot=json_set(snapshot,'$.undoing',json('true'))
+                         WHERE sequence=(SELECT MAX(sequence) FROM outbox WHERE calendar=?1 AND event=?2)",
+                        params![calendar.to_string(), event_id],
+                    )?;
+                }
+            }
             if unsent && let Some(split) = split {
                 // The new series was waiting for that operation.
                 tx.execute(
@@ -1251,14 +1351,18 @@ fn modify(
         params![calendar.to_string(), id, Utc::now().to_rfc3339()],
     )?;
     let mut snapshot: Snapshot = serde_json::from_str(&encoded)?;
-    if [
+    let others: Vec<_> = [
         snapshot.meeting_at(key.as_deref()),
         snapshot.meeting.as_ref(),
     ]
     .into_iter()
     .flatten()
-    .any(|meeting| !meeting.editable)
-    {
+    .filter(|meeting| !meeting.editable)
+    .collect();
+    if others.iter().any(|meeting| meeting.answer.is_none()) {
+        return Err(StoreError::ReadOnly);
+    }
+    if !others.is_empty() {
         // A guest may remove the meeting from their own calendar or change its reminders.
         if snapshot.body.repeat.is_some() && scope != Scope::All {
             return Err(StoreError::ProviderRecurrenceUnsupported);
@@ -1292,14 +1396,35 @@ fn modify(
         && snapshot.has_guests()
         && key
             .as_deref()
-            .map(|key| snapshot.instance_ordinal(key))
+            .map(|key| {
+                // Dates cancelled before this one do not count.
+                let before = snapshot
+                    .exceptions
+                    .range::<str, _>((std::ops::Bound::Unbounded, std::ops::Bound::Excluded(key)));
+                let cancelled = before.filter(|(_, body)| body.is_none()).count();
+                Ok::<_, StoreError>(snapshot.instance_ordinal(key)? == cancelled)
+            })
             .transpose()?
-            == Some(0)
+            == Some(true)
     {
         Scope::All
     } else {
         scope
     };
+    if scope == Scope::Following
+        && snapshot.has_guests()
+        && let (Some(input), Some(key)) = (&replacement, &key)
+    {
+        // A split sends guests a cancellation and a new invitation. Do not when nothing they
+        // can see was changed.
+        let shown = snapshot.shown_at(key)?;
+        if time::bounds(&serde_json::to_value(&input.when)?)?
+            == time::bounds(&serde_json::to_value(&shown.when)?)?
+            && same_for_guests(input, &shown)
+        {
+            return Err(StoreError::ProviderRecurrenceUnsupported);
+        }
+    }
     let mut deleted = false;
     if scope == Scope::All || snapshot.body.repeat.is_none() {
         if let Some(mut body) = replacement {

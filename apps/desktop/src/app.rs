@@ -884,22 +884,27 @@ impl VietCalendarApp {
         if !self.is_signed_in() {
             return;
         }
-        // Ctrl/Cmd+Z undo works when no text input has focus
-        if !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z))
-        {
-            self.perform_undo(ctx);
-            return;
-        }
-
         let modal_open = self.quick_create.is_some()
             || self.event_popover.is_some()
             || self.event_editor.is_some()
             || self.scope_dialog.is_some()
             || self.manual.open
-            || self.shortcuts_open;
+            || self.shortcuts_open
+            || self.tour.open
+            || self.bell_menu_open
+            || self.ics_dialog.open
+            || self.contacts_dialog.open
+            || self.timetable_dialog.open
+            || self.subscription_dialog.open
+            || self.history_dialog.open
+            || self.account_dialog.screen != AccountScreen::Closed
+            || self.source.active_conflict().is_some();
 
         if ctx.egui_wants_keyboard_input() || modal_open {
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Z)) {
+            self.perform_undo(ctx);
             return;
         }
 

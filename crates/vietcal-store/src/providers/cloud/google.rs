@@ -94,6 +94,10 @@ impl Session {
                     if let Some(meeting) = decoded.meeting {
                         master.exception_meetings.insert(key.clone(), meeting);
                     }
+                    // A guest's answer alone does not make the date differ from the series.
+                    if master.generates(&key, &decoded.body)? {
+                        continue;
+                    }
                     Some(decoded.body)
                 };
                 master.exceptions.insert(key, replacement);

@@ -106,7 +106,9 @@ impl Session {
             let Some(next) = page["@odata.nextLink"].as_str() else {
                 return Ok(Subscription {
                     changes,
-                    cursor: next_cursor,
+                    // Empty where there is no delta: the calendar was read, so writes can
+                    // rely on the stored versions.
+                    cursor: Some(next_cursor.unwrap_or_default()),
                     full: true,
                 });
             };

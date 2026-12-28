@@ -1,5 +1,6 @@
 use super::*;
 use providers::Adapter;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A refused edit `o` waits for the user, and so do the edits that build on it: later ones of
 /// the same event and the series split off by it. Other edits go on.
@@ -20,6 +21,10 @@ pub(crate) struct Edit {
     pub previous: Option<events::Snapshot>,
     /// Undoes a delete that may have reached the provider.
     pub restoring: bool,
+    /// Undoes an edit that may have reached the provider.
+    pub undoing: bool,
+    /// Whether a write may have reached the provider.
+    pub sent: AtomicBool,
     pub snapshot: Option<events::Snapshot>,
 }
 
@@ -50,7 +55,7 @@ impl Store {
         loop {
             let next = self.db()?.query_row(
                 &format!("SELECT o.sequence,o.operation,o.calendar,o.event,o.snapshot,o.deleted,c.locator,e.remote_id,e.version,
-                 a.provider='google' AND c.cursor IS NULL
+                 a.provider IN ('google','microsoft') AND c.cursor IS NULL
                  FROM outbox o JOIN calendar c ON o.calendar=c.id JOIN event e ON (e.calendar,e.id)=(o.calendar,o.event)
                  JOIN account a ON a.id=c.account
                  WHERE c.account=?1 AND o.sequence<=?2 AND NOT {BLOCKED} ORDER BY o.sequence LIMIT 1"),
@@ -80,6 +85,8 @@ impl Store {
                 .map(serde_json::from_value)
                 .transpose()?;
             let restoring = snapshot["restoring"] == true;
+            let undoing = snapshot["undoing"] == true;
+            let attempted = snapshot["attempted"] == true;
             // Without a version the provider's copy is read first. The local one may have no
             // guests yet, or be gone already.
             let version = if restoring || unread || snapshot["legacy"] == true {
@@ -95,13 +102,26 @@ impl Store {
                 version,
                 previous,
                 restoring,
+                undoing,
+                sent: AtomicBool::new(attempted),
                 snapshot: if deleted {
                     None
                 } else {
                     Some(serde_json::from_value(snapshot)?)
                 },
             };
+            // Noted before sending, so an undo meanwhile does not take it for unsent.
+            self.db()?.execute(
+                "UPDATE outbox SET snapshot=json_set(snapshot,'$.attempted',json('true')) WHERE sequence=?1",
+                [sequence],
+            )?;
             let result = transmit(adapter, &self.0.http, &mut edit).await;
+            if !edit.sent.load(Ordering::Relaxed) {
+                self.db()?.execute(
+                    "UPDATE outbox SET snapshot=json_remove(snapshot,'$.attempted') WHERE sequence=?1",
+                    [sequence],
+                )?;
+            }
             let mut db = self.db()?;
             let tx = db.transaction()?;
             match &result {
@@ -173,16 +193,26 @@ impl Store {
         {
             let mut db = self.db()?;
             let tx = db.transaction()?;
-            let blocked: Vec<String> = tx
+            let mut dropped = vec![event_id.to_owned()];
+            let mut next = 0;
+            while let Some(id) = dropped.get(next).cloned() {
+                next += 1;
+                let blocked: Vec<String> = tx
                 .prepare(&format!(
                     "SELECT DISTINCT o.event FROM outbox o JOIN event e ON (e.calendar,e.id)=(o.calendar,o.event)
                      WHERE o.calendar=?1 AND o.event!=?2 AND e.remote_id IS NULL AND {BLOCKED}
                      AND (SELECT f.event FROM outbox f WHERE f.operation=json_extract(o.snapshot,'$.after')
                           OR json_extract(o.snapshot,'$.legacy') AND json_extract(o.snapshot,'$.previous') IS NULL AND f.sequence=o.sequence-1)=?2"
                 ))?
-                .query_map(params![cid, event_id], |row| row.get(0))?
+                .query_map(params![cid, id], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
-            for id in blocked {
+                for id in blocked {
+                    if !dropped.contains(&id) {
+                        dropped.push(id);
+                    }
+                }
+            }
+            for id in dropped.into_iter().skip(1) {
                 tx.execute(
                     "DELETE FROM event WHERE calendar=?1 AND id=?2",
                     params![cid, id],

@@ -16,6 +16,8 @@ type Asked = Arc<Mutex<Vec<String>>>;
 
 struct Source(Asked);
 
+const LONG: &str = "International New Year's Day celebration";
+
 fn date(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
 }
@@ -76,6 +78,7 @@ impl CalendarSource for Source {
             timed("series-24", "Họp chuỗi", 24, 10),
             all_day("holiday", "Nghỉ phép", 2, 3),
             all_day("trip", "Công tác", 15, 18),
+            all_day("long", LONG, 26, 27),
         ];
         for hour in 8..14 {
             out.push(timed(
@@ -254,4 +257,34 @@ fn a_double_click_on_a_free_part_opens_the_day() {
     }
     harness.run();
     assert_day(&harness, 24);
+}
+
+/// Titles as drawn, with the right edge of their text.
+fn drawn(harness: &Harness<'_, VietCalendarApp>, start: &str) -> Vec<(String, f32, f32)> {
+    let shapes = harness.output().shapes.iter();
+    shapes
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.job.text.starts_with(start) => Some((
+                text.galley.rows.iter().map(|row| row.text()).collect(),
+                text.pos.x,
+                text.pos.x + text.galley.size().x,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_all_day_title_ends_inside_its_box() {
+    let (mut harness, _) = month();
+    for view in [CalendarView::Month, CalendarView::Week] {
+        harness.state_mut().view = view;
+        harness.run();
+        let boxes = chips(&harness, LONG);
+        let titles = drawn(&harness, LONG);
+        assert_eq!((boxes.len(), titles.len()), (1, 1), "{view:?}");
+        let (text, left, right) = &titles[0];
+        assert!(text.ends_with('…'), "{view:?}: {text}");
+        assert!(boxes[0].left() < *left && *right < boxes[0].right());
+    }
 }

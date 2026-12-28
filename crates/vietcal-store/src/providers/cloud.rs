@@ -146,7 +146,7 @@ impl Session {
             return Ok(None);
         }
         let mut written = self.written(&item)?;
-        if id.is_some() && item["attendees"].as_array().is_some_and(|a| !a.is_empty()) {
+        if id.is_some() && self.decode(&item)?.meeting.is_some() {
             // Without a version the next write reads the meeting and merges into it.
             written.version = None;
         }
@@ -166,10 +166,12 @@ impl Session {
             return;
         };
         let same_when = same_when(&wanted.body.when, &other.body.when, zone);
+        let place = |value: &Value| value.get("displayName").unwrap_or(value).clone();
         if let Some(fields) = payload.as_object_mut() {
             fields.retain(|key, value| match key.as_str() {
                 "start" | "end" => !same_when,
-                "description" => !same_text(value, &theirs[key]),
+                "description" | "summary" | "subject" => !same_text(value, &theirs[key]),
+                "location" => !same_text(&place(value), &place(&theirs[key])),
                 "body" => !same_text(&value["content"], &theirs[key]["content"]),
                 _ => theirs.get(key) != Some(value),
             });
@@ -237,7 +239,7 @@ impl Session {
                 || before.is_some_and(|snapshot| snapshot.meeting.is_some());
             // A guest's answer changes the version, and a lost response hides a write that
             // worked. Read the meeting first and send only what it does not hold yet.
-            let current = if meeting || before.is_none() || version.is_none() {
+            let current = if meeting || before.is_none() || version.is_none() || edit.undoing {
                 let response = self.get(http, url.clone()).await?;
                 let item = if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE)
                 {
@@ -263,13 +265,28 @@ impl Session {
             };
             let remote = current.as_ref().map(|(_, remote)| remote);
             let invited = remote.is_some_and(Snapshot::is_invitation);
+            if remote.is_some_and(Snapshot::is_someone_elses) {
+                return Err(StoreError::ReadOnly);
+            }
             if let (Some(payload), Some(after)) = (&mut payload, after) {
                 if let Some(before) = before {
                     self.drop_equal(payload, after, before, true);
+                    if let Some((item, remote)) = current.as_ref().filter(|_| edit.undoing) {
+                        // Take back only what the undone edit left there.
+                        let undone = before.without_shared_changes(before);
+                        let mut changed = encode(self.provider, &undone, None)?;
+                        self.drop_equal(&mut changed, before, remote, self.zone_known(item));
+                        if let Some(fields) = payload.as_object_mut() {
+                            fields.retain(|key, _| changed.get(key).is_none());
+                        }
+                    }
                 }
                 if let Some((item, remote)) = &current {
                     self.drop_equal(payload, after, remote, self.zone_known(item));
                     let changes = meeting::GuestChanges::between(guests_before, guests_after);
+                    if !changes.is_empty() && !meeting::is_organizer(self.provider, item) {
+                        return Err(StoreError::ReadOnly);
+                    }
                     if let Some(attendees) = changes.merge(self.provider, item)? {
                         payload["attendees"] = attendees;
                         notify = true;
@@ -307,7 +324,7 @@ impl Session {
         if let Some(payload) = &payload {
             request = request.json(payload);
         }
-        let response = send(request).await?;
+        let response = send_tracked(request, &edit.sent).await?;
         match response.status() {
             StatusCode::CONFLICT if creating && self.provider == Provider::Google => {
                 Ok(match self.fetch_version(http, edit).await? {

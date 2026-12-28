@@ -113,6 +113,7 @@ Khi bạn đổi giờ, địa điểm, tiêu đề, cách lặp hoặc danh sá
 1. Bấm sự kiện để xem khách nào đã trả lời.
 2. Khi bạn là khách, chọn **Có**, **Không** hoặc **Có thể** trong chi tiết sự kiện.
 3. Khách chỉ đổi được nhắc nhở của mình. Xóa cuộc họp chỉ bỏ nó khỏi lịch của bạn.
+4. Cuộc họp của người khác trên lịch được chia sẻ chỉ để xem; chỉ người tổ chức sửa hoặc xóa được.
 
 > Mẹo: trước khi mời, dùng **Tìm giờ chung** để xem giờ mọi người cùng rảnh.
 

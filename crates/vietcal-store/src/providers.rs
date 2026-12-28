@@ -11,6 +11,7 @@ use events::{Snapshot, parse_feed, parse_ics};
 use reqwest::{Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A transient credential. Intentionally has no Debug or Serialize implementation.
 pub struct Secret(String);
@@ -105,7 +106,19 @@ fn https_url(input: &str) -> Result<Url, StoreError> {
 }
 
 pub(super) async fn send(builder: reqwest::RequestBuilder) -> Result<Response, StoreError> {
-    let response = builder.send().await.map_err(|_| StoreError::Offline)?;
+    send_tracked(builder, &AtomicBool::new(false)).await
+}
+
+/// [`send`], noting in `sent` whether the request may have reached the provider.
+pub(super) async fn send_tracked(
+    builder: reqwest::RequestBuilder,
+    sent: &AtomicBool,
+) -> Result<Response, StoreError> {
+    let response = builder.send().await;
+    if !response.as_ref().is_err_and(reqwest::Error::is_connect) {
+        sent.store(true, Ordering::Relaxed);
+    }
+    let response = response.map_err(|_| StoreError::Offline)?;
     match response.status() {
         StatusCode::UNAUTHORIZED => Err(StoreError::ReauthRequired),
         StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {

@@ -18,8 +18,17 @@ fn address(provider: Provider, attendee: &Value) -> Option<&str> {
     }
 }
 
+/// Whether the provider says the user organizes this event. Anything else counts as no.
+pub(super) fn is_organizer(provider: Provider, item: &Value) -> bool {
+    match provider {
+        Provider::Google => item["organizer"]["self"] == true,
+        _ => item["isOrganizer"] == true,
+    }
+}
+
 pub(super) fn read(provider: Provider, item: &Value, snapshot: &mut Snapshot) {
     let google = provider == Provider::Google;
+    let organizer_is_user = is_organizer(provider, item);
     let mut attendees = Vec::new();
     let mut own_email = None;
     let mut own_answer = None;
@@ -41,7 +50,7 @@ pub(super) fn read(provider: Provider, item: &Value, snapshot: &mut Snapshot) {
             optional(&guest["emailAddress"], "name")
         };
         let answer = answer(status);
-        if google && guest["self"] == true {
+        if google && guest["self"] == true && !organizer_is_user {
             own_email = Some(email.to_owned());
             own_answer = Some(answer);
         }
@@ -56,10 +65,23 @@ pub(super) fn read(provider: Provider, item: &Value, snapshot: &mut Snapshot) {
             proposal: None,
         });
     }
-    if !google && item["isOrganizer"] == false && !item["organizer"].is_null() {
+    // Outlook says "none" for an event the user was not invited to.
+    if !google
+        && !organizer_is_user
+        && matches!(
+            item["responseStatus"]["response"].as_str(),
+            Some("notResponded" | "accepted" | "declined" | "tentativelyAccepted")
+        )
+    {
         own_answer = Some(answer(&item["responseStatus"]["response"]));
     }
-    if !attendees.is_empty() || own_answer.is_some() {
+    // Someone else's meeting may hide its guests.
+    let hidden = item["attendeesOmitted"] == true
+        || !organizer_is_user
+            && (item["attendees"].as_array().is_some_and(|a| !a.is_empty())
+                || item["guestsCanSeeOtherGuests"] == false
+                || item["hideAttendees"] == true);
+    if !attendees.is_empty() || own_answer.is_some() || hidden {
         let organizer = if google {
             optional(&item["organizer"], "displayName")
                 .or_else(|| optional(&item["organizer"], "email"))
@@ -72,7 +94,7 @@ pub(super) fn read(provider: Provider, item: &Value, snapshot: &mut Snapshot) {
             organizer: organizer.unwrap_or_default(),
             own_email,
             answer: own_answer,
-            editable: own_answer.is_none() || (google && item["guestsCanModify"] == true),
+            editable: organizer_is_user,
         });
     }
 }

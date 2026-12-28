@@ -43,7 +43,7 @@ pub(crate) async fn mock(replies: Vec<(&'static str, String)>) -> (Url, JoinHand
 
 fn google_item(tag: &str, title: &str) -> Value {
     json!({
-        "id":"existing","etag":tag,"summary":title,
+        "id":"existing","etag":tag,"summary":title,"organizer":{"self":true},
         "start":{"dateTime":"2026-12-13T02:00:00Z","timeZone":"Asia/Ho_Chi_Minh"},
         "end":{"dateTime":"2026-12-13T03:00:00Z","timeZone":"Asia/Ho_Chi_Minh"}
     })
@@ -416,6 +416,8 @@ async fn graph_transaction_id_on_create() {
                 remote_id: None,
                 previous: None,
                 restoring: false,
+                undoing: false,
+                sent: Default::default(),
                 snapshot: Some(Snapshot::new(event("Graph event"))),
             },
         )
@@ -449,7 +451,7 @@ async fn graph_primary_calendar_loads_events_when_bootstrap_delta_is_rejected() 
         .await
         .unwrap();
     assert!(pulled.full);
-    assert!(pulled.cursor.is_none());
+    assert!(pulled.cursor.as_deref() == Some(""));
     assert_eq!(pulled.changes[0].remote_id, "existing");
     let requests = requests.await.unwrap();
     assert!(requests[0].starts_with("GET /me/calendars "));
@@ -461,7 +463,7 @@ async fn graph_primary_calendar_loads_events_when_bootstrap_delta_is_rejected() 
 
 fn graph_item() -> Value {
     json!({
-        "id":"existing", "type":"singleInstance", "changeKey":"current", "subject":"Outlook event",
+        "id":"existing", "type":"singleInstance", "changeKey":"current", "subject":"Outlook event", "isOrganizer":true,
         "start":{"dateTime":"2026-12-13T02:00:00","timeZone":"UTC"},
         "end":{"dateTime":"2026-12-13T03:00:00","timeZone":"UTC"}
     })
@@ -543,6 +545,8 @@ async fn ics_feed_http_pull_is_read_only() {
                 version: None,
                 previous: None,
                 restoring: false,
+                undoing: false,
+                sent: Default::default(),
                 snapshot: Some(Snapshot::new(event("Edit"))),
             },
         )
@@ -578,6 +582,8 @@ async fn google_reconciles_create_using_stable_operation_id() {
                 version: None,
                 previous: None,
                 restoring: false,
+                undoing: false,
+                sent: Default::default(),
                 snapshot: Some(Snapshot::new(event("Added"))),
             },
         )
@@ -841,6 +847,7 @@ async fn provider_reply_targets_only_current_attendee_and_recurring_instance() {
         );
         if provider == Provider::Google {
             item["attendees"][0]["self"] = json!(true);
+            item["organizer"] = json!({"email":"host@example.test"});
             item["attendees"][0]["responseStatus"] = json!("needsAction");
         } else {
             item["isOrganizer"] = json!(false);
@@ -1247,6 +1254,8 @@ async fn google_notifies_on_changed_meetings_without_overwriting_attendees() {
         version: session.version(&current),
         previous: Some(before),
         restoring: false,
+        undoing: false,
+        sent: Default::default(),
         snapshot: Some(after),
     };
     assert!(matches!(
@@ -1382,6 +1391,7 @@ fn invitation(provider: Provider) -> Value {
     let mut item = meeting_item(provider, "old", "Original", &["self@example.test"]);
     if provider == Provider::Google {
         item["attendees"][0]["self"] = json!(true);
+        item["organizer"] = json!({"email":"host@example.test"});
     } else {
         item["isOrganizer"] = json!(false);
         item["organizer"] = json!({"emailAddress":{"address":"host@example.test"}});
@@ -1691,8 +1701,7 @@ async fn undoing_an_unsent_delete_sends_nothing() {
         let offline = vec![("503 Service Unavailable", String::new())];
         assert_eq!(app.push(offline).await.0, Err(StoreError::Offline));
         app.store.undo(&undo).await.unwrap();
-        let (result, requests) = app.push(vec![ok(&item)]).await;
-        assert_eq!((result, sent(&requests)), (Ok(()), vec![]));
+        assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
         assert_eq!(app.unsynced().await, 0);
         assert_eq!(app.input().await.title, "Original");
 
@@ -1713,8 +1722,7 @@ async fn undoing_an_unsent_delete_sends_nothing() {
         .clone();
     let undo = app.delete_scoped(Scope::This, Some(key)).await.unwrap();
     app.store.undo(&undo).await.unwrap();
-    let (result, requests) = app.push(vec![ok(&item)]).await;
-    assert_eq!((result, sent(&requests)), (Ok(()), vec![]));
+    assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
 }
 
 #[tokio::test]
@@ -1916,4 +1924,495 @@ async fn a_v013_database_keeps_its_linked_account_and_sends_its_queued_edits() {
     assert_eq!(request_body(&requests[3]), json!({"location":"Phòng 2"}));
     assert_eq!(request_body(&requests[4])["summary"], "Gặp khách");
     assert_eq!(store.accounts().await.unwrap()[1].unsynced, 0);
+}
+
+/// The same item on a calendar whose user neither organizes nor is invited to it.
+fn someone_elses(provider: Provider, mut item: Value) -> Value {
+    if provider == Provider::Google {
+        item["organizer"] = json!({"email":"host@example.test"});
+    } else {
+        item["isOrganizer"] = json!(false);
+        item["organizer"] = json!({"emailAddress":{"address":"host@example.test"}});
+        item["responseStatus"] = json!({"response":"none"});
+    }
+    item
+}
+
+fn title_field(provider: Provider) -> &'static str {
+    if provider == Provider::Google {
+        "summary"
+    } else {
+        "subject"
+    }
+}
+
+fn in_app(minutes_before: i64) -> Reminder {
+    Reminder {
+        channel: ReminderChannel::InApp,
+        minutes_before,
+    }
+}
+
+impl Linked {
+    /// The key and form content of the occurrence at `index`.
+    async fn occurrence(&self, index: usize) -> (String, EventInput) {
+        let key = self
+            .store
+            .occurrences(self.calendar, range())
+            .await
+            .unwrap()[index]
+            .0
+            .instance_key
+            .clone();
+        let shown = self
+            .store
+            .event_for_form(self.calendar, &self.id, Some(&key))
+            .await
+            .unwrap();
+        let input = serde_json::from_value(serde_json::to_value(shown).unwrap()).unwrap();
+        (key, input)
+    }
+
+    async fn change(
+        &self,
+        input: EventInput,
+        scope: Scope,
+        key: Option<String>,
+    ) -> Result<Option<crate::UndoPoint>, StoreError> {
+        let revision = self.store.event(self.calendar, &self.id).await?.1;
+        self.store
+            .mutate_undoable(
+                self.calendar,
+                crate::EventMutation::Update {
+                    event_id: self.id.clone(),
+                    expected_revision: revision.number,
+                    input,
+                    scope,
+                    instance_key: key,
+                },
+            )
+            .await
+            .map(|(_, undo)| undo)
+    }
+
+    /// Pull this page of a Google calendar.
+    async fn pull_google(&self, items: Vec<Value>) {
+        let page = json!({"items":items,"nextSyncToken":"next"});
+        let (base, requests) = mock(vec![ok(&page)]).await;
+        let mut pulled = Adapter::Cloud(self.session(base))
+            .pull(&self.store.0.http, "test@example.com", None, None)
+            .await
+            .unwrap();
+        requests.await.unwrap();
+        sync::apply_pull(&self.store.db().unwrap(), self.calendar, &mut pulled).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn only_the_organizer_changes_a_series_with_guests() {
+    let mut can_modify = invitation(Provider::Google);
+    can_modify["recurrence"] = recurring_item(Provider::Google, "old")["recurrence"].clone();
+    can_modify["guestsCanModify"] = json!(true);
+    for (provider, item, invited) in [
+        (Provider::Google, can_modify, true),
+        (
+            Provider::Google,
+            someone_elses(Provider::Google, recurring_item(Provider::Google, "old")),
+            false,
+        ),
+        (
+            Provider::Microsoft,
+            someone_elses(
+                Provider::Microsoft,
+                recurring_item(Provider::Microsoft, "old"),
+            ),
+            false,
+        ),
+    ] {
+        let app = Linked::with(provider, &item).await;
+        let (key, shown) = app.occurrence(1).await;
+        for scope in [Scope::This, Scope::Following, Scope::All] {
+            let mut renamed = shown.clone();
+            renamed.title = "Mine now".into();
+            let mut reminded = shown.clone();
+            reminded.reminders = vec![in_app(7)];
+            assert!(
+                app.change(renamed, scope, Some(key.clone())).await.is_err(),
+                "{provider:?} {scope:?}"
+            );
+            if scope != Scope::All {
+                assert!(
+                    app.change(reminded, scope, Some(key.clone()))
+                        .await
+                        .is_err()
+                );
+            }
+            if scope != Scope::All || !invited {
+                assert!(
+                    app.store
+                        .delete_event(app.calendar, &app.id, scope, Some(&key))
+                        .await
+                        .is_err()
+                );
+            }
+        }
+        assert_eq!(app.unsynced().await, 0);
+        if invited {
+            assert!(app.delete().await.is_none());
+            let deleted = ("204 No Content", String::new());
+            let (result, requests) = app.push(vec![ok(&item), deleted]).await;
+            assert_eq!((result, sent(&requests)), (Ok(()), vec!["DELETE"]));
+            assert!(!requests[1].contains("sendUpdates"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_event_without_guests_on_a_shared_calendar_stays_editable() {
+    for provider in BOTH {
+        let mut item = someone_elses(provider, meeting_item(provider, "old", "Original", &[]));
+        item.as_object_mut().unwrap().remove("attendees");
+        let app = Linked::with(provider, &item).await;
+        let mut input = app.input().await;
+        input.title = "Renamed".into();
+        app.update(input).await;
+        let (result, requests) = app.push(vec![ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+        assert!(!requests[0].contains("sendUpdates"));
+
+        // It became someone else's meeting before the next edit or delete was sent.
+        let meeting = someone_elses(
+            provider,
+            meeting_item(provider, "new", "Original", &["a@example.test"]),
+        );
+        for delete in [false, true] {
+            let app = Linked::with(provider, &item).await;
+            if delete {
+                app.delete().await;
+            } else {
+                let mut input = app.input().await;
+                input.title = "Renamed".into();
+                app.update(input).await;
+            }
+            let stale = ("412 Precondition Failed", String::new());
+            let (result, requests) = app.push(vec![stale, ok(&meeting), ok(&meeting)]).await;
+            assert_eq!(result, Err(StoreError::ReadOnly));
+            assert_eq!(sent(&requests).len(), 1, "only the refused write");
+        }
+
+        // Inviting people to it would send mail in the organizer's name.
+        let app = Linked::with(provider, &item).await;
+        let mut input = app.input().await;
+        input.guests.push(guest("a@example.test"));
+        app.update(input).await;
+        let (result, requests) = app.push(vec![ok(&item)]).await;
+        assert_eq!(
+            (result, sent(&requests)),
+            (Err(StoreError::ReadOnly), vec![])
+        );
+    }
+}
+
+#[tokio::test]
+async fn undoing_an_edit_that_never_left_sends_and_overwrites_nothing() {
+    for provider in BOTH {
+        let item = meeting_item(provider, "old", "Original", &["a@example.test"]);
+        let web = meeting_item(provider, "web", "Web title", &[]);
+        let app = Linked::with(provider, &item).await;
+        let mut typo = app.input().await;
+        typo.title = "Typo".into();
+        typo.guests.clear();
+        let undo = app.change(typo.clone(), Scope::All, None).await.unwrap();
+        app.store.undo(&undo.unwrap()).await.unwrap();
+        assert_eq!(app.unsynced().await, 0);
+        assert_eq!(app.input().await.title, "Original");
+        assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
+        // What changed on the web while the edit was queued is read again.
+        let cursor: Option<String> = app
+            .store
+            .db()
+            .unwrap()
+            .query_row(
+                "SELECT cursor FROM calendar WHERE id=?1",
+                [app.calendar.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, None);
+
+        // An edit whose response was lost may have arrived, but the web changed it since.
+        let app = Linked::with(provider, &item).await;
+        typo.guests = app.input().await.guests;
+        let undo = app.change(typo, Scope::All, None).await.unwrap();
+        let lost = vec![ok(&item), ("503 Service Unavailable", String::new())];
+        assert_eq!(app.push(lost).await.0, Err(StoreError::Offline));
+        app.store.undo(&undo.unwrap()).await.unwrap();
+        let (result, requests) = app.push(vec![ok(&web)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec![]));
+    }
+}
+
+#[tokio::test]
+async fn undoing_an_edit_whose_response_was_lost_takes_it_back() {
+    for provider in BOTH {
+        let item = meeting_item(provider, "old", "Original", &["a@example.test"]);
+        let app = Linked::with(provider, &item).await;
+        let mut typo = app.input().await;
+        typo.title = "Typo".into();
+        let undo = app.change(typo, Scope::All, None).await.unwrap();
+        let lost = vec![ok(&item), ("503 Service Unavailable", String::new())];
+        assert_eq!(app.push(lost).await.0, Err(StoreError::Offline));
+        app.store.undo(&undo.unwrap()).await.unwrap();
+        let arrived = meeting_item(provider, "typo", "Typo", &["a@example.test"]);
+        let (result, requests) = app.push(vec![ok(&arrived), ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+        assert_eq!(
+            request_body(&requests[1]),
+            json!({(title_field(provider)):"Original"})
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_new_meeting_deleted_before_it_was_sent_sends_nothing() {
+    for provider in BOTH {
+        let app = Linked::with(provider, &meeting_item(provider, "old", "Original", &[])).await;
+        let mut input = event("Meeting");
+        input.guests.push(guest("a@example.test"));
+        let id = app
+            .store
+            .create_event(app.calendar, input)
+            .await
+            .unwrap()
+            .event
+            .id;
+        app.store
+            .delete_event(app.calendar, &id, Scope::All, None)
+            .await
+            .unwrap();
+        assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
+        assert_eq!(app.unsynced().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn undoing_a_split_whose_new_series_was_not_sent_invites_nobody() {
+    for provider in BOTH {
+        let item = recurring_item(provider, "old");
+        let app = Linked::with(provider, &item).await;
+        let (key, mut input) = app.occurrence(1).await;
+        input.title = "Tail".into();
+        let undo = app
+            .change(input, Scope::Following, Some(key))
+            .await
+            .unwrap();
+        // The old series is cut, then reading for the next change fails. Nothing was created.
+        let tail: String = app
+            .store
+            .db()
+            .unwrap()
+            .query_row(
+                "SELECT operation FROM outbox ORDER BY sequence DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        app.store
+            .db()
+            .unwrap()
+            .execute("DELETE FROM outbox WHERE operation!=?1", [&tail])
+            .unwrap();
+        app.store.undo(&undo.unwrap()).await.unwrap();
+        let mut cut = item.clone();
+        cut["recurrence"] = if provider == Provider::Google {
+            json!(["RRULE:FREQ=DAILY;UNTIL=20261214T015959Z"])
+        } else {
+            json!({"pattern":{"type":"daily","interval":1},
+                "range":{"type":"endDate","startDate":"2026-12-13","endDate":"2026-12-13"}})
+        };
+        let (result, requests) = app.push(vec![ok(&cut), ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+    }
+}
+
+/// A date of the Google series from [`recurring_item`] that only holds a guest's answer.
+fn answered_date() -> Value {
+    let mut date = meeting_item(Provider::Google, "one", "Series", &["guest@example.test"]);
+    date["id"] = json!("existing_1");
+    date["recurringEventId"] = json!("existing");
+    date["originalStartTime"] = json!({"dateTime":"2026-12-14T02:00:00Z"});
+    date["start"]["dateTime"] = json!("2026-12-14T02:00:00Z");
+    date["end"]["dateTime"] = json!("2026-12-14T03:00:00Z");
+    date["attendees"][0]["responseStatus"] = json!("declined");
+    date
+}
+
+#[tokio::test]
+async fn google_moves_and_renames_a_series_after_a_guest_answered_for_one_date() {
+    let item = recurring_item(Provider::Google, "old");
+    let app = Linked::with(Provider::Google, &item).await;
+    app.pull_google(vec![item.clone(), answered_date()]).await;
+    let (key, _) = app.occurrence(1).await;
+    let details = app
+        .store
+        .meeting_details(app.calendar, &app.id, Some(&key))
+        .unwrap()
+        .unwrap();
+    assert_eq!(details.attendees[0].answer, vietcal_client::Answer::No);
+
+    let mut input = app.input().await;
+    input.title = "Moved".into();
+    input.when = When::Timed(Timed {
+        start: "2026-12-13T04:00:00Z".into(),
+        end: "2026-12-13T05:30:00Z".into(),
+        timezone: "Asia/Ho_Chi_Minh".into(),
+    });
+    app.change(input, Scope::All, None).await.unwrap();
+    let dates = app.store.occurrences(app.calendar, range()).await.unwrap();
+    assert!(dates.iter().all(|(date, _)| date.title == "Moved"));
+    let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+    assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+    let mut fields: Vec<_> = request_body(&requests[1])
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    fields.sort();
+    assert_eq!(fields, ["end", "start", "summary"]);
+}
+
+#[tokio::test]
+async fn an_event_is_read_before_the_first_write_after_the_upgrade() {
+    for provider in BOTH {
+        let item = invitation(provider);
+        let app = Linked::with(provider, &item).await;
+        {
+            // What v0.1.3 knew: neither guests nor that this is an invitation.
+            let db = app.store.db().unwrap();
+            db.execute_batch(
+                "UPDATE event SET snapshot=json_remove(json_set(snapshot,'$.body.guests',json('[]')),'$.meeting');
+                 UPDATE calendar SET cursor=NULL;",
+            )
+            .unwrap();
+        }
+        let mut input = app.input().await;
+        input.title = "Renamed".into();
+        app.update(input).await;
+        let (result, requests) = app.push(vec![ok(&item)]).await;
+        assert_eq!(
+            (result, sent(&requests)),
+            (Err(StoreError::ReadOnly), vec![])
+        );
+    }
+}
+
+#[tokio::test]
+async fn personal_changes_and_outer_spaces_split_nothing_and_tell_nobody() {
+    for provider in BOTH {
+        let mut item = recurring_item(provider, "old");
+        item[title_field(provider)] = json!(" Series ");
+        item["location"] = if provider == Provider::Google {
+            json!("Room 1 ")
+        } else {
+            json!({"displayName":"Room 1 "})
+        };
+        let app = Linked::with(provider, &item).await;
+        let (key, mut shown) = app.occurrence(1).await;
+        shown.title = "Series".into();
+        shown.location = Some("Room 1".into());
+        for change in [
+            (|_| ()) as fn(&mut EventInput),
+            |e| e.reminders = vec![in_app(7)],
+            |e| e.kind = EventKind::Focus,
+            |e| e.meeting_url = Some("https://meet.example.test/a".into()),
+        ] {
+            let mut input = shown.clone();
+            change(&mut input);
+            assert_eq!(
+                app.change(input, Scope::Following, Some(key.clone()))
+                    .await
+                    .err(),
+                Some(StoreError::ProviderRecurrenceUnsupported)
+            );
+        }
+        assert_eq!(app.unsynced().await, 0);
+        // On the whole series only the reminder is sent, and nobody is told.
+        shown.reminders = vec![in_app(7)];
+        shown.kind = EventKind::Focus;
+        app.change(shown, Scope::All, Some(key)).await.unwrap();
+        let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+        assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+        assert!(!requests[1].contains("sendUpdates"));
+        assert!(
+            request_body(&requests[1])
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|key| OWN_FIELDS.contains(&key.as_str()))
+        );
+    }
+}
+
+#[tokio::test]
+async fn following_from_the_first_date_left_updates_the_series_in_place() {
+    let mut item = recurring_item(Provider::Google, "old");
+    item["recurrence"] = json!(["RRULE:FREQ=DAILY;COUNT=4", "EXDATE:20261213T020000Z"]);
+    let app = Linked::with(Provider::Google, &item).await;
+    let (key, mut input) = app.occurrence(0).await;
+    assert!(key.starts_with("2026-12-14"));
+    input.title = "Renamed".into();
+    app.change(input, Scope::Following, Some(key))
+        .await
+        .unwrap();
+    let (result, requests) = app.push(vec![ok(&item), ok(&item)]).await;
+    assert_eq!((result, sent(&requests)), (Ok(()), vec!["PATCH"]));
+    assert_eq!(request_body(&requests[1]), json!({"summary":"Renamed"}));
+}
+
+#[tokio::test]
+async fn discarding_a_refused_cut_drops_every_series_split_off_after_it() {
+    for provider in BOTH {
+        let item = recurring_item(provider, "old");
+        let app = Linked::with(provider, &item).await;
+        let (key, mut input) = app.occurrence(1).await;
+        input.title = "Tail".into();
+        app.change(input, Scope::Following, Some(key))
+            .await
+            .unwrap();
+        let (last, _) = app
+            .store
+            .occurrences(app.calendar, range())
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_ne!(last.event_id, app.id);
+        let shown = app
+            .store
+            .event_for_form(app.calendar, &last.event_id, Some(&last.instance_key))
+            .await
+            .unwrap();
+        let mut input: EventInput =
+            serde_json::from_value(serde_json::to_value(shown).unwrap()).unwrap();
+        input.title = "Tail of the tail".into();
+        app.store
+            .update_event(
+                app.calendar,
+                &last.event_id,
+                input,
+                Scope::Following,
+                Some(&last.instance_key),
+            )
+            .await
+            .unwrap();
+        let (result, _) = app.push(vec![gone()]).await;
+        assert_eq!(result, Err(StoreError::StaleRevision));
+        app.store
+            .discard_change(app.calendar, &app.id)
+            .await
+            .unwrap();
+        assert_eq!(app.push(vec![]).await, (Ok(()), vec![]));
+        assert_eq!(app.unsynced().await, 0);
+    }
 }

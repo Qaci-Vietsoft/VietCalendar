@@ -448,19 +448,86 @@ fn guests_come_from_contacts_and_the_company_directory_once() {
     assert!(app.query_by_label("Trần Hải · hai@congty.vn").is_none());
 }
 
+fn save_contacts(root: &Path, count: u32) {
+    with_store(root, async |store| {
+        for n in 1..=count {
+            let contact = serde_json::from_value(serde_json::json!({
+                "name": format!("Người {n:02}"), "email": format!("nguoi{n}@example.com"),
+                "birthdayMonth": 12, "birthdayDay": 15, "birthdayCalendar": "solar"
+            }))
+            .unwrap();
+            store.save_contact(None, &contact).unwrap();
+        }
+    });
+}
+
+#[test]
+fn danh_ba_has_one_title_and_shows_six_contacts_without_scrolling() {
+    let root = temp_root("list");
+    save_contacts(&root, 6);
+    let mut app = harness(&root, "");
+    click(&mut app, "Danh bạ");
+    let titles = app.output().shapes.iter().filter(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(text)
+            if text.galley.job.text == "Danh bạ & Sinh nhật")
+    });
+    assert_eq!(titles.count(), 1);
+    for n in 1..=6 {
+        let name = format!("Người {n:02}");
+        let shown = app.output().shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.job.text == name
+                && clipped.clip_rect.contains_rect(text.visual_bounding_rect()))
+        });
+        assert!(shown, "{name} is cut off");
+    }
+}
+
+#[test]
+fn calendar_shortcuts_do_nothing_while_a_dialog_is_open() {
+    type Open = fn(&mut VietCalendarApp);
+    let dialogs: [(&str, Open); 6] = [
+        ("contacts", |app| app.contacts_dialog.open = true),
+        ("ics", |app| app.ics_dialog.open = true),
+        ("timetable", |app| app.timetable_dialog.open = true),
+        ("subscription", |app| app.subscription_dialog.open = true),
+        ("history", |app| app.history_dialog.open = true),
+        ("account", |app| {
+            app.account_dialog
+                .open(vietcalendar_desktop::widgets::accounts::AccountScreen::Google)
+        }),
+    ];
+    let root = temp_root("shortcuts");
+    let mut app = harness(&root, "");
+    for (name, open) in dialogs {
+        let view = app.state().view;
+        let date = app.state().anchor_date;
+        open(app.state_mut());
+        app.run_ok();
+        for key in [egui::Key::A, egui::Key::B, egui::Key::C, egui::Key::N] {
+            app.key_press(key);
+            app.run_ok();
+        }
+        assert_eq!(
+            (app.state().view, app.state().anchor_date),
+            (view, date),
+            "{name}"
+        );
+        assert!(!app.state().has_quick_create(), "{name}");
+        app.key_press(egui::Key::Escape);
+        app.run_ok();
+    }
+    // With every dialog closed they work again.
+    app.key_press(egui::Key::C);
+    app.run_ok();
+    assert!(app.state().has_quick_create());
+}
+
 #[test]
 #[ignore = "requires GPU/wgpu adapter; regenerates screenshots"]
 fn render_local_screens() {
     let out = PathBuf::from(std::env::var("VIETCAL_SHOTS").unwrap_or_else(|_| "/tmp".into()));
     let root = temp_root("shots");
-    with_store(&root, async |store| {
-        let contact = serde_json::from_value(serde_json::json!({
-            "name": "Phạm Thành Đạt", "email": "dat@example.com",
-            "birthdayMonth": 12, "birthdayDay": 15, "birthdayCalendar": "solar"
-        }))
-        .unwrap();
-        store.save_contact(None, &contact).unwrap();
-    });
+    save_contacts(&root, 14);
     let mut app = harness(&root, "");
     let save = |h: &mut Harness<'_, VietCalendarApp>, name: &str| {
         h.run_ok();
@@ -472,4 +539,8 @@ fn render_local_screens() {
     save(&mut app, "week.png");
     click(&mut app, "Cài đặt");
     save(&mut app, "settings.png");
+    app.key_press(egui::Key::Escape);
+    app.run_ok();
+    click(&mut app, "Danh bạ");
+    save(&mut app, "contacts.png");
 }

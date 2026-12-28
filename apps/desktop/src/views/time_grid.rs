@@ -5,7 +5,8 @@ use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
 use crate::views::{
-    format_dd_mm_yyyy, layout_day_timed_events, monday_of_week, weekday_full_vi, weekday_short_vi,
+    format_dd_mm_yyyy, layout_day_timed_events, line_in_width, monday_of_week, weekday_full_vi,
+    weekday_short_vi,
 };
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use egui::{
@@ -264,11 +265,12 @@ pub fn show_time_grid(
                     .unwrap_or(tokens.cal_jade);
                 let fg = chip_text_color(bg);
                 p.rect_filled(chip_rect, CornerRadius::same(CHIP_RADIUS), bg);
-                p.text(
+                line_in_width(
+                    &p,
                     pos2(chip_rect.left() + 6.0, chip_rect.center().y),
-                    Align2::LEFT_CENTER,
+                    chip_rect.width() - 10.0,
                     &occ.title,
-                    FontId::proportional(12.0),
+                    12.0,
                     fg,
                 );
                 let resp = ui.interact(

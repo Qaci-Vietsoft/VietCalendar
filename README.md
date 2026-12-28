@@ -50,8 +50,8 @@ Tải bộ cài từ trang [v0.1.4](https://github.com/Qaci-Vietsoft/VietCalenda
 
 > Repo theo [quy trình phát triển VietSoft ECO-QT-01 v1.3](docs/quy-trinh/README.md).
 
-- **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **88 yêu cầu** và **176 kịch bản** (`openspec/specs/`).
-- **Phát triển:** Bản thử nghiệm **[v0.1.4](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.4)** kèm bộ cài đặt cho Windows, macOS và Linux chạy hoàn toàn không cần máy chủ VietCalendar: danh bạ, sinh nhật và giờ làm việc nằm trên máy; mời khách và trả lời lời mời đi qua chính tài khoản Google hoặc Microsoft bạn đã liên kết. Dữ liệu của v0.1.3 được giữ nguyên khi nâng cấp. Bộ test Rust toàn workspace có **267 bài test pass** (0 lỗi, 8 bài `--ignored` cần môi trường riêng), gồm logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop và giao diện.
+- **Đặc tả:** Hoàn thiện theo chuẩn OpenSpec **2.3.0**, gồm **13 nhóm chức năng**, **89 yêu cầu** và **182 kịch bản** (`openspec/specs/`).
+- **Phát triển:** Bản thử nghiệm **[v0.1.4](https://github.com/Qaci-Vietsoft/VietCalendar/releases/tag/v0.1.4)** kèm bộ cài đặt cho Windows, macOS và Linux chạy hoàn toàn không cần máy chủ VietCalendar: danh bạ, sinh nhật và giờ làm việc nằm trên máy; mời khách và trả lời lời mời đi qua chính tài khoản Google hoặc Microsoft bạn đã liên kết. Dữ liệu của v0.1.3 được giữ nguyên khi nâng cấp. Bộ test Rust toàn workspace có **281 bài test pass** (0 lỗi, 8 bài `--ignored` cần môi trường riêng), gồm logic lịch âm, ngày lễ, RRULE, `.ics`, lưu trữ cục bộ, API, client desktop và giao diện.
 - **Tiếp theo:** Workspace chung VietSoft cùng VietMail/V-Eco; kiểm thử Apple Calendar trên macOS; chuyển sang môi trường production.
 
 ## Tính năng chính

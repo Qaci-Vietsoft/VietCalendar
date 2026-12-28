@@ -900,12 +900,15 @@ pub fn show_contacts_dialog(
     let mut pending_delete: Option<String> = None;
     let contacts: Vec<Contact> = source.contacts().to_vec();
 
+    // As tall as the list needs, up to the app window.
+    let height = (ctx.content_rect().height() - 80.0).max(300.0);
     egui::Window::new("Danh bạ & Sinh nhật")
         .id(egui::Id::NULL.with("contacts_birthdays_dialog"))
+        .title_bar(false)
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .fixed_size(vec2(500.0, 480.0))
+        .fixed_size(vec2(500.0, height))
         .frame(
             Frame::new()
                 .fill(tokens.surface_elevated)
@@ -1077,8 +1080,12 @@ pub fn show_contacts_dialog(
             );
             ui.add_space(4.0);
 
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                foreground_color: true,
+                ..egui::style::ScrollStyle::solid()
+            };
             egui::ScrollArea::vertical()
-                .max_height(210.0)
+                .max_height(ui.available_height())
                 .show(ui, |ui| {
                     if contacts.is_empty() {
                         ui.label(

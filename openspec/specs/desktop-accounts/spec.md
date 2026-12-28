@@ -410,6 +410,10 @@ The desktop SHALL use the linked Google or Microsoft calendar to manage guests a
 - **WHEN** an organizer deletes a meeting while offline and undoes it before the delete is sent
 - **THEN** guests receive neither a cancellation nor a new invitation
 
+#### Scenario: Undo an edit that was not sent
+- **WHEN** an organizer undoes an edit that never left the device
+- **THEN** nothing is sent to the provider and changes made there in the meantime are kept
+
 #### Scenario: Type a guest and save
 - **WHEN** the user saves an event with a valid address typed in the guest field
 - **THEN** that address is saved as a guest
@@ -418,6 +422,23 @@ The desktop SHALL use the linked Google or Microsoft calendar to manage guests a
 #### Scenario: Guests changed after the form was opened
 - **WHEN** a sync brings another guest while the event form is open and the user saves another change
 - **THEN** that guest stays on the meeting
+
+### Requirement: Only the organizer changes a meeting
+**Đợt:** MVP
+
+The desktop SHALL treat the user as the organizer only when the provider says so, and MUST NOT change or cancel a meeting for others when the user is a guest or was not invited.
+
+#### Scenario: Someone else's meeting on a shared calendar
+- **WHEN** the user edits or deletes a meeting with guests on a writable shared calendar and the provider does not name them as its organizer
+- **THEN** the desktop refuses it with a message and nobody is notified
+
+#### Scenario: Event without guests on a shared calendar
+- **WHEN** the user edits an event without guests on a writable shared calendar
+- **THEN** the change is saved to the provider
+
+#### Scenario: First edit after an upgrade
+- **WHEN** the user edits an event that has not been refreshed since the upgrade
+- **THEN** the desktop reads the provider's copy before it writes, and refuses the edit if the meeting is not the user's
 
 ### Requirement: Meeting change notifications
 **Đợt:** MVP
@@ -435,6 +456,14 @@ The desktop SHALL have guests notified when the organizer changes the time, plac
 #### Scenario: Change a whole series from its first occurrence
 - **WHEN** an organizer changes this and following occurrences starting at the first one
 - **THEN** the existing series is updated without a cancellation or a new invitation
+
+#### Scenario: Change only personal details from a later occurrence on
+- **WHEN** an organizer changes only reminders, the type, the meeting link or outer spaces for this and following occurrences
+- **THEN** the desktop refuses it with a message, and the series is neither split nor sent to guests
+
+#### Scenario: Move a series after a guest answered for one date
+- **WHEN** an organizer moves or renames a whole Google series in which a guest answered for one date only
+- **THEN** the series is updated and that date shows the new details
 
 ### Requirement: Queued meeting edits
 **Đợt:** MVP
