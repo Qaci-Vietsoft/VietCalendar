@@ -226,11 +226,6 @@ pub(super) fn operation_id(operation: &str) -> String {
     format!("vc{}", operation.replace('-', ""))
 }
 
-pub(super) fn has_generated_id(id: &str) -> bool {
-    id.strip_prefix("vc")
-        .is_some_and(|suffix| suffix.len() == 32 && suffix.bytes().all(|ch| ch.is_ascii_hexdigit()))
-}
-
 pub(super) fn encode(snapshot: &Snapshot, create: Option<&str>) -> Result<Value, StoreError> {
     if matches!(snapshot.body.repeat, Some(Repeat::LunarRule(_)))
         || snapshot.exceptions.values().any(Option::is_some)

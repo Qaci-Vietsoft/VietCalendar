@@ -2,6 +2,8 @@
 
 - [x] Map linked-calendar attendees, replies, invitation writes, and retries.
 - [x] Reuse the desktop guest and reply controls and limit email reminder selection.
+- [x] Merge queued edits into the provider's copy, let the user retry or discard refused ones, and notify guests of the organizer's changes.
+- [x] Let guests remove a meeting from their calendar and change its reminders.
 
 ## 2. Verification
 

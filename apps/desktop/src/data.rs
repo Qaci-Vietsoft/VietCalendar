@@ -337,6 +337,11 @@ pub trait CalendarSource {
     fn sync_failure(&self) -> Option<String> {
         None
     }
+    /// A change its provider refused, for the user to retry or discard.
+    fn rejected_change(&self) -> Option<String> {
+        None
+    }
+    fn discard_rejected_change(&mut self) {}
     fn retry_sync(&mut self) {}
     fn set_calendar_visible(&mut self, _calendar_id: &str, _visible: bool) {}
     fn set_calendar_color(&mut self, _calendar_id: &str, _hex: &str) {}

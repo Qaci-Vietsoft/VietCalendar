@@ -118,9 +118,9 @@ impl Store {
             .unwrap_or(false))
     }
 
-    fn has_pending(&self, account: AccountId) -> bool {
+    pub(crate) fn has_pending(&self, account: AccountId) -> bool {
         self.db().and_then(|db| Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1)",
+            &format!("SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1 AND NOT {})", outbox::BLOCKED),
             [account.to_string()], |row| row.get(0),
         )?)).unwrap_or(false)
     }

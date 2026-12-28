@@ -745,6 +745,7 @@ impl VietCalendarApp {
             .provider_meeting(&occ.event_id, &occ.instance_key)
             .is_some_and(|meeting| !meeting.editable)
         {
+            self.status_hint = Some("Bạn là khách mời nên không đổi được giờ họp.".to_string());
             return;
         }
         self.source
@@ -2793,8 +2794,11 @@ impl eframe::App for VietCalendarApp {
         }
 
         // "Chưa đồng bộ" toast with a retry action
-        if let Some(message) = self.source.sync_failure() {
+        let rejected = self.source.rejected_change();
+        let can_discard = rejected.is_some();
+        if let Some(message) = rejected.or_else(|| self.source.sync_failure()) {
             let mut retry = false;
+            let mut discard = false;
             egui::Area::new(egui::Id::NULL.with("sync_failure_toast"))
                 .anchor(egui::Align2::RIGHT_BOTTOM, [-24.0, -24.0])
                 .order(egui::Order::Foreground)
@@ -2814,10 +2818,10 @@ impl eframe::App for VietCalendarApp {
                                     .color(tokens.muted_fg),
                             );
                             ui.add_space(6.0);
-                            if ui
-                                .add(
+                            let button = |ui: &mut egui::Ui, label: &str| {
+                                ui.add(
                                     egui::Button::new(
-                                        RichText::new("Thử lại ngay")
+                                        RichText::new(label)
                                             .font(font_bold(ds::TEXT_SMALL))
                                             .color(tokens.link_color()),
                                     )
@@ -2825,13 +2829,18 @@ impl eframe::App for VietCalendarApp {
                                     .stroke(Stroke::NONE),
                                 )
                                 .clicked()
-                            {
-                                retry = true;
-                            }
+                            };
+                            ui.horizontal(|ui| {
+                                retry = button(ui, "Thử lại ngay");
+                                discard = can_discard && button(ui, "Bỏ thay đổi");
+                            });
                         });
                 });
             if retry {
                 self.source.retry_sync();
+            }
+            if discard {
+                self.source.discard_rejected_change();
             }
         }
 

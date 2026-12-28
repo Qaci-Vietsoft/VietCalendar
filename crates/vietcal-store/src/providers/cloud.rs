@@ -9,6 +9,11 @@ use vietcal_client::{
     AllDay, EventKind, Reminder, ReminderChannel, Repeat, SolarRule, Timed, When,
 };
 
+/// Changing one of these on a meeting tells its guests.
+const NOTIFY_FIELDS: [&str; 5] = ["start", "end", "location", "summary", "recurrence"];
+/// What a guest may change on their own copy of a meeting.
+const OWN_FIELDS: [&str; 3] = ["reminders", "isReminderOn", "reminderMinutesBeforeStart"];
+
 pub(crate) struct Session {
     provider: Provider,
     base: Url,
@@ -140,11 +145,12 @@ impl Session {
         if item["status"] == "cancelled" {
             return Ok(None);
         }
+        let mut written = self.written(&item)?;
         if id.is_some() && item["attendees"].as_array().is_some_and(|a| !a.is_empty()) {
-            // A legacy or stale local copy can be missing the attendee list entirely.
-            return Err(StoreError::StaleRevision);
+            // Without a version the next write reads the meeting and merges into it.
+            written.version = None;
         }
-        Ok(Some(self.written(&item)?))
+        Ok(Some(written))
     }
 
     fn decode(&self, item: &Value) -> Result<Snapshot, StoreError> {
@@ -154,21 +160,29 @@ impl Session {
         }
     }
 
-    fn patch_already_applied(
-        &self,
-        payload: Option<&Value>,
-        current: &Snapshot,
-        guest_changes: &meeting::GuestChanges<'_>,
-        item: &Value,
-    ) -> Result<bool, StoreError> {
-        let Some(payload) = payload.and_then(Value::as_object) else {
-            return Ok(false);
+    /// Drop the fields of `payload` that `other` already holds. Times are compared as instants.
+    fn drop_equal(&self, payload: &mut Value, wanted: &Snapshot, other: &Snapshot, zone: bool) {
+        let Ok(theirs) = encode(self.provider, &other.without_shared_changes(other), None) else {
+            return;
         };
-        let current = encode(self.provider, current, None)?;
-        Ok(payload
-            .iter()
-            .all(|(key, value)| key == "attendees" || current.get(key) == Some(value))
-            && guest_changes.merge(self.provider, item)?.is_none())
+        let same_when = same_when(&wanted.body.when, &other.body.when, zone);
+        if let Some(fields) = payload.as_object_mut() {
+            fields.retain(|key, value| match key.as_str() {
+                "start" | "end" => !same_when,
+                "description" => !same_text(value, &theirs[key]),
+                "body" => !same_text(&value["content"], &theirs[key]["content"]),
+                _ => theirs.get(key) != Some(value),
+            });
+        }
+    }
+
+    /// Whether the provider named a time zone we can compare with the local one.
+    fn zone_known(&self, item: &Value) -> bool {
+        match self.provider {
+            Provider::Google => item["start"]["timeZone"].as_str(),
+            _ => item["originalStartTimeZone"].as_str(),
+        }
+        .is_some_and(|zone| vietcal_core::time::zone(zone).is_ok())
     }
 
     pub async fn write(
@@ -193,110 +207,91 @@ impl Session {
         let guests_after = after
             .map(|snapshot| snapshot.body.guests.as_slice())
             .unwrap_or_default();
-        let guest_changes = meeting::GuestChanges::between(guests_before, guests_after);
-        let mut meeting = !guests_before.is_empty()
-            || !guests_after.is_empty()
-            || before.is_some_and(|snapshot| snapshot.meeting.is_some());
+        let mut version = edit.version.clone();
         let mut notify = creating && !guests_after.is_empty();
         let mut payload = after
-            .map(|snapshot| {
-                encode(
-                    self.provider,
-                    snapshot,
-                    creating.then_some(edit.operation.as_str()),
-                )
+            .map(|snapshot| match before.filter(|_| !creating) {
+                Some(before) => {
+                    let series = snapshot.without_shared_changes(before);
+                    encode(self.provider, &series, None)
+                }
+                None => {
+                    let operation = creating.then_some(edit.operation.as_str());
+                    encode(self.provider, snapshot, operation)
+                }
             })
             .transpose()?;
+        let mut meeting = false;
         if creating {
-            if !guests_after.is_empty() {
+            if after.is_some_and(Snapshot::is_invitation) {
+                // Someone else's meeting must never be sent again as our own.
+                return Err(StoreError::ReadOnly);
+            }
+            if notify {
                 payload.as_mut().ok_or(StoreError::InvalidSource)?["attendees"] =
                     meeting::new_attendees(self.provider, guests_after);
             }
         } else {
-            // For meeting writes, read before a retry as well as checking the ETag on the write.
-            // This also lets a queued v0.1.3 edit discover attendees it did not cache.
-            let current = if meeting || before.is_none() {
+            meeting = !guests_before.is_empty()
+                || !guests_after.is_empty()
+                || before.is_some_and(|snapshot| snapshot.meeting.is_some());
+            // A guest's answer changes the version, and a lost response hides a write that
+            // worked. Read the meeting first and send only what it does not hold yet.
+            let current = if meeting || before.is_none() || version.is_none() {
                 let response = self.get(http, url.clone()).await?;
-                if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
-                    return if after.is_none() {
-                        Ok(WriteResult::Applied(None))
-                    } else if meeting {
-                        Err(StoreError::StaleRevision)
-                    } else {
-                        Ok(WriteResult::Missing)
-                    };
-                }
-                let item: Value = json_response(response).await?;
-                if item["status"] == "cancelled" {
-                    return if after.is_none() {
-                        Ok(WriteResult::Applied(None))
-                    } else {
-                        Err(StoreError::StaleRevision)
+                let item = if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE)
+                {
+                    json!({"status":"cancelled"})
+                } else {
+                    json_response(response).await?
+                };
+                if item["status"] == "cancelled" || after.is_some() && item["isCancelled"] == true {
+                    return match after {
+                        None => Ok(WriteResult::Applied(None)),
+                        Some(after) if meeting && (!edit.restoring || after.is_invitation()) => {
+                            Err(StoreError::StaleRevision)
+                        }
+                        Some(_) => Ok(WriteResult::Missing),
                     };
                 }
                 let remote = self.decode(&item)?;
+                version = self.version(&item);
                 meeting |= remote.meeting.is_some() || item["attendeesOmitted"] == true;
-                if remote.meeting.as_ref().is_some_and(|m| !m.editable) {
-                    return Err(StoreError::ReadOnly);
-                }
                 Some((item, remote))
             } else {
                 None
             };
-            if let Some(payload) = &mut payload {
-                let original = before.or_else(|| current.as_ref().map(|(_, snapshot)| snapshot));
-                if let Some(previous) =
-                    original.and_then(|snapshot| encode(self.provider, snapshot, None).ok())
-                {
-                    payload
-                        .as_object_mut()
-                        .expect("event payload is an object")
-                        .retain(|key, value| previous.get(key) != Some(value));
+            let remote = current.as_ref().map(|(_, remote)| remote);
+            let invited = remote.is_some_and(Snapshot::is_invitation);
+            if let (Some(payload), Some(after)) = (&mut payload, after) {
+                if let Some(before) = before {
+                    self.drop_equal(payload, after, before, true);
                 }
-                if let Some((item, _)) = &current
-                    && let Some(attendees) = guest_changes.merge(self.provider, item)?
-                {
-                    payload["attendees"] = attendees;
-                    notify = true;
-                }
-                // Notify for meeting updates on events this app created. A regular edit
-                // of a provider-created meeting leaves its attendees and mail settings alone.
-                let app_meeting = edit
-                    .remote_id
-                    .as_deref()
-                    .is_some_and(google::has_generated_id);
-                notify |= meeting
-                    && (payload.get("recurrence").is_some()
-                        || app_meeting
-                            && payload
-                                .as_object()
-                                .is_some_and(|fields| fields.keys().any(|key| key != "reminders")));
-            } else {
-                notify = meeting;
-            }
-            if let Some((item, remote)) = &current {
-                let written = self.written(item)?;
-                if meeting && written.version != edit.version {
-                    if self.patch_already_applied(payload.as_ref(), remote, &guest_changes, item)? {
-                        return Ok(WriteResult::Applied(Some(written)));
+                if let Some((item, remote)) = &current {
+                    self.drop_equal(payload, after, remote, self.zone_known(item));
+                    let changes = meeting::GuestChanges::between(guests_before, guests_after);
+                    if let Some(attendees) = changes.merge(self.provider, item)? {
+                        payload["attendees"] = attendees;
+                        notify = true;
                     }
-                    return Err(StoreError::StaleRevision);
+                    let mut fields = payload.as_object().into_iter().flat_map(|o| o.keys());
+                    if remote.meeting.as_ref().is_some_and(|m| !m.editable) {
+                        if fields.any(|key| !OWN_FIELDS.contains(&key.as_str())) {
+                            return Err(StoreError::ReadOnly);
+                        }
+                    } else if !invited && remote.meeting.is_some() {
+                        notify |= fields.any(|key| NOTIFY_FIELDS.contains(&key.as_str()));
+                    }
                 }
-            }
-            if payload
-                .as_ref()
-                .and_then(Value::as_object)
-                .is_some_and(|p| p.is_empty())
-            {
-                let written = if let Some((item, _)) = &current {
-                    self.written(item)?
-                } else {
-                    Written {
+                if payload.as_object().is_some_and(|fields| fields.is_empty()) {
+                    return Ok(WriteResult::Applied(Some(Written {
                         remote_id: edit.remote_id.clone().ok_or(StoreError::InvalidSource)?,
-                        version: edit.version.clone(),
-                    }
-                };
-                return Ok(WriteResult::Applied(Some(written)));
+                        version,
+                    })));
+                }
+            } else {
+                // A guest only removes the meeting from their own calendar.
+                notify = meeting && !invited;
             }
         }
         if notify && self.provider == Provider::Google {
@@ -304,7 +299,7 @@ impl Session {
         }
         let mut request = self.request(http, method, url.clone());
         if !creating {
-            let Some(version) = &edit.version else {
+            let Some(version) = &version else {
                 return Ok(WriteResult::Conflict);
             };
             request = request.header(reqwest::header::IF_MATCH, version);
@@ -320,30 +315,10 @@ impl Session {
                     None => WriteResult::Conflict,
                 })
             }
-            StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT if meeting && !creating => {
-                // A successful write with a lost response changes the ETag. Never rebase a
-                // meeting write and send it twice. Accept a retry only if its effect is visible.
-                url.set_query(None);
-                let response = self.get(http, url).await?;
-                if matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE) {
-                    return if after.is_none() {
-                        Ok(WriteResult::Applied(None))
-                    } else {
-                        Err(StoreError::StaleRevision)
-                    };
-                }
-                let item: Value = json_response(response).await?;
-                if item["status"] == "cancelled" && after.is_none() {
-                    return Ok(WriteResult::Applied(None));
-                }
-                let current = self.decode(&item)?;
-                if self.patch_already_applied(payload.as_ref(), &current, &guest_changes, &item)? {
-                    return Ok(WriteResult::Applied(Some(self.written(&item)?)));
-                }
-                Err(StoreError::StaleRevision)
-            }
             StatusCode::PRECONDITION_FAILED | StatusCode::CONFLICT => Ok(WriteResult::Conflict),
-            StatusCode::NOT_FOUND | StatusCode::GONE if meeting && after.is_some() => {
+            StatusCode::NOT_FOUND | StatusCode::GONE
+                if meeting && after.is_some() && !edit.restoring =>
+            {
                 Err(StoreError::StaleRevision)
             }
             StatusCode::NOT_FOUND | StatusCode::GONE => Ok(WriteResult::Missing),
@@ -394,6 +369,34 @@ pub(crate) fn encode(
         Provider::Google => google::encode(snapshot, operation),
         Provider::Microsoft => graph::encode(snapshot, operation),
         _ => Err(StoreError::InvalidSource),
+    }
+}
+
+fn same_text(a: &Value, b: &Value) -> bool {
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .unwrap_or_default()
+            .replace("\r\n", "\n")
+            .trim()
+            .to_owned()
+    };
+    text(a) == text(b)
+}
+
+fn same_when(a: &When, b: &When, zone: bool) -> bool {
+    match (a, b) {
+        (When::AllDay(a), When::AllDay(b)) => {
+            (&a.start_date, &a.end_date) == (&b.start_date, &b.end_date)
+        }
+        (When::Timed(a), When::Timed(b)) => {
+            let instant = |text: &str| vietcal_core::time::instant(text).ok();
+            instant(&a.start).is_some()
+                && instant(&a.start) == instant(&b.start)
+                && instant(&a.end) == instant(&b.end)
+                && (!zone || a.timezone == b.timezone)
+        }
+        _ => false,
     }
 }
 

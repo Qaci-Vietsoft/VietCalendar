@@ -1,6 +1,8 @@
 use crate::data::{Calendar, CalendarSource, event_to_input, format_local_rfc3339};
 use crate::fonts::{font_bold, font_medium};
-use crate::local::{GUEST_CALENDAR_REQUIRED, ProviderKind, calendar_kind};
+use crate::local::{
+    GUEST_CALENDAR_REQUIRED, GUEST_EMAIL_INVALID, ProviderKind, add_typed_guest, calendar_kind,
+};
 use crate::lunar::solar_to_lunar;
 use crate::org::{OrgPerson, SubjectAvailability};
 use crate::people::matches_vi;
@@ -508,6 +510,22 @@ impl EventEditorState {
             timezone: self.timezone.clone(),
             repeat: self.repeat.clone(),
         }
+    }
+
+    /// A guest of a meeting can only change their own reminders.
+    fn guest_changes(&self, input: EventInput) -> Result<EventInput, String> {
+        let Some(original) = &self.original_event else {
+            return Ok(input);
+        };
+        let mut untouched = Self::from_event(original, None).build_event_input()?;
+        untouched.reminders.clone_from(&input.reminders);
+        if untouched != input {
+            return Err("Bạn là khách mời nên chỉ đổi được nhắc nhở.".to_string());
+        }
+        Ok(EventInput {
+            reminders: input.reminders,
+            ..event_to_input(original)
+        })
     }
 
     pub fn build_event_input(&self) -> Result<EventInput, String> {
@@ -1135,7 +1153,26 @@ pub fn show_event_editor(
                         .inner
                         .clicked()
                     {
-                        match state.build_event_input() {
+                        let input = if can_invite
+                            && !add_typed_guest(&mut state.guests, &mut state.guest_query)
+                        {
+                            Err(GUEST_EMAIL_INVALID.to_string())
+                        } else {
+                            state.build_event_input().and_then(|input| {
+                                let invited = state.editing_event_id.as_deref().is_some_and(|id| {
+                                    let key = state.instance_key.as_deref().unwrap_or_default();
+                                    source
+                                        .provider_meeting(id, key)
+                                        .is_some_and(|meeting| !meeting.editable)
+                                });
+                                if invited {
+                                    state.guest_changes(input)
+                                } else {
+                                    Ok(input)
+                                }
+                            })
+                        };
+                        match input {
                             Ok(input) => {
                                 state.error = None;
                                 // A no-op save must not split a meeting and send new invitations.
@@ -1331,6 +1368,11 @@ fn show_guest_picker(
             .desired_width(480.0),
     );
     query_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Thêm khách"));
+
+    if can_invite && query_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        state.error = (!add_typed_guest(&mut state.guests, &mut state.guest_query))
+            .then(|| GUEST_EMAIL_INVALID.to_string());
+    }
 
     let q = state.guest_query.trim();
     if q.is_empty() || !can_invite {

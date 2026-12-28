@@ -114,6 +114,14 @@ impl CalendarSource for Workspace {
         self.device.sync_failure()
     }
 
+    fn rejected_change(&self) -> Option<String> {
+        self.device.rejected_change()
+    }
+
+    fn discard_rejected_change(&mut self) {
+        self.device.discard_rejected_change();
+    }
+
     fn retry_sync(&mut self) {
         self.device.retry_sync();
     }

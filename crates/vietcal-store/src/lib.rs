@@ -106,6 +106,15 @@ pub struct AccountView {
     pub unsynced: u32,
 }
 
+/// A change its provider refused. It stays queued until the user retries or discards it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RejectedChange {
+    pub calendar: CalendarId,
+    pub event_id: String,
+    pub title: String,
+    pub account: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct CalendarView {
     pub id: CalendarId,
@@ -236,6 +245,17 @@ impl Store {
                 "UPDATE calendar SET cursor=NULL WHERE account IN
                  (SELECT id FROM account WHERE provider IN ('google','microsoft'))",
                 [],
+            )?;
+            // Edits queued by v0.1.3 carry no previous state. Take it from the edit history,
+            // where each queued edit made one revision.
+            tx.execute_batch(
+                "UPDATE outbox SET snapshot=json_set(snapshot,'$.legacy',json('true'));
+                 UPDATE outbox SET snapshot=json_set(outbox.snapshot,'$.previous',json(r.snapshot))
+                 FROM revision r JOIN event e ON (e.calendar,e.id)=(r.calendar,r.event)
+                 WHERE (r.calendar,r.event,r.deleted)=(outbox.calendar,outbox.event,0)
+                 AND r.number=e.revision-(SELECT COUNT(*) FROM outbox later
+                   WHERE (later.calendar,later.event)=(outbox.calendar,outbox.event)
+                   AND later.sequence>=outbox.sequence);",
             )?;
         }
         tx.execute("INSERT OR IGNORE INTO account(id,provider,label,identity) VALUES (?1,'device','Thiết bị','device')", [DEVICE_ACCOUNT.to_string()])?;

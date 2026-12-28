@@ -13,13 +13,53 @@ The desktop SHALL use the linked Google or Microsoft calendar to manage guests a
 - **WHEN** the desktop refreshes a meeting from its provider
 - **THEN** the guest list displays provider responses and refresh sends no invitations
 
-#### Scenario: Edit a meeting without changing the guests
-- **WHEN** an organizer changes ordinary details of a meeting created outside the desktop and leaves the guest list intact
-- **THEN** the desktop preserves the provider attendee records and leaves existing meeting update policy to the provider
+#### Scenario: Undo a delete that was not sent
+- **WHEN** an organizer deletes a meeting while offline and undoes it before the delete is sent
+- **THEN** guests receive neither a cancellation nor a new invitation
 
-#### Scenario: Update a Google meeting created by the desktop
-- **WHEN** an organizer changes shared event details of a Google meeting created by the desktop
-- **THEN** the desktop requests provider notifications for the changed meeting and preserves its attendee records
+#### Scenario: Type a guest and save
+- **WHEN** the user saves an event with a valid address typed in the guest field
+- **THEN** that address is saved as a guest
+- **AND** an invalid address keeps the form open with a message
+
+#### Scenario: Guests changed after the form was opened
+- **WHEN** a sync brings another guest while the event form is open and the user saves another change
+- **THEN** that guest stays on the meeting
+
+### Requirement: Meeting change notifications
+**Đợt:** MVP
+
+The desktop SHALL have guests notified when the organizer changes the time, place, title, recurrence or guests of a meeting, wherever the meeting was created, and MUST preserve the attendee records the organizer did not change.
+
+#### Scenario: Move a meeting created outside the desktop
+- **WHEN** an organizer moves a Google meeting that was created in Google Calendar
+- **THEN** the desktop asks Google to notify the guests and leaves the guest list intact
+
+#### Scenario: Change only personal details
+- **WHEN** an organizer changes only their reminders or calendar colour
+- **THEN** the desktop does not ask the provider to notify anyone
+
+#### Scenario: Change a whole series from its first occurrence
+- **WHEN** an organizer changes this and following occurrences starting at the first one
+- **THEN** the existing series is updated without a cancellation or a new invitation
+
+### Requirement: Queued meeting edits
+**Đợt:** MVP
+
+The desktop SHALL merge a queued edit into the current provider state and send only what the user changed.
+
+#### Scenario: A guest answers before the edit is sent
+- **WHEN** a guest's answer changes the provider version of a meeting with a queued edit or cancellation
+- **THEN** the edit or cancellation is sent once and the answer is kept
+
+#### Scenario: The provider refuses an edit
+- **WHEN** a queued edit cannot succeed because the meeting is gone, read-only or invalid
+- **THEN** edits of other events are still sent
+- **AND** the user sees which event failed and can retry or discard the change
+
+#### Scenario: A recurring change the provider cannot save
+- **WHEN** the user adds a guest to one occurrence and the calendar cannot send that change
+- **THEN** the desktop refuses it with a message before anything is queued
 
 #### Scenario: Switch to a calendar without invitations
 - **WHEN** the user selects a device, Apple, or subscribed calendar in the event editor
@@ -33,6 +73,23 @@ The desktop SHALL use the linked provider to submit the current attendee's answe
 #### Scenario: Answer a read-only invitation
 - **WHEN** an attendee chooses Yes, No, or Maybe on an invitation they cannot edit
 - **THEN** the provider receives the selected reply without changes to other event fields
+
+#### Scenario: Change the answer while one is being sent
+- **WHEN** an attendee chooses another answer before the first one is confirmed
+- **THEN** the last answer is sent after the first
+
+### Requirement: Invited user's own copy
+**Đợt:** MVP
+
+The desktop SHALL let a guest remove a meeting from their own calendar and change its reminders without changing the meeting for others.
+
+#### Scenario: Remove an invitation
+- **WHEN** a guest deletes a meeting or a whole series from their calendar
+- **THEN** only their copy is removed and no notification is requested
+
+#### Scenario: Change something else
+- **WHEN** a guest changes the title, time or guests, or a single occurrence of a series
+- **THEN** the desktop refuses it with a message and nothing is queued
 
 ### Requirement: Email reminder availability
 **Đợt:** MVP

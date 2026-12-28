@@ -3,7 +3,7 @@ use crate::data::{
 };
 use crate::fonts::font_bold;
 use crate::icons::{Icon, icon_button, paint_icon};
-use crate::local::{GUEST_CALENDAR_REQUIRED, calendar_kind};
+use crate::local::{GUEST_CALENDAR_REQUIRED, GUEST_EMAIL_INVALID, add_typed_guest, calendar_kind};
 use crate::lunar::solar_to_lunar;
 use crate::theme::{ThemeTokens, anim_duration, ds};
 use crate::views::{format_dd_mm_yyyy, weekday_full_vi};
@@ -26,6 +26,7 @@ pub struct QuickCreateState {
     pub location: String,
     pub guests: Vec<Guest>,
     pub guest_input: String,
+    pub guest_invalid: bool,
     pub open_find_time: bool,
     pub calendar_id: String,
     pub kind: ApiEventKind,
@@ -53,6 +54,7 @@ impl QuickCreateState {
             location: String::new(),
             guests: Vec::new(),
             guest_input: String::new(),
+            guest_invalid: false,
             open_find_time: false,
             calendar_id: default_calendar_id,
             kind: ApiEventKind::Event,
@@ -292,16 +294,12 @@ pub fn show_quick_create_popover(
                             egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Khách mời")
                         });
                         let can_add = can_invite && state.guest_input.trim().contains('@');
+                        if resp.changed() {
+                            state.guest_invalid = false;
+                        }
                         if can_add && ui.button("Thêm").clicked() {
-                            let email = state.guest_input.trim().to_lowercase();
-                            if !state
-                                .guests
-                                .iter()
-                                .any(|g| g.email.eq_ignore_ascii_case(&email))
-                            {
-                                state.guests.push(Guest { email, name: None });
-                            }
-                            state.guest_input.clear();
+                            state.guest_invalid =
+                                !add_typed_guest(&mut state.guests, &mut state.guest_input);
                         } else if can_invite
                             && ui
                                 .add(
@@ -319,6 +317,13 @@ pub fn show_quick_create_popover(
                             action = QuickCreateAction::MoreOptions;
                         }
                     });
+                    if state.guest_invalid && can_invite {
+                        ui.label(
+                            RichText::new(GUEST_EMAIL_INVALID)
+                                .size(12.5)
+                                .color(ui.visuals().error_fg_color),
+                        );
+                    }
                     if !state.guests.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.add_space(24.0);
@@ -460,6 +465,13 @@ pub fn show_quick_create_popover(
         }
     }
 
+    if matches!(action, QuickCreateAction::Save)
+        && calendar_kind(groups, &state.calendar_id).supports_guests()
+        && !add_typed_guest(&mut state.guests, &mut state.guest_input)
+    {
+        state.guest_invalid = true;
+        action = QuickCreateAction::None;
+    }
     action
 }
 
@@ -557,13 +569,13 @@ pub fn show_event_popover(
     }
 
     let cal = calendars.iter().find(|c| c.id == state.occ.calendar_id);
-    let editable = meeting.as_ref().is_none_or(|m| m.editable)
-        && cal.is_some_and(|c| {
-            matches!(
-                c.effective_role,
-                EffectiveRole::Edit | EffectiveRole::Manage
-            )
-        });
+    // A guest may still remove the meeting from their calendar or change its reminders.
+    let editable = cal.is_some_and(|c| {
+        matches!(
+            c.effective_role,
+            EffectiveRole::Edit | EffectiveRole::Manage
+        )
+    });
     let cal_color = if state.occ.calendar_id == crate::data::BIRTHDAYS_CALENDAR_ID {
         tokens.resolve_calendar_color("#db2777")
     } else {
