@@ -118,9 +118,9 @@ impl Store {
             .unwrap_or(false))
     }
 
-    fn has_pending(&self, account: AccountId) -> bool {
+    pub(crate) fn has_pending(&self, account: AccountId) -> bool {
         self.db().and_then(|db| Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1)",
+            &format!("SELECT EXISTS(SELECT 1 FROM outbox o JOIN calendar c ON c.id=o.calendar WHERE c.account=?1 AND NOT {})", outbox::BLOCKED),
             [account.to_string()], |row| row.get(0),
         )?)).unwrap_or(false)
     }
@@ -340,11 +340,34 @@ pub(crate) fn apply_pull(
     response: &mut Subscription,
 ) -> Result<(), StoreError> {
     let cid = calendar.to_string();
+    let needs_local_email_reminders: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM calendar c JOIN account a ON c.account=a.id
+         WHERE c.id=?1 AND a.provider IN ('microsoft','eventkit'))",
+        [&cid],
+        |row| row.get(0),
+    )?;
     let mut known = HashSet::new();
     for change in response.changes.drain(..) {
         known.insert(change.remote_id.clone());
         if let Some(mut snapshot) = change.snapshot {
             snapshot.retarget(calendar);
+            // Outlook and EventKit have no email alarm field. Keep older locally saved email reminders.
+            if needs_local_email_reminders
+                && let Some(previous) = db
+                    .query_row(
+                        "SELECT snapshot FROM event WHERE calendar=?1 AND remote_id=?2",
+                        params![cid, change.remote_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+            {
+                let previous: events::Snapshot = serde_json::from_str(&previous)?;
+                snapshot.body.reminders.extend(
+                    previous.body.reminders.into_iter().filter(|reminder| {
+                        reminder.channel == vietcal_client::ReminderChannel::Email
+                    }),
+                );
+            }
             db.execute(
                 "INSERT INTO event(calendar,id,remote_id,revision,snapshot,version) VALUES (?1,?2,?3,1,?4,?5)
                 ON CONFLICT(calendar,remote_id) DO UPDATE SET snapshot=excluded.snapshot,version=excluded.version,

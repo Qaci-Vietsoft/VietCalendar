@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::mpsc;
 use tokio::runtime::Handle;
+use vietcal_client::Guest;
 use vietcal_client::{
     Event as ApiEvent, EventInput, ImportResult, Range, Scope, TimetableImportInput,
     TimetableImportResult,
@@ -105,6 +106,50 @@ impl AccountGroup {
     }
 }
 
+pub(crate) const GUEST_CALENDAR_REQUIRED: &str = "Cần lịch Google hoặc Outlook để mời khách.";
+
+pub(crate) const GUEST_EMAIL_INVALID: &str = "Email khách chưa đúng, ví dụ ten@congty.vn.";
+
+/// Take the address typed in a guest field as a guest. False when it is not an address,
+/// so the form stays open with the text.
+pub(crate) fn add_typed_guest(guests: &mut Vec<Guest>, typed: &mut String) -> bool {
+    let email = typed.trim().to_lowercase();
+    if !email.is_empty() {
+        let valid = email.split_once('@').is_some_and(|(name, domain)| {
+            !name.is_empty() && domain.contains('.') && domain.split('.').all(|p| !p.is_empty())
+        }) && email.matches('@').count() == 1
+            && !email.contains(|c: char| c.is_whitespace() || ",;:<>()[]\"\\".contains(c));
+        if !valid {
+            return false;
+        }
+        if !guests.iter().any(|g| g.email.eq_ignore_ascii_case(&email)) {
+            guests.push(Guest { email, name: None });
+        }
+    }
+    typed.clear();
+    true
+}
+
+pub(crate) fn calendar_kind(groups: &[AccountGroup], calendar_id: &str) -> ProviderKind {
+    groups
+        .iter()
+        .find(|group| group.calendar_ids().any(|id| id == calendar_id))
+        .map(|group| group.kind)
+        .unwrap_or_else(|| {
+            if groups.is_empty() && calendar_id != vietcal_store::DEVICE_CALENDAR.to_string() {
+                ProviderKind::FEco
+            } else {
+                ProviderKind::Device
+            }
+        })
+}
+
+impl ProviderKind {
+    pub(crate) fn supports_guests(self) -> bool {
+        matches!(self, Self::Google | Self::Microsoft | Self::FEco)
+    }
+}
+
 /// Plain-language sync status (never exposes URLs or credentials).
 pub fn sync_status_text(group: &AccountGroup) -> String {
     match group.state {
@@ -136,6 +181,10 @@ fn short_time(at: chrono::DateTime<chrono::Utc>) -> String {
 /// User-facing text for a store error (Vietnamese, no secrets).
 pub fn store_error_text(err: StoreError) -> String {
     match err {
+        StoreError::ProviderRecurrenceUnsupported => {
+            "Lịch này không hỗ trợ thay đổi lặp lại này khi có khách mời.".to_owned()
+        }
+        StoreError::GuestCalendarRequired => GUEST_CALENDAR_REQUIRED.to_owned(),
         StoreError::ReadOnly => "Lịch này chỉ đọc.".to_string(),
         StoreError::PendingChanges => "Tài khoản còn thay đổi chưa đồng bộ.".to_string(),
         StoreError::NotConfigured => "Đăng nhập này chưa được cấu hình trong bản này.".to_string(),
@@ -205,6 +254,7 @@ enum Msg {
     /// An event read for the form, as one occurrence shows it.
     FetchedForForm(Box<ApiEvent>, Option<String>),
     Restored,
+    MeetingReply(CalendarId, (String, String), Result<String, String>),
     Exported(Result<(String, String), String>),
     Failed(String),
     Connected(Result<AccountId, String>),
@@ -242,6 +292,10 @@ pub struct DeviceSource {
     events_cache: HashMap<String, ApiEvent>,
     fetched: VecDeque<(ApiEvent, Option<String>)>,
     mutations: VecDeque<MutationOutcome>,
+    meeting_feedback: VecDeque<Result<String, String>>,
+    /// Replies on their way, with the answer to send next if the user changed their mind.
+    pending_meeting_replies: HashMap<(String, String), Option<vietcal_client::Response>>,
+    rejected: Option<vietcal_store::RejectedChange>,
     error: Option<String>,
     connect_result: Option<Result<(), String>>,
     /// Account that just connected and still needs its calendar checklist.
@@ -300,6 +354,9 @@ impl DeviceSource {
             events_cache: HashMap::new(),
             fetched: VecDeque::new(),
             mutations: VecDeque::new(),
+            meeting_feedback: VecDeque::new(),
+            pending_meeting_replies: HashMap::new(),
+            rejected: None,
             error: None,
             connect_result: None,
             pending_choice: None,
@@ -462,6 +519,7 @@ impl DeviceSource {
             }
             groups.push(group);
         }
+        self.rejected = self.store.rejected_change().ok().flatten();
         self.groups = groups;
         self.calendars = calendars;
         self.calendar_ids = ids;
@@ -510,6 +568,24 @@ impl DeviceSource {
 }
 
 impl DeviceSource {
+    fn send_meeting_reply(
+        &mut self,
+        calendar: CalendarId,
+        meeting: (String, String),
+        response: vietcal_client::Response,
+    ) {
+        self.pending_meeting_replies.insert(meeting.clone(), None);
+        let store = self.store.clone();
+        self.spawn(async move {
+            let result = store
+                .reply_to_meeting(calendar, &meeting.0, Some(&meeting.1), response)
+                .await
+                .map(|()| "Đã gửi trả lời.".to_string())
+                .map_err(store_error_text);
+            Msg::MeetingReply(calendar, meeting, result)
+        });
+    }
+
     pub fn refresh_all_accounts(&mut self) {
         let ids: Vec<AccountId> = self
             .groups
@@ -522,23 +598,40 @@ impl DeviceSource {
     }
 }
 
-/// An edit of one occurrence: what was changed on top of what the occurrence holds now.
-async fn this_occurrence(
+/// What the form changed since it was opened with `previous`, on top of what the event (or its
+/// occurrence at `key`) holds now.
+async fn merged_edit(
     store: &Store,
     calendar: CalendarId,
     id: &str,
-    key: &str,
+    key: Option<&str>,
     previous: &ApiEvent,
     input: &EventInput,
 ) -> Result<EventInput, StoreError> {
-    let now = store.event_for_form(calendar, id, Some(key)).await?;
-    Ok(serde_json::from_value(
-        vietcal_core::edit::occurrence_edit(
-            &serde_json::to_value(event_to_input(&now))?,
-            &serde_json::to_value(event_to_input(previous))?,
-            &serde_json::to_value(input)?,
-        ),
-    )?)
+    let now = store.event_for_form(calendar, id, key).await?;
+    let mut merged: EventInput = serde_json::from_value(vietcal_core::edit::occurrence_edit(
+        &serde_json::to_value(event_to_input(&now))?,
+        &serde_json::to_value(event_to_input(previous))?,
+        &serde_json::to_value(input)?,
+    ))?;
+    merged.guests = merged_guests(now.guests, &previous.guests, &input.guests);
+    Ok(merged)
+}
+
+/// The guests the user added and removed between `opened` and `saved`, applied to `now`.
+fn merged_guests(mut now: Vec<Guest>, opened: &[Guest], saved: &[Guest]) -> Vec<Guest> {
+    let has = |guests: &[Guest], guest: &Guest| {
+        guests
+            .iter()
+            .any(|other| other.email.eq_ignore_ascii_case(&guest.email))
+    };
+    now.retain(|guest| has(saved, guest) || !has(opened, guest));
+    for guest in saved {
+        if !has(opened, guest) && !has(&now, guest) {
+            now.push(guest.clone());
+        }
+    }
+    now
 }
 
 async fn load_accounts(
@@ -658,6 +751,12 @@ impl CalendarSource for DeviceSource {
                     self.requested_range = None;
                 }
                 Msg::FetchedForForm(event, key) => self.fetched.push_back((*event, key)),
+                Msg::MeetingReply(calendar, meeting, result) => {
+                    match self.pending_meeting_replies.remove(&meeting).flatten() {
+                        Some(next) => self.send_meeting_reply(calendar, meeting, next),
+                        None => self.meeting_feedback.push_back(result),
+                    }
+                }
                 Msg::Restored => {
                     self.error = None;
                     self.loaded_range = None;
@@ -834,6 +933,30 @@ impl CalendarSource for DeviceSource {
             })
     }
 
+    fn rejected_change(&self) -> Option<String> {
+        self.rejected.as_ref().map(|change| {
+            format!(
+                "Không lưu được “{}” lên {}. Thử lại hoặc bỏ thay đổi này.",
+                change.title, change.account
+            )
+        })
+    }
+
+    fn discard_rejected_change(&mut self) {
+        if let Some(change) = self.rejected.take() {
+            let store = self.store.clone();
+            self.spawn(async move {
+                match store
+                    .discard_change(change.calendar, &change.event_id)
+                    .await
+                {
+                    Ok(()) => Msg::Restored,
+                    Err(err) => Msg::Failed(store_error_text(err)),
+                }
+            });
+        }
+    }
+
     fn retry_sync(&mut self) {
         let ids: Vec<AccountId> = self
             .groups
@@ -895,6 +1018,36 @@ impl CalendarSource for DeviceSource {
                 Err(err) => Msg::Failed(store_error_text(err)),
             }
         });
+    }
+
+    fn provider_meeting(&self, event_id: &str, key: &str) -> Option<vietcal_store::MeetingDetails> {
+        let calendar = *self.event_calendar.get(event_id)?;
+        self.store
+            .meeting_details(calendar, event_id, Some(key))
+            .ok()
+            .flatten()
+    }
+
+    fn respond_provider_rsvp(
+        &mut self,
+        event_id: &str,
+        key: &str,
+        response: vietcal_client::Response,
+    ) -> bool {
+        let Some(&calendar) = self.event_calendar.get(event_id) else {
+            return false;
+        };
+        let meeting = (event_id.to_owned(), key.to_owned());
+        if let Some(next) = self.pending_meeting_replies.get_mut(&meeting) {
+            *next = Some(response);
+        } else {
+            self.send_meeting_reply(calendar, meeting, response);
+        }
+        true
+    }
+
+    fn take_rsvp_feedback(&mut self) -> Option<Result<String, String>> {
+        self.meeting_feedback.pop_front()
     }
 
     fn get_cached_event(&self, event_id: &str) -> Option<ApiEvent> {
@@ -969,15 +1122,17 @@ impl CalendarSource for DeviceSource {
                 Ok(current) => current,
                 Err(err) => return Msg::Failed(store_error_text(err)),
             };
-            // Apply only what this edit changed, so a drag keeps an exception's own fields.
-            let input = match (scope, instance_key.as_deref(), previous) {
-                (Scope::This, Some(key), Some(previous)) if latest.event.repeat.is_some() => {
-                    match this_occurrence(&store, calendar, &id, key, &previous, &input).await {
+            // Apply only what this edit changed. A sync may have brought new guests since the
+            // form was opened, and a drag keeps an exception's own fields.
+            let input = match previous {
+                Some(previous) => {
+                    let key = instance_key.as_deref();
+                    match merged_edit(&store, calendar, &id, key, &previous, &input).await {
                         Ok(merged) => merged,
                         Err(err) => return Msg::Failed(store_error_text(err)),
                     }
                 }
-                _ => input,
+                None => input,
             };
             match store
                 .mutate_undoable(
@@ -1038,7 +1193,9 @@ impl CalendarSource for DeviceSource {
                 Ok((_, restore)) => Msg::Mutated(Box::new(MutationOutcome::Deleted {
                     scope,
                     event_id: id,
-                    previous: Some(Box::new(latest.event)),
+                    // Without a restore point there is no undo: creating the event again would
+                    // send someone else's meeting as our own.
+                    previous: restore.is_some().then(|| Box::new(latest.event)),
                     restore,
                 })),
                 Err(err) => Msg::Failed(store_error_text(err)),
@@ -1513,6 +1670,92 @@ mod not_found_tests {
         }
         assert!(!source.owns_event("e1"), "stale selection forgotten");
         assert_eq!(source.error(), None);
+    }
+
+    #[test]
+    fn a_second_answer_is_sent_after_the_first() {
+        use vietcal_client::{Reply, Response};
+        let (mut source, _rt) = open_source("reply");
+        let calendar = CalendarId::from_str(&uuid_str()).unwrap();
+        source.event_calendar.insert("e1".into(), calendar);
+        let reply = |answer| Response {
+            answer,
+            note: String::new(),
+        };
+        let meeting = ("e1".to_string(), "k".to_string());
+        assert!(source.respond_provider_rsvp("e1", "k", reply(Reply::Yes)));
+        assert!(source.respond_provider_rsvp("e1", "k", reply(Reply::No)));
+        assert_eq!(
+            source.pending_meeting_replies[&meeting],
+            Some(reply(Reply::No))
+        );
+        let mut feedback = None;
+        for _ in 0..200 {
+            source.poll();
+            feedback = source.take_rsvp_feedback();
+            if feedback.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(feedback.is_some());
+        assert!(source.pending_meeting_replies.is_empty());
+        assert!(
+            source.take_rsvp_feedback().is_none(),
+            "one result, the last"
+        );
+    }
+
+    #[test]
+    fn a_form_keeps_guests_a_sync_brought_after_it_was_opened() {
+        let (source, rt) = open_source("merge");
+        let calendar = vietcal_store::DEVICE_CALENDAR;
+        let guest = |email: &str| Guest {
+            email: email.into(),
+            name: None,
+        };
+        // A sync brought D after the form was opened with A and B; the user swapped B for C.
+        let list = |names: &[&str]| names.iter().map(|name| guest(name)).collect::<Vec<_>>();
+        assert_eq!(
+            merged_guests(
+                list(&["A@x.test", "b@x.test", "d@x.test"]),
+                &list(&["a@x.test", "b@x.test"]),
+                &list(&["a@x.test", "c@x.test"]),
+            ),
+            list(&["A@x.test", "d@x.test", "c@x.test"])
+        );
+        // The guest list was not read yet when the form was opened.
+        assert_eq!(
+            merged_guests(list(&["a@x.test"]), &[], &[]),
+            list(&["a@x.test"])
+        );
+        rt.block_on(async {
+            let day = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
+            let mut quick = crate::widgets::popovers::QuickCreateState::new(
+                day,
+                540,
+                600,
+                egui::Rect::NOTHING,
+                calendar.to_string(),
+            );
+            quick.title = "Họp".into();
+            let created = source
+                .store
+                .create_event(calendar, quick.to_event_input("Asia/Ho_Chi_Minh"))
+                .await
+                .unwrap()
+                .event;
+            // Opened with B, which the web removed since then; the user adds C.
+            let mut opened = created.clone();
+            opened.guests = vec![guest("b@example.test")];
+            let mut input = event_to_input(&opened);
+            input.guests.push(guest("c@example.test"));
+            let merged = merged_edit(&source.store, calendar, &created.id, None, &opened, &input)
+                .await
+                .unwrap();
+            assert_eq!(merged.guests, vec![guest("c@example.test")]);
+            assert_eq!(merged.title, "Họp");
+        });
     }
 
     fn uuid_str() -> String {
