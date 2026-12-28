@@ -9,6 +9,7 @@ use crate::data::{
     birthdays_calendar, event_to_input, format_local_rfc3339,
 };
 use crate::fonts::{font_bold, font_medium};
+use crate::hours::HoursForm;
 use crate::icons::paint_vietcalendar_logo;
 use crate::local::{AccountGroup, DeviceSource, EmptySource, default_store_root, store_error_text};
 use crate::lunar::{LunarDisplayMode, load_lunar_mode_from, save_lunar_mode_to};
@@ -120,6 +121,7 @@ pub struct VietCalendarApp {
     single_instance_ctx_set: bool,
     session: Option<AuthSession>,
     pub server_url: String,
+    hours_form: HoursForm,
     pub login_email: String,
     pub login_password: String,
 
@@ -276,6 +278,7 @@ impl VietCalendarApp {
             single_instance_ctx_set: false,
             session: None,
             server_url: default_server_url(),
+            hours_form: HoursForm::default(),
             login_email: String::new(),
             login_password: String::new(),
             source,
@@ -364,9 +367,10 @@ impl VietCalendarApp {
         app.store_root = store_root;
         app.auth_state = AuthUiState::Local;
         app.source = Box::new(EmptySource);
-        app.activate_feco_on_auth = std::env::var("FECO_LAUNCH_CODE")
-            .map(|v| !v.trim().is_empty())
-            .unwrap_or(false);
+        app.activate_feco_on_auth = app.server_configured()
+            && std::env::var("FECO_LAUNCH_CODE")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false);
         app
     }
 
@@ -434,6 +438,7 @@ impl VietCalendarApp {
             single_instance_ctx_set: false,
             session: None,
             server_url,
+            hours_form: HoursForm::default(),
             login_email: String::new(),
             login_password: String::new(),
             source: Box::new(InMemoryFixtureSource::new(today)),
@@ -525,6 +530,11 @@ impl VietCalendarApp {
             self.auth_state,
             AuthUiState::SignedIn | AuthUiState::Fixture | AuthUiState::Local
         )
+    }
+
+    /// Server features are offered only for an explicitly configured server.
+    pub fn server_configured(&self) -> bool {
+        !self.server_url.trim().is_empty()
     }
 
     /// `true` when an F-Eco session is active (server collaboration available).
@@ -972,6 +982,9 @@ impl VietCalendarApp {
                     && !url.trim().is_empty()
                 {
                     self.server_url = url.trim().to_string();
+                }
+                if !self.server_configured() {
+                    continue;
                 }
                 self.auth_error = None;
                 self.auth_status = Some("Đang nhận phiên mới từ F-Launcher...".to_string());
@@ -1809,6 +1822,11 @@ impl eframe::App for VietCalendarApp {
             None
         };
 
+        let working_hours = self.source.working_hours();
+        if !self.settings_menu_open {
+            self.hours_form = HoursForm::from_windows(&working_hours);
+        }
+
         // Top Header (VietSoft Topbar, 76px)
         egui::Panel::top("header_panel")
             .frame(Frame::new().fill(tokens.card))
@@ -1823,6 +1841,7 @@ impl eframe::App for VietCalendarApp {
                         user_initials: &initials,
                         user_name: user_name.as_deref(),
                         server_url: &mut self.server_url,
+                        hours_form: &mut self.hours_form,
                         is_authenticated,
                         device_mode,
                         context_label,
@@ -1868,6 +1887,9 @@ impl eframe::App for VietCalendarApp {
                 }
                 if action.toggle_theme {
                     self.toggle_theme();
+                }
+                if let Some(hours) = action.set_working_hours {
+                    self.source.set_working_hours(hours);
                 }
                 if let Some(m) = action.set_lunar_mode {
                     self.set_lunar_mode(m);
@@ -1933,6 +1955,7 @@ impl eframe::App for VietCalendarApp {
                 .map(|c| (c.id.clone(), c.visible))
                 .collect();
             let session_name = self.session.as_ref().map(|s| s.user.name.clone());
+            let server_configured = self.server_configured();
             egui::Panel::left("sidebar_panel")
                 .resizable(false)
                 .exact_size(ds::SIDEBAR_WIDTH)
@@ -1963,6 +1986,7 @@ impl eframe::App for VietCalendarApp {
                             account_groups: &self.account_groups,
                             collapsed_groups: &mut self.collapsed_groups,
                             session_name: session_name.as_deref(),
+                            server_configured,
                         },
                     );
                     add_anchor = side.add_anchor;
@@ -2211,6 +2235,7 @@ impl eframe::App for VietCalendarApp {
                                         auto_scroll_to_now: self.auto_scroll_to_now,
                                         draft: draft_slot.as_ref(),
                                         overlays: self.source.get_overlays(),
+                                        working_hours: &working_hours,
                                     },
                                     &mut self.time_grid_drag,
                                 );
@@ -2459,6 +2484,8 @@ impl eframe::App for VietCalendarApp {
                 .as_ref()
                 .map(|s| s.user.email.as_str())
                 .unwrap_or("");
+            ed.server_configured = self.server_configured();
+            let searched_directory = !ed.directory_query.is_empty();
             match show_event_editor(
                 &ctx,
                 &tokens,
@@ -2534,6 +2561,10 @@ impl eframe::App for VietCalendarApp {
                     }
                 }
                 EventEditorAction::Cancel => {}
+            }
+            // The sidebar shares the directory results: ask again for its own query.
+            if searched_directory && self.event_editor.is_none() && !self.people_query.is_empty() {
+                self.people_debounce_until = Some(std::time::Instant::now());
             }
         }
 

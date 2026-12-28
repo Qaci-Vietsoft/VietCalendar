@@ -231,6 +231,11 @@ struct Opened {
 
 #[derive(Debug, Clone)]
 pub struct EventEditorState {
+    /// Sign-in prompts are shown only when a server is configured.
+    pub server_configured: bool,
+    /// Company directory search for the guest field: last query and when to send it.
+    pub directory_query: String,
+    directory_due: Option<f64>,
     pub phrase_preview: bool,
     pub meeting_with_name: Option<String>,
     pub editing_event_id: Option<String>,
@@ -335,6 +340,9 @@ impl EventEditorState {
             room_filter: String::new(),
             room_conflicts: HashMap::new(),
             room_check_key: String::new(),
+            server_configured: false,
+            directory_query: String::new(),
+            directory_due: None,
             suggestions_open: qc.open_find_time,
             suggestions: Vec::new(),
             suggestions_loading: false,
@@ -480,6 +488,9 @@ impl EventEditorState {
             room_filter: String::new(),
             room_conflicts: HashMap::new(),
             room_check_key: String::new(),
+            server_configured: false,
+            directory_query: String::new(),
+            directory_due: None,
             suggestions_open: false,
             suggestions: Vec::new(),
             suggestions_loading: false,
@@ -824,7 +835,7 @@ pub fn show_event_editor(
 
                     // Guests (directory autocomplete + Vietnamese-name-aware matching)
                     show_guest_picker(ui, tokens, source, own_email, state);
-                    if !source.collaboration_enabled() {
+                    if state.server_configured && !source.collaboration_enabled() {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Đăng nhập V-Eco để gửi lời mời.")
@@ -1244,10 +1255,29 @@ struct GuestOption {
     guests: Vec<Guest>,
 }
 
+/// Ask the linked company directories once typing pauses.
+fn search_directory(ui: &egui::Ui, source: &mut dyn CalendarSource, state: &mut EventEditorState) {
+    let query = state.guest_query.trim();
+    let now = ui.input(|i| i.time);
+    if query != state.directory_query {
+        state.directory_query = query.to_string();
+        state.directory_due = (!query.is_empty()).then_some(now + 0.3);
+    }
+    if let Some(due) = state.directory_due {
+        if now >= due {
+            state.directory_due = None;
+            source.org_search_people(&state.directory_query, ui.ctx());
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(due - now));
+        }
+    }
+}
+
 fn show_guest_picker(
     ui: &mut egui::Ui,
     tokens: &ThemeTokens,
-    source: &dyn CalendarSource,
+    source: &mut dyn CalendarSource,
     own_email: &str,
     state: &mut EventEditorState,
 ) {
@@ -1297,6 +1327,7 @@ fn show_guest_picker(
     );
     query_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Thêm khách"));
 
+    search_directory(ui, source, state);
     let q = state.guest_query.trim();
     if q.is_empty() {
         return;
@@ -1396,6 +1427,28 @@ fn show_guest_picker(
                 name: Some(c.name.clone()),
             }],
         });
+    }
+
+    for person in source
+        .org_search_groups(q)
+        .into_iter()
+        .filter(|group| group.source.provider.is_enabled())
+        .flat_map(|group| group.people)
+    {
+        let listed = options
+            .iter()
+            .any(|o| o.guests.len() == 1 && o.guests[0].email.eq_ignore_ascii_case(&person.email));
+        if !listed && !already_taken(&person.email) && matches_vi(q, &[&person.name, &person.email])
+        {
+            options.push(GuestOption {
+                label: person.name.clone(),
+                detail: person.email.clone(),
+                guests: vec![Guest {
+                    email: person.email,
+                    name: Some(person.name),
+                }],
+            });
+        }
     }
 
     if q.contains('@') && q.contains('.') && !already_taken(q) {
@@ -1584,7 +1637,10 @@ fn show_slot_suggestions(
                 ctx,
             );
         }
-        if !state.suggestions_loading && state.suggestions.is_empty() {
+        // Local suggestions depend on the guests, so a changed guest list asks again.
+        if !source.collaboration_enabled()
+            || (!state.suggestions_loading && state.suggestions.is_empty())
+        {
             trigger_suggestions(ctx, source, state);
         }
     }
@@ -1799,6 +1855,10 @@ fn trigger_suggestions(
         .guests
         .iter()
         .filter_map(|g| {
+            // Without a server the guests are identified by their email address.
+            if !source.collaboration_enabled() {
+                return Some(g.email.clone());
+            }
             people
                 .iter()
                 .find(|p| p.email.eq_ignore_ascii_case(&g.email))

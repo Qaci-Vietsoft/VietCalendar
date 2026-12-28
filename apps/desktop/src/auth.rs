@@ -114,6 +114,10 @@ fn apply_default_scopes(cfg: fsdk::Config, custom_scopes: Option<&str>) -> fsdk:
     cfg.scopes(&merge_feco_scopes(custom_scopes))
 }
 
+/// The test server once built into releases. A saved copy of it no longer configures a server.
+const RETIRED_SERVER_HOST: &str = "vietcalendar-api.onrender.com";
+
+/// The configured server address, or an empty string when there is none.
 pub fn default_server_url() -> String {
     resolve_server_url_with(
         &resolve_app_data_dir(None),
@@ -132,18 +136,28 @@ pub fn resolve_server_url_with(
     }
     if let Ok(saved) = std::fs::read_to_string(data_dir.join(SERVER_URL_FILE)) {
         let trimmed = saved.trim();
-        if !trimmed.is_empty() {
+        if is_configured_saved_url(trimmed) {
             return trimmed.to_string();
         }
     }
     if is_feco_local_dev_server(feco_server_url) {
         return "http://127.0.0.1:3191".to_string();
     }
-    option_env!("VIETCALENDAR_SERVER_URL")
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .unwrap_or("http://127.0.0.1:3000")
-        .to_string()
+    String::new()
+}
+
+/// Earlier builds saved whatever they used, including their own defaults.
+fn is_configured_saved_url(url: &str) -> bool {
+    let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host_port = without_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host_port.split(':').next().unwrap_or_default();
+    !host_port.is_empty()
+        && host.trim_end_matches('.') != RETIRED_SERVER_HOST
+        && !matches!(host_port.as_str(), "127.0.0.1:3000" | "localhost:3000")
 }
 
 fn is_feco_local_dev_server(feco_server_url: Option<&str>) -> bool {
@@ -444,6 +458,10 @@ async fn try_startup_auth(
     tx: &mpsc::Sender<AuthEvent>,
     ctx: &egui::Context,
 ) -> Result<Option<AuthSession>, String> {
+    // Without a server there is nothing to sign in to: no request, and saved sign-ins stay.
+    if server_url.trim().is_empty() {
+        return Ok(None);
+    }
     let data_dir = resolve_app_data_dir(None);
     if fsdk::Launch::from_env().is_some() {
         let handover = LaunchHandover::from_env_and_args();
@@ -788,22 +806,30 @@ mod tests {
     }
 
     #[test]
-    fn resolve_server_url_prefers_env_saved_then_feco_dev_then_3000() {
+    fn resolve_server_url_needs_an_explicit_address() {
         let dir =
             std::env::temp_dir().join(format!("vietcal-server-url-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Fallback 3000 when nothing is set
-        assert_eq!(
-            resolve_server_url_with(&dir, None, None),
-            "http://127.0.0.1:3000"
-        );
+        // Nothing configured: no built-in address
+        assert_eq!(resolve_server_url_with(&dir, None, None), "");
         // F-Eco dev server (127.0.0.1:8080) -> VietCalendar dev 3191
         assert_eq!(
             resolve_server_url_with(&dir, None, Some("http://127.0.0.1:8080/")),
             "http://127.0.0.1:3191"
         );
+        // The retired test server and the old implicit default are ignored and left on disk
+        for saved in [
+            "https://vietcalendar-api.onrender.com",
+            "HTTPS://VietCalendar-API.onrender.com:443/",
+            "http://127.0.0.1:3000",
+            "http://localhost:3000/",
+        ] {
+            save_server_url(&dir, saved);
+            assert_eq!(resolve_server_url_with(&dir, None, None), "", "{saved}");
+            assert!(dir.join(SERVER_URL_FILE).exists());
+        }
         // Saved URL overrides F-Eco dev default
         save_server_url(&dir, "http://127.0.0.1:4100");
         assert_eq!(

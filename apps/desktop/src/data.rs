@@ -43,89 +43,44 @@ pub fn project_contact_birthdays(
     start: NaiveDate,
     end: NaiveDate,
 ) -> Vec<Occurrence> {
+    let people: Vec<_> = contacts
+        .iter()
+        .filter_map(|c| {
+            let birthday = vietcal_core::birthday::parse(
+                c.birthday_month,
+                c.birthday_day,
+                c.birthday_year,
+                c.birthday_calendar.map(birthday_calendar_key),
+                c.birthday_leap_month,
+            )
+            .ok()??;
+            Some((c, birthday))
+        })
+        .collect();
     let mut out = Vec::new();
+    if people.is_empty() {
+        return out;
+    }
     let mut day = start;
     while day <= end {
-        if let (Ok(l), Ok(l_days)) = (
-            vietcal_core::lunar::solar_to_lunar(day),
-            vietcal_core::lunar::lunar_month_days(day),
-        ) {
-            for c in contacts {
-                let (Some(b_month), Some(b_day)) = (c.birthday_month, c.birthday_day) else {
-                    continue;
-                };
-                let b_month = b_month as i32;
-                let b_day = b_day as i32;
-                let b_cal = c.birthday_calendar.unwrap_or(BirthdayCalendar::Solar);
-                let b_leap = c.birthday_leap_month.unwrap_or(false);
-                let matched = match b_cal {
-                    BirthdayCalendar::Lunar => {
-                        let expected_day = b_day.min(l_days);
-                        let leap_matches = if b_leap {
-                            if vietcal_core::lunar::has_leap_month(l.year, b_month) {
-                                l.leap
-                            } else {
-                                !l.leap
-                            }
-                        } else {
-                            !l.leap
-                        };
-                        l.month == b_month && l.day == expected_day && leap_matches
-                    }
-                    BirthdayCalendar::Solar => {
-                        let max_day = match b_month {
-                            2 => {
-                                let y = day.year();
-                                if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
-                                    29
-                                } else {
-                                    28
-                                }
-                            }
-                            4 | 6 | 9 | 11 => 30,
-                            _ => 31,
-                        };
-                        day.month() == b_month as u32 && day.day() == b_day.min(max_day) as u32
-                    }
-                };
-                if !matched {
-                    continue;
-                }
-                let mut notes = Vec::new();
-                if let Some(y) = c.birthday_year.map(|y| y as i32) {
-                    let age = match b_cal {
-                        BirthdayCalendar::Lunar => l.year - y,
-                        BirthdayCalendar::Solar => day.year() - y,
-                    };
-                    if age > 0 {
-                        notes.push(format!("{age} tuổi"));
-                    }
-                }
-                if b_cal == BirthdayCalendar::Lunar {
-                    let leap_s = if b_leap { "N" } else { "" };
-                    notes.push(format!("{b_day}/{b_month}{leap_s} âm lịch"));
-                }
-                let title = if notes.is_empty() {
-                    format!("Sinh nhật {}", c.name)
-                } else {
-                    format!("Sinh nhật {} ({})", c.name, notes.join(" · "))
-                };
-                out.push(Occurrence {
-                    event_id: format!("birthday:{}", c.id),
-                    instance_key: day.to_string(),
-                    calendar_id: BIRTHDAYS_CALENDAR_ID.to_string(),
-                    title,
-                    when: When::AllDay {
-                        start_date: day,
-                        end_date_exclusive: day + Duration::days(1),
-                    },
-                    kind: EventKind::Event,
-                    busy: false,
-                    is_invited: false,
-                    answer: AttendeeAnswer::Yes,
-                    location: None,
-                });
-            }
+        let found =
+            vietcal_core::birthday::on_day(day, people.iter().map(|(c, b)| (c.name.as_str(), *b)));
+        for (index, title) in found.unwrap_or_default() {
+            out.push(Occurrence {
+                event_id: format!("birthday:{}", people[index].0.id),
+                instance_key: day.to_string(),
+                calendar_id: BIRTHDAYS_CALENDAR_ID.to_string(),
+                title,
+                when: When::AllDay {
+                    start_date: day,
+                    end_date_exclusive: day + Duration::days(1),
+                },
+                kind: EventKind::Event,
+                busy: false,
+                is_invited: false,
+                answer: AttendeeAnswer::Yes,
+                location: None,
+            });
         }
         let Some(next) = day.succ_opt() else {
             break;
@@ -133,6 +88,13 @@ pub fn project_contact_birthdays(
         day = next;
     }
     out
+}
+
+pub(crate) fn birthday_calendar_key(calendar: BirthdayCalendar) -> &'static str {
+    match calendar {
+        BirthdayCalendar::Solar => "solar",
+        BirthdayCalendar::Lunar => "lunar",
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -627,6 +589,12 @@ pub trait CalendarSource {
     fn take_timetable_import(&mut self) -> Option<Result<TimetableImportResult, String>> {
         None
     }
+
+    /// Working days and hours used for the grid shade and local free-time suggestions.
+    fn working_hours(&self) -> Vec<vietcal_client::Window> {
+        crate::hours::default_working_hours()
+    }
+    fn set_working_hours(&mut self, _hours: Vec<vietcal_client::Window>) {}
 
     // D3: Local alarm scheduler access
     fn all_occurrences(&self) -> &[Occurrence] {

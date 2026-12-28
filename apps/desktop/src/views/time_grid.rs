@@ -1,5 +1,6 @@
 use crate::data::{Calendar, EffectiveRole, Occurrence, When};
 use crate::fonts::font_bold;
+use crate::hours::working_intervals;
 use crate::lunar::{LunarDisplayMode, solar_to_lunar};
 use crate::people::{PersonAccess, PersonOverlay, person_color};
 use crate::theme::{ThemeTokens, chip_text_color};
@@ -11,6 +12,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Rect, ScrollArea, Stroke, pos2, vec2,
 };
 use std::collections::HashMap;
+use vietcal_client::Window;
 
 const GUTTER_W: f32 = 56.0;
 const DAY_HEADER_H: f32 = 84.0;
@@ -90,6 +92,8 @@ pub struct TimeGridOptions<'a> {
     pub auto_scroll_to_now: bool,
     pub draft: Option<&'a DraftSlot>,
     pub overlays: &'a [PersonOverlay],
+    /// Time outside these hours is shaded.
+    pub working_hours: &'a [Window],
 }
 
 pub fn snap_15(minutes: f32) -> i32 {
@@ -325,6 +329,30 @@ pub fn show_time_grid(
             let min = ((pos.y - grid_rect.top()) / HOUR_H) * 60.0;
             Some((day, min.clamp(0.0, 24.0 * 60.0)))
         };
+
+        // Quiet shade outside working hours, under the grid lines and events.
+        let shade = tokens.muted_bg.gamma_multiply(0.6);
+        for (i, &day) in days.iter().enumerate() {
+            let left = grid_rect.left() + GUTTER_W + i as f32 * col_w;
+            let y = |time: NaiveDateTime| {
+                let minutes = (time - day.and_time(NaiveTime::MIN)).num_minutes();
+                grid_rect.top() + (minutes as f32 / 60.0) * HOUR_H
+            };
+            let mut windows = working_intervals(opts.working_hours, day);
+            windows.sort();
+            let mut top = grid_rect.top();
+            for (open, close) in windows
+                .into_iter()
+                .map(|(open, close)| (y(open), y(close)))
+                .chain([(grid_rect.bottom(), grid_rect.bottom())])
+            {
+                if open > top {
+                    let outside = Rect::from_min_max(pos2(left, top), pos2(left + col_w, open));
+                    p.rect_filled(outside, CornerRadius::ZERO, shade);
+                }
+                top = top.max(close);
+            }
+        }
 
         // Hour labels and horizontal 1px lines
         for hour in 0..24 {

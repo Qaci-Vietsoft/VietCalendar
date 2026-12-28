@@ -3,6 +3,7 @@ pub mod auth;
 pub use vietcal_store::legacy as cache;
 pub mod data;
 pub mod fonts;
+pub mod hours;
 pub mod icons;
 pub mod local;
 pub mod lunar;

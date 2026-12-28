@@ -79,3 +79,14 @@ CREATE TABLE IF NOT EXISTS org_follow (
 CREATE TABLE IF NOT EXISTS org_restriction (
     account TEXT PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS contact (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    birthday_month INTEGER,
+    birthday_day INTEGER,
+    birthday_year INTEGER,
+    birthday_calendar TEXT,
+    birthday_leap_month INTEGER NOT NULL DEFAULT 0
+);

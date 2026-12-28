@@ -1,0 +1,322 @@
+//! Contacts, birthdays, guest autocomplete, working hours and free-time suggestions on a
+//! device with no server (change `update-local-without-server`).
+
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use vietcal_store::{DEVICE_CALENDAR, EventMutation, Store};
+use vietcalendar_desktop::VietCalendarApp;
+use vietcalendar_desktop::auth::InMemoryTokenStore;
+use vietcalendar_desktop::data::{Calendar, CalendarSource, Occurrence};
+use vietcalendar_desktop::org::{OrgPerson, OrgSearchGroup, OrgSearchStatus, OrgSource};
+
+fn today() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, 14).unwrap() // a Monday
+}
+
+fn now() -> NaiveTime {
+    NaiveTime::from_hms_opt(10, 0, 0).unwrap()
+}
+
+fn temp_root(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("vietcal-local-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn harness(root: &Path, server: &str) -> Harness<'static, VietCalendarApp> {
+    let (root, server) = (root.to_path_buf(), server.to_string());
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        // The Danh bạ date spinners have no accessible names.
+        .with_accessibility_check(false)
+        .build_eframe(move |_cc| {
+            VietCalendarApp::device_first_with_options(
+                today(),
+                now(),
+                server.clone(),
+                Arc::new(InMemoryTokenStore::default()),
+                Some(root.clone()),
+            )
+        });
+    wait(&mut harness, |h| h.state().calendar_count() == 1);
+    harness.state_mut().tour.open = false;
+    harness.state_mut().anchor_date = today();
+    harness.run();
+    harness
+}
+
+fn wait(
+    harness: &mut Harness<'_, VietCalendarApp>,
+    ok: impl Fn(&Harness<'_, VietCalendarApp>) -> bool,
+) {
+    for _ in 0..300 {
+        harness.step();
+        if ok(harness) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("condition not reached");
+}
+
+fn click(harness: &mut Harness<'_, VietCalendarApp>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run_ok();
+    harness.run_ok();
+}
+
+fn with_store(root: &Path, work: impl AsyncFnOnce(Store)) {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async { work(Store::open(root.to_path_buf()).await.unwrap()).await });
+}
+
+fn open_editor(harness: &mut Harness<'_, VietCalendarApp>) {
+    harness.key_press(egui::Key::C);
+    harness.run_ok();
+    click(harness, "Thêm tùy chọn");
+    assert!(harness.state().has_event_editor());
+}
+
+fn type_guest(harness: &mut Harness<'_, VietCalendarApp>, text: &str) {
+    click(harness, "Thêm khách");
+    harness.get_by_label("Thêm khách").type_text(text);
+    harness.run_ok();
+    harness.run_ok();
+}
+
+#[test]
+fn contacts_are_managed_on_danh_ba_and_birthdays_show_on_the_calendar() {
+    let root = temp_root("contacts");
+    let mut app = harness(&root, "");
+
+    click(&mut app, "Danh bạ");
+    let form = &mut app.state_mut().contacts_dialog;
+    form.name = "Phạm Thành Đạt".into();
+    form.email = "dat@example.com".into();
+    form.has_birthday = true;
+    form.birthday_day = 14;
+    form.birthday_month = 12;
+    app.run_ok();
+    click(&mut app, "Thêm liên hệ");
+    assert!(app.query_by_label("Đã lưu liên hệ.").is_some());
+    assert!(app.query_by_label("Danh bạ cá nhân (1)").is_some());
+    click(&mut app, "Đóng");
+    assert!(app.query_by_label("Sinh nhật Phạm Thành Đạt").is_some());
+
+    // The birthday layer is read-only and can be hidden.
+    click(&mut app, "Sinh nhật Phạm Thành Đạt");
+    assert!(app.query_by_label("Sửa").is_none());
+    assert!(app.query_by_label("Xóa").is_none());
+    app.key_press(egui::Key::Escape);
+    app.run_ok();
+
+    // Restart: still there, found without accents, then edited and deleted.
+    drop(app);
+    let mut app = harness(&root, "");
+    open_editor(&mut app);
+    type_guest(&mut app, "dat");
+    assert!(
+        app.query_by_label("Phạm Thành Đạt · Danh bạ · dat@example.com")
+            .is_some()
+    );
+    assert!(app.query_by_label_contains("V-Eco").is_none());
+    app.key_press(egui::Key::Escape);
+    app.run_ok();
+    drop(app);
+
+    let mut app = harness(&root, "");
+    click(&mut app, "Danh bạ");
+    click(&mut app, "Sửa");
+    app.state_mut().contacts_dialog.name = "Phạm Đạt".into();
+    app.run_ok();
+    click(&mut app, "Cập nhật");
+    assert!(app.query_by_label("Phạm Đạt").is_some());
+    click(&mut app, "Xóa");
+    assert!(app.query_by_label("Danh bạ cá nhân (0)").is_some());
+    click(&mut app, "Đóng");
+    assert!(app.query_by_label_contains("Sinh nhật Phạm").is_none());
+}
+
+#[test]
+fn sign_in_is_offered_only_with_a_configured_server() {
+    let root = temp_root("entry");
+    let app = harness(&root, "");
+    assert!(app.query_by_label("Đăng nhập V-Eco").is_none());
+    drop(app);
+    let app = harness(&root, "http://127.0.0.1:9");
+    assert!(app.query_by_label("Đăng nhập V-Eco").is_some());
+}
+
+#[test]
+fn working_hours_are_changed_in_settings_and_survive_restart() {
+    let root = temp_root("hours");
+    let mut app = harness(&root, "");
+    click(&mut app, "Cài đặt");
+    click(&mut app, "T7");
+    drop(app);
+
+    with_store(&root, async |store| {
+        let saved = store.working_hours().unwrap().unwrap();
+        assert!(saved.contains(r#""weekday":6,"start":"08:00","end":"17:00""#));
+    });
+    let mut app = harness(&root, "");
+    click(&mut app, "Cài đặt");
+    let saturday = app.get_by_label("T7");
+    assert_eq!(
+        saturday.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    click(&mut app, "Giờ Đến");
+    app.get_by_label("Giờ Đến").type_text("x");
+    app.run_ok();
+    assert!(
+        app.query_by_label("Giờ dạng HH:MM, kết thúc sau bắt đầu.")
+            .is_some()
+    );
+    drop(app);
+    with_store(&root, async |store| {
+        assert!(store.working_hours().unwrap().unwrap().contains("17:00"));
+    });
+}
+
+#[test]
+fn free_time_suggestions_skip_busy_time_and_stay_in_working_hours() {
+    let root = temp_root("slots");
+    with_store(&root, async |store| {
+        let input = serde_json::from_value(serde_json::json!({
+            "calendarId": DEVICE_CALENDAR.to_string(), "title": "Họp sáng",
+            "when": {
+                "start": vietcalendar_desktop::data::format_local_rfc3339(at(8)),
+                "end": vietcalendar_desktop::data::format_local_rfc3339(at(10)),
+                "timezone": "Asia/Ho_Chi_Minh"
+            },
+            "kind": "event", "busy": true, "guests": [], "resourceIds": [], "reminders": []
+        }))
+        .unwrap();
+        store
+            .mutate(DEVICE_CALENDAR, EventMutation::Create(input))
+            .await
+            .unwrap();
+    });
+    let mut app = harness(&root, "");
+    open_editor(&mut app);
+    click(&mut app, "Mở tìm giờ chung");
+    wait(&mut app, |h| {
+        h.query_by_label_contains("14/12/2026 · 10:00").is_some()
+    });
+    for early in ["14/12/2026 · 07:", "14/12/2026 · 08:", "14/12/2026 · 09:"] {
+        assert!(app.query_by_label_contains(early).is_none(), "{early}");
+    }
+}
+
+fn at(hour: u32) -> NaiveDateTime {
+    today().and_hms_opt(hour, 0, 0).unwrap()
+}
+
+/// A device source whose linked company directory returns two colleagues.
+struct Directory {
+    contacts: Vec<vietcal_client::Contact>,
+}
+
+impl CalendarSource for Directory {
+    fn list_calendars(&self) -> Vec<Calendar> {
+        Vec::new()
+    }
+    fn list_occurrences(&self, _start: NaiveDate, _end: NaiveDate) -> Vec<Occurrence> {
+        Vec::new()
+    }
+    fn collaboration_enabled(&self) -> bool {
+        false
+    }
+    fn contacts(&self) -> &[vietcal_client::Contact] {
+        &self.contacts
+    }
+    fn org_search_groups(&self, _query: &str) -> Vec<OrgSearchGroup> {
+        let person = |name: &str, email: &str| OrgPerson {
+            opaque_id: email.into(),
+            name: name.into(),
+            email: email.into(),
+            department: None,
+        };
+        vec![OrgSearchGroup {
+            source: OrgSource::google_workspace("work"),
+            label: "linh@congty.vn".into(),
+            status: OrgSearchStatus::Ready,
+            people: vec![
+                person("Trần Thu Hà", "ha@congty.vn"),
+                person("Trần Hải", "hai@congty.vn"),
+            ],
+        }]
+    }
+    fn events_cache(&self) -> &HashMap<String, vietcal_client::Event> {
+        static EMPTY: std::sync::OnceLock<HashMap<String, vietcal_client::Event>> =
+            std::sync::OnceLock::new();
+        EMPTY.get_or_init(HashMap::new)
+    }
+}
+
+#[test]
+fn guests_come_from_contacts_and_the_company_directory_once() {
+    let contact = vietcal_client::Contact {
+        id: "c1".into(),
+        name: "Trần Hải".into(),
+        email: "hai@congty.vn".into(),
+        birthday_month: None,
+        birthday_day: None,
+        birthday_year: None,
+        birthday_calendar: None,
+        birthday_leap_month: None,
+    };
+    let mut app = Harness::builder()
+        .with_size(egui::vec2(1280.0, 800.0))
+        .build_eframe(move |_cc| {
+            VietCalendarApp::with_source(
+                today(),
+                now(),
+                Box::new(Directory {
+                    contacts: vec![contact.clone()],
+                }),
+            )
+        });
+    app.run_ok();
+    open_editor(&mut app);
+    type_guest(&mut app, "tran");
+    assert!(app.query_by_label("Trần Thu Hà · ha@congty.vn").is_some());
+    assert!(
+        app.query_by_label("Trần Hải · Danh bạ · hai@congty.vn")
+            .is_some()
+    );
+    assert!(app.query_by_label("Trần Hải · hai@congty.vn").is_none());
+}
+
+#[test]
+#[ignore = "requires GPU/wgpu adapter; regenerates screenshots"]
+fn render_local_screens() {
+    let out = PathBuf::from(std::env::var("VIETCAL_SHOTS").unwrap_or_else(|_| "/tmp".into()));
+    let root = temp_root("shots");
+    with_store(&root, async |store| {
+        let contact = serde_json::from_value(serde_json::json!({
+            "name": "Phạm Thành Đạt", "email": "dat@example.com",
+            "birthdayMonth": 12, "birthdayDay": 15, "birthdayCalendar": "solar"
+        }))
+        .unwrap();
+        store.save_contact(None, &contact).unwrap();
+    });
+    let mut app = harness(&root, "");
+    let save = |h: &mut Harness<'_, VietCalendarApp>, name: &str| {
+        h.run_ok();
+        h.render()
+            .expect("render")
+            .save(out.join(name))
+            .expect("save");
+    };
+    save(&mut app, "week.png");
+    click(&mut app, "Cài đặt");
+    save(&mut app, "settings.png");
+}

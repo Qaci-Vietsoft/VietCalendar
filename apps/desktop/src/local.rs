@@ -17,8 +17,8 @@ use std::str::FromStr;
 use std::sync::mpsc;
 use tokio::runtime::Handle;
 use vietcal_client::{
-    Event as ApiEvent, EventInput, ImportResult, Range, Scope, TimetableImportInput,
-    TimetableImportResult,
+    AvailabilityInput, Contact, ContactInput, Event as ApiEvent, EventInput, ImportResult, Range,
+    Scope, TimetableImportInput, TimetableImportResult, Window,
 };
 use vietcal_store::{
     AccountId, AccountView, Availability, CalendarId, ConnectRequest, ConnectStep, DEVICE_ACCOUNT,
@@ -151,6 +151,7 @@ pub fn store_error_text(err: StoreError) -> String {
                 .to_string()
         }
         StoreError::Storage => "Không truy cập được kho lịch trên máy.".to_string(),
+        StoreError::DuplicateContact => "Email này đã có trong danh bạ.".to_string(),
         StoreError::RetryAfter(_) => "Máy chủ yêu cầu thử lại sau ít phút.".to_string(),
     }
 }
@@ -223,6 +224,7 @@ enum Msg {
     OrgConsent(Result<(), String>),
     OrgFreeBusy(HashMap<String, SubjectAvailability>),
     OrgOverlays(Vec<PersonOverlay>),
+    Suggestions(u64, Result<Vec<Range>, String>),
 }
 
 pub struct DeviceSource {
@@ -263,6 +265,11 @@ pub struct DeviceSource {
     org_follows: Vec<Follow>,
     org_overlays: Vec<PersonOverlay>,
     org_consent_pending_query: Option<String>,
+    contacts: Vec<Contact>,
+    contact_feedback: VecDeque<Result<String, String>>,
+    working_hours: Vec<Window>,
+    suggestion_seq: u64,
+    suggestions: Option<Result<Vec<Range>, String>>,
 }
 
 impl Drop for DeviceSource {
@@ -319,7 +326,18 @@ impl DeviceSource {
             org_follows: Vec::new(),
             org_overlays: Vec::new(),
             org_consent_pending_query: None,
+            contacts: Vec::new(),
+            contact_feedback: VecDeque::new(),
+            working_hours: crate::hours::default_working_hours(),
+            suggestion_seq: 0,
+            suggestions: None,
         };
+        source.contacts = source.store.contacts().unwrap_or_default();
+        if let Ok(Some(saved)) = source.store.working_hours()
+            && let Ok(hours) = serde_json::from_str(&saved)
+        {
+            source.working_hours = hours;
+        }
         // The device group is available immediately, even before linked accounts load.
         if let Ok(accounts) = source.rt.block_on(load_accounts(&source.store)) {
             source.apply_accounts(accounts);
@@ -333,9 +351,54 @@ impl DeviceSource {
         Ok(source)
     }
 
-    /// `true` when this event was seen in one of the device or linked calendars.
+    /// `true` when this event was seen in one of the device or linked calendars, or is the
+    /// birthday of a contact on this device.
     pub fn owns_event(&self, event_id: &str) -> bool {
         self.event_calendar.contains_key(event_id)
+            || event_id
+                .strip_prefix("birthday:")
+                .is_some_and(|id| self.contacts.iter().any(|c| c.id == id))
+    }
+
+    fn contacts_changed(&mut self, result: Result<(), StoreError>, done: &str) {
+        let result = result.and_then(|()| {
+            self.contacts = self.store.contacts()?;
+            Ok(done.to_string())
+        });
+        self.contact_feedback
+            .push_back(result.map_err(store_error_text));
+        self.ctx.request_repaint();
+    }
+
+    /// Who to ask about each guest's free/busy: a followed colleague or a directory result.
+    fn free_busy_subjects(&self, emails: &[String]) -> Vec<(String, Option<Subject>)> {
+        emails
+            .iter()
+            .map(|email| {
+                let subject = self
+                    .org_follows
+                    .iter()
+                    .find(|f| f.person.email.eq_ignore_ascii_case(email))
+                    .map(|f| Subject::Follow(f.id))
+                    .or_else(|| {
+                        self.org_search_groups.iter().find_map(|g| {
+                            let store_src = g.source.to_store()?;
+                            g.people
+                                .iter()
+                                .find(|p| p.email.eq_ignore_ascii_case(email))
+                                .map(|p| Subject::Person {
+                                    source: store_src,
+                                    person: StorePerson {
+                                        opaque_id: p.opaque_id.clone(),
+                                        name: p.name.clone(),
+                                        email: p.email.clone(),
+                                    },
+                                })
+                        })
+                    });
+                (email.to_lowercase(), subject)
+            })
+            .collect()
     }
 
     pub fn store(&self) -> Store {
@@ -582,6 +645,11 @@ impl CalendarSource for DeviceSource {
             .iter()
             .filter(|o| o.intersects_dates(start, end))
             .cloned()
+            .chain(crate::data::project_contact_birthdays(
+                &self.contacts,
+                start,
+                end,
+            ))
             .collect()
     }
 
@@ -749,6 +817,11 @@ impl CalendarSource for DeviceSource {
                 }
                 Msg::OrgOverlays(overlays) => {
                     self.org_overlays = overlays;
+                }
+                Msg::Suggestions(seq, result) => {
+                    if seq == self.suggestion_seq {
+                        self.suggestions = Some(result);
+                    }
                 }
             }
         }
@@ -1376,31 +1449,7 @@ impl CalendarSource for DeviceSource {
             start: local_naive_to_utc(start),
             end: local_naive_to_utc(end),
         };
-        let mut resolved: Vec<(String, Option<Subject>)> = Vec::with_capacity(subjects.len());
-        for email in subjects {
-            let subject = self
-                .org_follows
-                .iter()
-                .find(|f| f.person.email.eq_ignore_ascii_case(email))
-                .map(|f| Subject::Follow(f.id))
-                .or_else(|| {
-                    self.org_search_groups.iter().find_map(|g| {
-                        let store_src = g.source.to_store()?;
-                        g.people
-                            .iter()
-                            .find(|p| p.email.eq_ignore_ascii_case(email))
-                            .map(|p| Subject::Person {
-                                source: store_src,
-                                person: StorePerson {
-                                    opaque_id: p.opaque_id.clone(),
-                                    name: p.name.clone(),
-                                    email: p.email.clone(),
-                                },
-                            })
-                    })
-                });
-            resolved.push((email.to_lowercase(), subject));
-        }
+        let resolved = self.free_busy_subjects(subjects);
         let store = self.store.clone();
         self.spawn(async move {
             let query_subjects: Vec<Subject> =
@@ -1444,6 +1493,127 @@ impl CalendarSource for DeviceSource {
 
     fn org_take_free_busy(&mut self) -> Option<HashMap<String, SubjectAvailability>> {
         self.org_free_busy_result.take()
+    }
+
+    fn contacts(&self) -> &[Contact] {
+        &self.contacts
+    }
+
+    fn create_contact(&mut self, input: ContactInput, _ctx: &egui::Context) {
+        let result = self.store.save_contact(None, &input);
+        self.contacts_changed(result, "Đã lưu liên hệ.");
+    }
+
+    fn update_contact(&mut self, id: &str, input: ContactInput, _ctx: &egui::Context) {
+        let result = self.store.save_contact(Some(id), &input);
+        self.contacts_changed(result, "Đã lưu liên hệ.");
+    }
+
+    fn delete_contact(&mut self, id: &str, _ctx: &egui::Context) {
+        let result = self.store.delete_contact(id);
+        self.contacts_changed(result, "Đã xóa liên hệ.");
+    }
+
+    fn take_contact_feedback(&mut self) -> Option<Result<String, String>> {
+        self.contact_feedback.pop_front()
+    }
+
+    fn working_hours(&self) -> Vec<Window> {
+        self.working_hours.clone()
+    }
+
+    fn set_working_hours(&mut self, hours: Vec<Window>) {
+        let saved = serde_json::to_string(&hours)
+            .map_err(StoreError::from)
+            .and_then(|value| self.store.set_working_hours(&value));
+        match saved {
+            Ok(()) => self.working_hours = hours,
+            Err(err) => self.error = Some(store_error_text(err)),
+        }
+    }
+
+    /// Without a server `user_ids` holds the guests' email addresses.
+    fn fetch_suggestions(&mut self, input: AvailabilityInput, _ctx: &egui::Context) {
+        self.suggestion_seq += 1;
+        self.suggestions = None;
+        let seq = self.suggestion_seq;
+        let parse =
+            |s: &str| chrono::DateTime::parse_from_rfc3339(s).map(|t| t.with_timezone(&Utc));
+        let (Ok(start), Ok(end)) = (parse(&input.range.start), parse(&input.range.end)) else {
+            self.suggestions = Some(Ok(Vec::new()));
+            return;
+        };
+        let guests: Vec<Subject> = self
+            .free_busy_subjects(&input.user_ids)
+            .into_iter()
+            .filter_map(|(_, subject)| subject)
+            .collect();
+        let calendars: Vec<CalendarId> = self
+            .calendars
+            .iter()
+            .filter(|c| c.visible)
+            .filter_map(|c| parse_calendar(&c.id))
+            .collect();
+        let hours = self.working_hours.clone();
+        let store = self.store.clone();
+        self.spawn(async move {
+            let local = |t: chrono::DateTime<Utc>| t.with_timezone(&Local).naive_local();
+            let mut busy = Vec::new();
+            for calendar in calendars {
+                let range = Range {
+                    start: input.range.start.clone(),
+                    end: input.range.end.clone(),
+                };
+                let items = match store.occurrences(calendar, range).await {
+                    Ok(items) => items,
+                    Err(err) => return Msg::Suggestions(seq, Err(store_error_text(err))),
+                };
+                busy.extend(
+                    items
+                        .into_iter()
+                        .filter(|(item, _)| item.busy)
+                        .filter_map(|(item, _)| map_occurrence(item))
+                        .map(|occ| match occ.when {
+                            crate::data::When::Timed { start, end } => (start, end),
+                            crate::data::When::AllDay {
+                                start_date,
+                                end_date_exclusive,
+                            } => (
+                                start_date.and_time(chrono::NaiveTime::MIN),
+                                end_date_exclusive.and_time(chrono::NaiveTime::MIN),
+                            ),
+                        }),
+                );
+            }
+            if !guests.is_empty() {
+                for found in store.free_busy(UtcRange { start, end }, &guests).await {
+                    if let Availability::Known(ranges) = found {
+                        busy.extend(ranges.into_iter().map(|r| (local(r.start), local(r.end))));
+                    }
+                }
+            }
+            let slots = crate::hours::free_slots(
+                &hours,
+                local(start).date(),
+                local(end).date(),
+                input.duration_minutes,
+                &busy,
+            );
+            Msg::Suggestions(
+                seq,
+                Ok(slots
+                    .into_iter()
+                    .map(|(a, b)| Range {
+                        start: crate::data::format_local_rfc3339(a),
+                        end: crate::data::format_local_rfc3339(b),
+                    })
+                    .collect()),
+            )
+        });
+    }
+
+    fn take_suggestions(&mut self) -> Option<Result<Vec<Range>, String>> {
+        self.suggestions.take()
     }
 }
 

@@ -1,6 +1,7 @@
 //! Local calendar data, account credentials, and provider synchronization.
 
 mod accounts;
+mod contacts;
 mod events;
 pub mod legacy;
 mod org;
@@ -150,6 +151,8 @@ pub enum StoreError {
     InvalidSource,
     #[error("The calendar store is inaccessible")]
     Storage,
+    #[error("A contact already has this email address")]
+    DuplicateContact,
     #[error("The source requested a retry delay")]
     RetryAfter(Duration),
 }
