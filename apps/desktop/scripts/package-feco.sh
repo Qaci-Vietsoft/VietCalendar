@@ -35,7 +35,7 @@ from pathlib import Path
 
 manifest_path, platform = sys.argv[1:]
 manifest = tomllib.loads(Path(manifest_path).read_text(encoding="utf-8"))
-print(f'{manifest["id"]}-{manifest["version"]}-{platform}.zip')
+sys.stdout.write(f'{manifest["id"]}-{manifest["version"]}-{platform}.zip')
 PY
 )"
   mkdir -p "$output_dir"
