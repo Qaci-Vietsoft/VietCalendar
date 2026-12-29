@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Build release binaries for VietCalendar desktop and package for F-Launcher.
 # Usage:
-#   package-feco.sh --prebuilt <platform> <binary-or-app-bundle> <output.zip>
+#   package-feco.sh --prebuilt <platform> <binary-or-app-bundle> <output-dir>
+#   Prebuilt packaging requires Python 3.11+ and prints the resulting archive path.
 #   ./apps/desktop/scripts/package-feco.sh [--targets "host|all|windows-x64,macos-arm64,macos-x64,linux-x64"]
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -25,9 +26,20 @@ stage_common() {
 if [ "$TARGETS" = "--prebuilt" ]; then
   platform="${2:?Specify a platform}"
   input="${3:?Specify the built executable or app bundle}"
-  archive="${4:?Specify the output ZIP}"
-  mkdir -p "$(dirname "$archive")"
-  archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
+  output_dir="${4:?Specify the output directory}"
+  python_bin="$(command -v python || command -v python3)"
+  archive_name="$("$python_bin" - "$MANIFEST" "$platform" <<'PY'
+import sys
+import tomllib
+from pathlib import Path
+
+manifest_path, platform = sys.argv[1:]
+manifest = tomllib.loads(Path(manifest_path).read_text(encoding="utf-8"))
+sys.stdout.write(f'{manifest["id"]}-{manifest["version"]}-{platform}.zip')
+PY
+)"
+  mkdir -p "$output_dir"
+  archive="$(cd "$output_dir" && pwd)/$archive_name"
   stage="$(mktemp -d)"
   trap 'rm -rf "$stage"' EXIT
   case "$platform" in
@@ -49,8 +61,8 @@ if [ "$TARGETS" = "--prebuilt" ]; then
       ;;
     *) echo "Unknown prebuilt platform: $platform" >&2; exit 1 ;;
   esac
-  python_bin="$(command -v python || command -v python3)"
   (cd "$stage" && "$python_bin" -m zipfile -c "$archive" *)
+  printf '%s\n' "$archive"
   exit
 fi
 

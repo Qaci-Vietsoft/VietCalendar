@@ -31,6 +31,25 @@ jobs:
       RUSTUP_TOOLCHAIN: '1.95'
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check release tag against manifest version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          manifest = tomllib.loads(Path("apps/desktop/f-app.toml").read_text(encoding="utf-8"))
+          version = manifest["version"]
+          if tag.removeprefix("v") != version:
+              sys.exit(f"Release tag {tag!r} does not match manifest version {version!r} in apps/desktop/f-app.toml")
+          PY
       - run: rustup toolchain install 1.95 --profile minimal
       - name: Build desktop
         run: cargo build --locked --release -p vietcalendar-desktop
@@ -99,9 +118,6 @@ jobs:
             Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
           if (!$crt) { throw 'Visual C++ x64 redistributable files are missing' }
           Copy-Item "$($crt.FullName)/*.dll" target/release/
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
       - name: Build and check V-Launcher ZIP
         shell: bash
         env:
@@ -112,8 +128,7 @@ jobs:
             macos-arm64) input=stage/VietCalendar.app ;;
             linux-x64) input=target/release/vietcalendar-desktop ;;
           esac
-          archive="dist/VietCalendar-$PLATFORM-feco.zip"
-          bash apps/desktop/scripts/package-feco.sh --prebuilt "$PLATFORM" "$input" "$archive"
+          archive="$(bash apps/desktop/scripts/package-feco.sh --prebuilt "$PLATFORM" "$input" dist)"
           if command -v unzip >/dev/null; then
             unzip -l "$archive"
           else

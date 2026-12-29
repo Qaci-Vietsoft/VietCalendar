@@ -144,13 +144,13 @@ Tích hợp VietCalendar vào hệ sinh thái V-Eco / V-Launcher nằm trong rep
 
 Manifest đóng gói nằm tại [apps/desktop/f-app.toml](apps/desktop/f-app.toml) cùng script `apps/desktop/scripts/package-feco.sh`. Việc cập nhật ứng dụng do V-Launcher (TUF) đảm nhiệm; client desktop không có trình tự cập nhật riêng.
 
-Khi đăng bản phát hành lên cửa hàng V-Eco, dùng tệp ZIP tương ứng và đặt `entry` theo đường dẫn tính từ thư mục gốc của ZIP.
+Khi đăng bản phát hành lên cửa hàng V-Eco, dùng tệp ZIP tương ứng và đặt `entry` theo đường dẫn tính từ thư mục gốc của ZIP. Tên tệp có dạng `<app-id>-<version>-<platform>.zip`, với `id` và `version` lấy từ manifest.
 
 | Nền tảng | Tệp ZIP | `entry` |
 | --- | --- | --- |
-| Windows x64 | `VietCalendar-windows-x64-feco.zip` | `vietcalendar-desktop.exe` |
-| macOS arm64 | `VietCalendar-macos-arm64-feco.zip` | `VietCalendar.app/Contents/MacOS/vietcalendar-desktop` |
-| Linux x64 | `VietCalendar-linux-x64-feco.zip` | `vietcalendar-desktop` |
+| Windows x64 | `vietcalendar-<version>-windows-x64.zip` | `vietcalendar-desktop.exe` |
+| macOS arm64 | `vietcalendar-<version>-macos-arm64.zip` | `VietCalendar.app/Contents/MacOS/vietcalendar-desktop` |
+| Linux x64 | `vietcalendar-<version>-linux-x64.zip` | `vietcalendar-desktop` |
 
 
 ## Kiểm thử và CI
